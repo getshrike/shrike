@@ -15,6 +15,13 @@ const manifests = readdirSync(join(root, "packages"), { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => `packages/${entry.name}/package.json`)
   .filter((relative) => existsSync(join(root, relative)));
+const platformDir = join(root, "packages", "platform");
+if (existsSync(platformDir)) {
+  for (const name of readdirSync(platformDir)) {
+    const relative = `packages/platform/${name}/package.json`;
+    if (existsSync(join(root, relative))) manifests.push(relative);
+  }
+}
 manifests.unshift("package.json");
 
 for (const relative of manifests) {

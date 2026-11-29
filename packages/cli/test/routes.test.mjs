@@ -36,7 +36,7 @@ test("routes are report-only and need a full build manifest", { skip: !hasEngine
   );
 
   const plan = run([
-    "plan", "--with", "routes", "--build", "build-evidence.json", "--allow-dirty", "--json",
+    "plan", "--base", "HEAD", "--with", "routes", "--build", "build-evidence.json", "--allow-dirty", "--json",
   ]);
   assert.equal(plan.status, 1, plan.stderr);
   const planned = JSON.parse(plan.stdout);
