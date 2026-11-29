@@ -1,0 +1,149 @@
+---
+title: "Analyses and candidates"
+description: "Read unified cleanup candidates, run opt-in analyses like duplication, health, and Guard-and-Go, and manage baselines and suppression comments."
+---
+
+Every Shrike finding can be shown as a cleanup candidate with the same shape. Opt-in analyses add evidence to those candidates or block them. They never authorize a deletion on their own: the verifier remains the only authority.
+
+## Cleanup candidates
+
+Add `--cleanup` to `report`, `scan`, or `plan` to include unified candidates. On `report` and `plan`, passing `--with <analysis>` implies `--cleanup`.
+
+```bash
+npx shrike report --cleanup
+npx shrike plan --cleanup --with dupes
+```
+
+The plain report keeps the directory groups and adds a candidate section grouped by kind, confidence, and action. It lists the first twelve candidates; `--verbose` lists every one. `plan --cleanup` builds conflict-aware batches with one verified transform per batch, and lists shared-file conflicts separately.
+
+Each candidate has:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Content-addressed ID, `cand:` followed by 16 hex characters. |
+| `kind` | For example `unused-export`, `unused-file`, `unused-dependency`, `unused-member`, `unused-css`, `stale-flag`, `dead-branch`, `guard-and-go`, or `duplicate-code`. |
+| `subject` | The file, symbol, package, or key the candidate is about. |
+| `confidence` | `proven`, `strong`, `probable`, or `blocked`. |
+| `evidence` | Facts that support removal. |
+| `gaps` | What Shrike could not prove, each with a reason and a remediation. |
+| `action` | The transform that would remove it. |
+| `impact` | Lines, bytes, symbols, files, dependencies, context tokens, and routes. |
+| `risk` | Public API, runtime-hot, test coverage, and dynamic-use flags. |
+| `verification` | The checks, tests, and assertions a cleanup must pass. |
+
+`cleanup.confidenceThreshold` in the [configuration](/reference/configuration) sets the lowest confidence that counts as actionable. The default is `strong`.
+
+### Explain one candidate
+
+```bash
+npx shrike explain cand:0123456789abcdef
+npx shrike explain --all
+```
+
+`explain` prints the evidence, gaps, and verification plan for one candidate, by ID or subject. Pass the same `--with` and `--base` flags you used for the report so its IDs resolve. `--all` lists every candidate.
+
+## Optional evidence with `--with`
+
+| Value | What it adds |
+| --- | --- |
+| `coverage`, `runtime` | Runtime or test coverage joined to symbols. Positive coverage blocks a candidate; absence is a gap. |
+| `type-aware` | TypeScript checker confirmation for interfaces, overrides, and type-only symbols. |
+| `dupes` | `duplicate-code` candidates with a `merge-duplicate` action, from the duplication analysis. |
+| `dead-tests` | Test, story, and fixture files whose imports resolve only to cleanup candidates, unused files, or code that is live solely because a test imports it. These stay `probable`, and a framework entry protects stories and fixtures. |
+| `routes` | Compares source route entries with a full build route manifest (`--build <path>` or `build.snapshot`). Report-only: a missing route is `blocked` with a `route` gap. Partial, stale, or route-less build evidence fails closed. |
+| `flags` | `stale-flag` candidates for removable flag guards. |
+| `surface`, `env`, `i18n`, `config-keys`, `assets` | The static string-surface search. Every result is `blocked` with a `policy` gap until you run the matching [cleanup action](/guides/cleanup-actions#string-surfaces). |
+
+`report --cleanup --base <ref>` also adds `guard-and-go` candidates from the base and head delta.
+
+## Opt-in analyses
+
+Each analysis has its own read-only command. All are off by default and never run on the default `scan` or `report` path, except Guard-and-Go, which runs for deltas.
+
+| Analysis | Command | What it adds |
+| --- | --- | --- |
+| Duplication | `shrike dupes` | Token and AST clone groups and duplicated lines. |
+| Coverage | `shrike coverage` | Covered, uncovered, partial, or unknown status per symbol. |
+| Type-aware | `shrike type-aware` | Checker confirmation for interfaces, overrides, and type-only symbols. |
+| Guard-and-Go | `shrike guard` | Dead code retained behind a new guard or fallback after a change. |
+| Health | `shrike health` | Cyclomatic complexity, CRAP, and churn hotspots. |
+| Architecture | `shrike arch` | Strongly connected cycles and zone-boundary violations. |
+| Flags | `shrike flags` | Feature-flag reads, providers, retirement reasons, and optional age. |
+| Styling | `shrike style` | Unused CSS Module classes, keyframes, font faces, custom-property tokens, duplicate blocks, and broken references. |
+| Security | `shrike security` | Source-to-sink candidates and blind spots. Never auto-fixes. |
+| Similarity | `shrike similar` | Optional model-backed semantic pairs, cached by input hash. |
+| Mutation | `shrike mutation` | Surviving mutants against a baseline. Skips vendor, generated, side-effectful, and public files by default. |
+
+Enable or tune them under `analysis` in the [configuration](/reference/configuration#analysis).
+
+### Guard-and-Go
+
+```bash
+npx shrike guard --base main
+```
+
+Guard-and-Go reports a symbol only when it was live in the base, is dead in the head, and is still declared under a new guard. Provider-backed feature-flag guards, `@deprecated` shims, public API, entry, generated, type-only, module, and declaration-file symbols are not findings. Add `// shrike-ignore guard-and-go` with a reason to suppress one explicitly.
+
+`shrike guard <file>` instead reports the cycles and boundary violations that involve one file.
+
+### Architecture
+
+`shrike arch` reports cycles and zone-boundary violations. A single-symbol cycle counts only when it has a self-loop. Every cycle carries its shortest closed symbol path and the workspace packages that own its files.
+
+Zones are first-match file globs with `allow` and `deny` lists; `deny` wins. `analysis.architecture.policies` adds forbidden-import rules: `include` selects source files and `denyImports` holds glob patterns matched against static, dynamic, and `require()` specifiers. A `node:` prefix is ignored for matching. A policy match is evidence, never deletion authority.
+
+### Health and flags
+
+`shrike health` computes CRAP only when `--coverage <file>` supplies a per-symbol coverage record. Without one, the CRAP field stays unknown instead of assuming zero coverage. `--hotspots` combines each file's maximum cyclomatic complexity with commit counts from `git log` over `--hotspot-days` (default `90`).
+
+`shrike flags --flag-age` adds `ageDays` from `git blame`. `--max-age-days <n>` implies `--flag-age` and keeps only flags at least `n` days old. A flag whose age cannot be determined stays visible instead of being hidden.
+
+## Baselines
+
+A baseline stores content-addressed candidate IDs, not line numbers. When a candidate's evidence changes, its ID changes and the report shows it again.
+
+```bash
+npx shrike baseline save --output .shrike/baseline.json
+npx shrike report --cleanup --baseline .shrike/baseline.json
+npx shrike baseline prune --output .shrike/baseline.json
+```
+
+Without `--output`, `baseline` uses `suppressions.baseline` from the config, then `.shrike/baseline.json`.
+
+## Suppression comments
+
+Source comments hide a single candidate the engine already proved:
+
+```ts
+// shrike-ignore-next-line unused-export -- generated by the schema step
+export const generated = buildSchema();
+
+// shrike-ignore-file unused-file -- fixture loaded by path
+```
+
+`shrike suppressions` lists matched, stale, and reason-less entries. With `--check`, it exits `1` when an entry has no reason and `suppressions.requireReason` is `true` (the default).
+
+`shrike delta` adds an advisory `added-suppression` diagnostic when a change adds a suppression for a finding it also introduces. The warning never changes the delta exit code.
+
+<Note>
+  Baselines and suppressions hide known candidates from reports. They never change the engine's proof.
+</Note>
+
+## Reports for other tools
+
+| Command | Output |
+| --- | --- |
+| `shrike report --format sarif\|codeclimate\|gitlab\|github` | Findings for code scanning, CI, and review annotations. |
+| `shrike viz` | Self-contained HTML report with `dead`, `duplication`, `health`, `architecture`, and `coverage` lenses. Select lenses with `--lens`. |
+| `shrike badge` | SVG dead-weight badge for a README. |
+| `shrike dashboard` | Static HTML summary of candidates, dependencies, and diagnostics. |
+| `shrike lsp` | Language Server Protocol over stdio: diagnostics, hover, and code actions. |
+| `shrike receipt --summary` | Totals from every receipt in `.shrike/receipts/`, with cleanup velocity per verified batch. |
+
+`shrike migrate` reads Knip, Fallow, jscpd, ts-prune, depcheck, and unimported configs and prints a `shrike.config.ts` diff. Add `--write` to write it.
+
+## Next
+
+- [Cleanup actions](/guides/cleanup-actions): remove what these analyses found.
+- [Configuration](/reference/configuration): `analysis`, `cleanup`, and `suppressions` settings.
+- [Commands](/reference/commands): every command and flag.

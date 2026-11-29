@@ -1,0 +1,125 @@
+---
+title: "Cleanup actions"
+description: "Remove unused dependencies, members, CSS, flag guards, dead branches, and string-surface keys with exact spans, verified in a worktree with a receipt."
+---
+
+Cleanup actions extend `shrike clean` beyond unused exports and files. Each action removes one kind of dead weight that the engine located with an exact span, then runs the same baseline, check, revert, and receipt pipeline as [current-state cleanup](/guides/current-state-cleanup).
+
+<Warning>
+  Cleanup actions change repository files and create commits on a new branch. Preview each one with `--dry-run` first. No action commits to the base branch.
+</Warning>
+
+## Before you start
+
+- A clean working tree. Every action exits `2` on a dirty tree.
+- Verification checks. Configure `checks` or provide `typecheck`, `lint`, or `test` scripts; with no checks, the action exits `2`.
+- For `--deps` and `--move-deps`: a lockfile or a `packageManager` field in `package.json`.
+
+## How actions run
+
+- **Current state only.** Actions plan from the current tree, not a branch delta. They reject `--base` and `--all`.
+- **One action per invocation.** Each action has its own evidence, verifier path, and receipt. Passing two action flags exits `2`.
+- **Always in a worktree.** `--in-place` is not supported.
+- **Exact spans only.** A candidate without an exact removal span stays advisory and is skipped. Shrike never guesses an edit.
+- **Same exit codes.** `0` verified or nothing to do, `1` when `--dry-run` found removals, `2` usage, `3` verification failed and changes were reverted, `4` could not run, `5` revert failed.
+
+```bash
+npx shrike clean --members --dry-run
+npx shrike clean --members
+```
+
+## Dependencies
+
+`clean --deps` removes production and dev dependencies that no analyzed module, script, config, or binary references. Shrike removes them only after the project checks pass. Peer, optional, bundled, workspace, and referenced dependencies stay protected.
+
+Removal requires a detected package manager. Shrike regenerates the lockfile with that manager. A repository with neither a lockfile nor a `packageManager` field is refused.
+
+```bash
+npx shrike clean --deps --dry-run
+npx shrike clean --deps
+```
+
+`clean --move-deps` changes only the manifest section:
+
+- A runtime dependency referenced only by tests, stories, fixtures, or tooling moves to `devDependencies`.
+- A dev dependency imported by production code moves to `dependencies`.
+
+The package stays installed and the lockfile is regenerated. Peer, optional, bundled, workspace, and ambiguous declarations never move. `--move-deps` cannot be combined with `--deps`.
+
+<Note>
+  `shrike report`, `clean`, and `clean --all` still treat dependency findings as advisory and never edit `package.json`. Only `clean --deps` and `clean --move-deps` change dependencies.
+</Note>
+
+## Members
+
+`clean --members` removes private class members, enum members, and namespace members that the engine marked with an exact declaration span. Public class members stay advisory.
+
+## CSS
+
+| Action | Removes |
+| --- | --- |
+| `clean --css` | Unused CSS Module rules, as whole rules. |
+| `clean --keyframes` | Unused `@keyframes` blocks, as whole blocks. |
+| `clean --font-face` | Unused `@font-face` rules, as whole rules. |
+| `clean --css-token` | Unused custom-property declarations that own their line. |
+
+Global CSS classes stay advisory. Run [`shrike style`](/guides/analyses) to see what the styling analysis found before you remove anything.
+
+## Flags and dead branches
+
+`clean --flags` removes literal-constant flag guards whose live branch is empty. Only a literal-constant guard with an exact removal span is actionable. Every other flag stays blocked with a `flag-unproven` gap. `clean --with flags` is equivalent.
+
+`clean --branches` removes boolean-literal dead branches: `if (false)` without an alternate, and the alternate of `if (true)`. Shrike re-reads the file before editing and rejects a stale span. A literal test that would require rewriting a live branch is not reported.
+
+## String surfaces
+
+`clean --with <family>` removes static string-surface keys and assets:
+
+| Family | Removes |
+| --- | --- |
+| `env` | Unused env declarations. |
+| `i18n` | Unused translation keys. |
+| `config-keys` | Unused config keys. |
+| `assets` | Unused files under `public/`. |
+| `surface` | All four families. |
+
+The search fails closed. A dynamic env read, translation call, config access, or constructed URL suppresses that family with a diagnostic. `report` and `plan` show every result as `blocked` with a `policy` gap, because an external consumer can read a key outside the analyzed source.
+
+Running `clean --with <family>` is the explicit policy decision. Shrike removes a whole declaration line, a whole JSON member, or a whole asset file, verifies the checks against a baseline, and records the `external-consumer` gap in the receipt. A key that is not alone on its line stays advisory instead of being reformatted.
+
+## Duplicate merges
+
+Shrike never invents a merge. `clean --with dupes --merge-patch <file>` applies a patch written by a human or agent. The patch must touch an instance from the current duplication report. Shrike runs the checks against a baseline, records the groups and the `merge-patch` gap in a `merge-duplicate` receipt, and reverts on a regression. Without `--merge-patch`, the command explains the requirement and exits `2`.
+
+```bash
+npx shrike dupes
+npx shrike clean --with dupes --merge-patch merge.patch --dry-run
+```
+
+## Session cleanup
+
+`clean --session` runs verified cleanup limited to files changed since a session base, including untracked files. Use it after a coding agent finishes a task.
+
+```bash
+npx shrike clean --session --base main --dry-run
+```
+
+Shrike reads the base from `--base`, then the `SHRIKE_SESSION_BASE` environment variable, then `.shrike/session-base`. With none set, the command exits `2`. Add `--tests` to also remove test, story, and fixture files whose imports resolve only to cleanup candidates. `--session` cannot be combined with `--all`, `--deps`, or `--move-deps`.
+
+## Deletion coverage
+
+After every batch, Shrike compares the patch with the planned spans. A batch fails when:
+
+| Verdict | Condition |
+| --- | --- |
+| `incomplete-deletion` | Less than 95% of planned lines were removed. |
+| `guard-and-go` | Planned lines survive behind a new guard. |
+| `out-of-scope-deletion` | The patch touches lines outside the plan. |
+
+The receipt records `plannedLines`, `removedLines`, `retainedLines`, `addedLines`, `outOfScopeLines`, and the verdict, along with the evidence and gaps behind each removal.
+
+## Next
+
+- [Analyses and candidates](/guides/analyses): the candidate model and the opt-in analyses that feed these actions.
+- [Verified pruning](/guides/verified-pruning): batches, checks, receipts, and `recover`.
+- [Commands](/reference/commands): every action flag.

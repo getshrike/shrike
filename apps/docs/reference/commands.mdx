@@ -12,18 +12,25 @@ The `getshrike` binary is equivalent to `shrike`. The examples use `shrike` afte
 | Command | Syntax | Purpose | Mutates | `--json` |
 | --- | --- | --- | --- | --- |
 | `init` | `shrike init [--force]` | Create `shrike.config.ts` and ignore `.shrike/` | Config and `.gitignore` | Yes |
-| `report` | `shrike report [--base <ref>] [--verbose] [--quiet] [--width <n>] [--no-tui] [--allow-dirty]` | Dead-weight report (always plain; run `shrike` with no command for the TUI) | Cache only; branch scope also uses a temporary worktree | Yes |
-| `scan` | `shrike scan` | Current-state dead-code evidence and candidates | Cache only | Yes |
+| `report` | `shrike report [--base <ref>] [--cleanup] [--with <analysis>] [--build <path>] [--baseline <file>] [--format sarif\|codeclimate\|gitlab\|github] [--verbose] [--quiet] [--width <n>] [--no-tui] [--allow-dirty]` | Dead-weight report (always plain; run `shrike` with no command for the TUI). `--cleanup` adds unified cleanup candidates; `--format` prints machine-readable findings for CI and code scanning | Cache only; branch scope also uses a temporary worktree | Yes |
+| `scan` | `shrike scan [--cleanup] [--watch]` | Current-state dead-code evidence and candidates; `--watch` re-runs after edits | Cache only | Yes |
 | `deps` | `shrike deps` | Unused and unlisted dependency evidence | Cache only | Yes |
 | `delta` | `shrike delta --base <ref> [--fail-on newly-dead\|never]` | Whole-graph PR orphan delta | Cache only | Yes |
 | `plan` | `shrike plan --base <ref>` | Deletion batches, impact, blast radius; stores the plan | Cache and `.shrike/` plan artifacts | Yes |
+| `plan --cleanup` | `shrike plan --cleanup [--with <analysis>] [--build <path>]` | Conflict-aware cleanup batches: one verified transform per batch, with shared-file conflicts listed separately | Cache and `.shrike/` plan artifacts | Yes |
 | `clean` | `shrike clean [--base <ref>] [--dry-run] [--json] [--in-place] [--allow-dirty] [--pr] [--tier <tier>] [--build <path>] [--require-build-evidence]` | Apply, verify, and commit branch-orphaned batches; same workflow as `prune` | Worktree, branch commits, receipts, recovery snapshots | Yes |
-| `clean --all` | `shrike clean --all [--dry-run] [--json] [--in-place] [--allow-dirty] [--pr] [--tier <tier>] [--build <path>] [--require-build-evidence]` | Current-state cleanup through the same verified pipeline; incompatible with `--base` | Worktree, branch commits, receipts, recovery snapshots | Yes |
+| `clean --all` | `shrike clean --all [--with coverage\|runtime\|type-aware] [--tests] [--dry-run] [--json] [--in-place] [--allow-dirty] [--pr] [--tier <tier>] [--build <path>] [--require-build-evidence]` | Current-state cleanup through the same verified pipeline; incompatible with `--base` | Worktree, branch commits, receipts, recovery snapshots | Yes |
+| `clean --session` | `shrike clean --session [--base <ref>] [--tests] [--dry-run] [--json]` | Verified cleanup limited to files changed since the session base | Worktree, branch commits, receipts, recovery snapshots | Yes |
 | `prune` | `shrike prune --base <ref> [same options as clean]` | Original name for the branch cleanup workflow | Worktree, branch commits, receipts, recovery snapshots | Yes |
 | `why` | `shrike why <path#Name> [--json]` | Human proof for one symbol; `--json` is exactly the engine proof object | Cache only | Yes |
+| `explain` | `shrike explain <id\|subject> [--all] [--with <analysis>]` | Evidence, gaps, and verification plan for one cleanup candidate; `--all` lists candidates | Cache only | Yes |
+| `guard` | `shrike guard --base <ref>` or `shrike guard <file>` | Guard-and-Go findings for a change, or cycles and boundary violations that involve one file | Cache only | Yes |
+| `session brief` | `shrike session brief --base <ref>` | Bounded post-agent brief: delta, Guard-and-Go findings, new duplicates, and unused dependencies | Cache only | Yes |
 | `verify` | `shrike verify --plan <id> [--in-place] [--allow-dirty] [--tier <tier>] [--quiet]` | Re-run verification for a saved plan, or show a receipt by ID | Worktree and receipts (in-place restores the tree) | Yes |
-| `receipt` | `shrike receipt [id]` | List receipts or show one | No | Yes |
+| `receipt` | `shrike receipt [id] [--summary]` | List receipts or show one; `--summary` reports totals and cleanup velocity per verified batch | No | Yes |
 | `recover` | `shrike recover <snapshot>` | Restore files from a recovery snapshot | Files | Yes |
+| `baseline` | `shrike baseline save\|prune [--output <file>]` | Save or prune a cleanup baseline of candidate IDs | Baseline file | Yes |
+| `suppressions` | `shrike suppressions [--check]` | List suppression comments, stale entries, and missing reasons; `--check` fails on a missing reason | No | Yes |
 | `proof` | `shrike proof <symbol>` | Witness path or proof trace for `path#Name` | Cache only | Yes |
 | `evidence` | `shrike evidence [--build <path>] [--require-build-evidence] [--run-build] [--build-command <cmd>] [--no-client-boundary-leaks]` | Join a Next.js build-evidence export | Cache only | Yes |
 | `install` | `shrike install [--target <target>]... [--dry-run] [--force] [--no-skill] [--no-hook] [--no-scripts] [--scripts] [--claude] [--cursor] [--opencode]` | Write the portable agent skill directory (`SKILL.md` plus four references) and optional adapters or hooks | Agent config files and optional `package.json` scripts | Yes |
@@ -32,11 +39,17 @@ The `getshrike` binary is equivalent to `shrike`. The examples use `shrike` afte
 | `hook uninstall` | `shrike hook uninstall --claude\|--cursor\|--opencode` | Remove only Shrike-managed client hook entries | Client config file | Yes |
 | `hook run` | `shrike hook run [--quiet]` | Compute delta and write a bounded cleanup brief | `.shrike/brief.json` and cache | Yes |
 | `mcp serve` | `shrike mcp serve` | Read-only MCP server over stdio | No | No — JSON-RPC |
+| `lsp` | `shrike lsp` | Language Server Protocol over stdio: diagnostics, hover, and code actions | No | No (LSP) |
+| `viz` | `shrike viz [--output <path>] [--lens <lenses>]` | Self-contained HTML report with `dead`, `duplication`, `health`, `architecture`, and `coverage` lenses; default output `.shrike/report.html` | Output file | Yes |
+| `badge` | `shrike badge [--output <path>] [--label <text>]` | SVG dead-weight badge for a README; default output `.shrike/badge.svg` | Output file | Yes |
+| `dashboard` | `shrike dashboard [--output <path>]` | Static HTML summary of candidates, dependencies, and diagnostics; default output `.shrike/dashboard.html` | Output file | Yes |
+| `migrate` | `shrike migrate [--write] [--force]` | Read Knip, Fallow, jscpd, ts-prune, depcheck, and unimported configs and print a `shrike.config.ts` diff; `--write` writes it | Config with `--write` | Yes |
+| `plugin-check` | `shrike plugin-check <manifest>` | Validate a host-side plugin manifest without executing it | No | Yes |
 | `cache clean` | `shrike cache clean` | Delete the configured cache directory | Cache (deletes it) | Yes |
 | `cache verify` | `shrike cache verify` | Check cached snapshots for the expected schema version | No | Yes |
 | `version` | `shrike version` | Host version, protocol version, and engine name | No | Yes |
 
-`delta`, `plan`, `clean`, and `prune` accept `--base <ref>`. If omitted, Shrike tries `origin/main`, `main`, `origin/master`, then `master`. `clean --all` is the exception: it has no branch base and rejects `--base`.
+`delta`, `plan`, `clean`, and `prune` accept `--base <ref>`. If omitted, Shrike tries `origin/main`, `main`, `origin/master`, then `master`. `clean --all` is the exception: it has no branch base and rejects `--base`. `clean --session` reads its base from `--base`, then `SHRIKE_SESSION_BASE`, then `.shrike/session-base`, and exits `2` when none is set.
 
 ## Aliases and related commands
 
@@ -57,6 +70,43 @@ The `getshrike` binary is equivalent to `shrike`. The examples use `shrike` afte
 
 Both paths use the same worktree, baseline, checks, bisection, revert, receipt, and optional `--pr` machinery. Neither commits to the base branch.
 
+## Cleanup actions
+
+Each action is a current-state cleanup with its own evidence, verifier path, and receipt. Actions always verify in a worktree. Run one action per invocation; combining two exits `2`. `--deps` and `--move-deps` reject `--all` and `--base`. See [Cleanup actions](/guides/cleanup-actions) for what each one removes and what stays protected.
+
+| Command | What it removes or changes |
+| --- | --- |
+| `shrike clean --deps [--dry-run] [--json] [--tier <tier>]` | Unused prod and dev dependencies; regenerates the lockfile with the detected package manager. |
+| `shrike clean --move-deps [--dry-run] [--json] [--tier <tier>]` | Moves one-sided dependencies between `dependencies` and `devDependencies`; regenerates the lockfile. |
+| `shrike clean --members [--dry-run] [--json] [--tier <tier>]` | Private members with an exact declaration span. |
+| `shrike clean --css [--dry-run] [--json] [--tier <tier>]` | Unused CSS Module rules with an exact whole-rule span. |
+| `shrike clean --keyframes [--dry-run]` | Unused `@keyframes` blocks with an exact whole-block span. |
+| `shrike clean --font-face [--dry-run]` | Unused `@font-face` rules with an exact whole-rule span. |
+| `shrike clean --css-token [--dry-run]` | Unused custom-property declarations that own their line. |
+| `shrike clean --flags [--dry-run] [--json] [--tier <tier>]` | Literal-constant flag guards whose live branch is empty. `--with flags` is equivalent. |
+| `shrike clean --branches [--dry-run]` | Boolean-literal dead branches with an exact removal span. |
+| `shrike clean --with env\|i18n\|config-keys\|assets\|surface [--dry-run] [--json]` | Static string-surface keys or `public/` assets with exact edits. |
+| `shrike clean --with dupes --merge-patch <file> [--dry-run] [--json]` | Verifies a duplicate merge patch written by a human or agent. Shrike never writes the merge itself. |
+
+## Opt-in analyses
+
+These commands never edit project source and are off by default. They add evidence to cleanup candidates or block them; they never authorize a deletion. See [Analyses and candidates](/guides/analyses).
+
+| Command | Purpose |
+| --- | --- |
+| `shrike dupes [--mode] [--near]` | Clone groups and duplicated percentage. |
+| `shrike health [--threshold <n>] [--hotspots] [--coverage <file>]` | Cyclomatic complexity, CRAP, and churn hotspots. |
+| `shrike arch [--preset <name>]` | Cycles and zone-boundary violations. |
+| `shrike flags [--flag-age] [--max-age-days <n>]` | Feature-flag reads and retirement evidence. |
+| `shrike style [--css-scope module\|global] [--allow-unused]` | Unused CSS Module classes and broken references. Global classes stay advisory unless you pass `--allow-unused`. |
+| `shrike security` | Source-to-sink candidates and blind spots. Never auto-fixes. |
+| `shrike coverage --runtime <dir>\|--tests <file>` | Normalize coverage and join it to symbols. |
+| `shrike type-aware` | Confirm candidates with the TypeScript checker. |
+| `shrike similar [--model <id>]` | Semantic similarity candidates, cached by input hash. |
+| `shrike mutation [--changed\|--all]` | Mutation testing against a baseline. Writes to the cache. |
+
+`report`, `plan`, `explain`, and `clean` accept `--with <analysis>`, where `<analysis>` is one of `coverage`, `runtime`, `type-aware`, `dupes`, `dead-tests`, `routes`, `flags`, `surface`, `env`, `i18n`, `config-keys`, or `assets`. Passing `--with` to `report` or `plan` implies `--cleanup`. On `clean --base` and `clean --all`, `--with coverage`, `runtime`, or `type-aware` adds evidence that can block a candidate. The string-surface families and `dupes` select their own clean actions. On `clean`, `--tests` is shorthand for `--with dead-tests` and requires `--all` or `--session`. `--with routes` is report-only, and `clean` rejects it.
+
 ## Exit codes
 
 | Exit | Meaning |
@@ -74,6 +124,8 @@ The per-command nuances — including why `report` returns `1` for findings but 
 
 - [Cleanup report](/guides/cleanup-report) — read the report and the metric.
 - [Current-state cleanup](/guides/current-state-cleanup) — `clean --all`.
+- [Cleanup actions](/guides/cleanup-actions): dependencies, members, CSS, flags, branches, string surfaces, duplicate merges, and session cleanup.
+- [Analyses and candidates](/guides/analyses): the candidate model, opt-in analyses, baselines, and suppressions.
 - [Branch cleanup](/guides/branch-cleanup) — `clean --base` and draft PRs.
 - [Verified pruning](/guides/verified-pruning) — batches, checks, receipts, and `recover`.
 - [Report format](/reference/report-format) — the JSON contract.
