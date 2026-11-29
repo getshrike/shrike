@@ -4,6 +4,57 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] — 2026-11-29
+
+The cleanup-engine release: one candidate model for every finding, verified
+deletion actions, and opt-in structural analyses for JavaScript/TypeScript
+projects.
+
+### Added
+
+- `shrike-core::cleanup`: a unified candidate model with content-addressed IDs,
+  supporting evidence, contradictions, gaps, impact, risk, and verification
+  plans. `cleanup-report` and `receipt` schemas are version 1.1.
+- `shrike dupes`, `health`, `arch`, `flags`, `style`, `security`, `coverage`,
+  `type-aware`, `similar`, and `mutation`: deterministic clone detection,
+  complexity/CRAP and churn, cycles and zone policies, flag retirement,
+  styling evidence, source-to-sink candidates, coverage joins, checker
+  confirmation, semantic similarity, and mutation review.
+- `shrike clean` actions for dependencies, misplaced dependencies, members, CSS
+  classes/tokens/keyframes/font faces, literal flag guards, literal dead
+  branches, string surfaces, and reviewed duplicate merges. Each action runs a
+  worktree verification with baseline checks, deletion coverage, receipts, and
+  revert-on-failure.
+- Guard-and-Go detection, `shrike session brief`, `shrike clean --session`,
+  baselines with reasons, suppressions with stale detection, and bounded
+  read-only MCP tools for cleanup candidates, explanations, deletion
+  verification, duplication groups, coverage, session briefs, and budgets.
+- LSP diagnostics/code actions, `viz`, plugin validation, config migration from
+  Knip/Fallow/jscpd/ts-prune/depcheck/unimported, SARIF/CodeClimate/GitLab/GitHub
+  reporters, badge/dashboard output, and a cleanup benchmark harness.
+- `docs/code-patterns.md`: contributor conventions for the Rust and TypeScript
+  halves of the repository, with a new-crate/package checklist.
+
+### Changed
+
+- `report`, `scan`, and `plan` accept `--cleanup` and `--with`; `scan` supports
+  `--watch`. `explain` resolves a candidate by ID or subject and points at the
+  verifier that owns its action.
+- Receipts include deletion coverage, evidence, gaps, and removal assertions;
+  cleanup velocity is deterministic and derived from verified batches.
+- Workspace crate versions, protocol constants, and package manifests are
+  updated together by `scripts/set-version.mjs`.
+
+### Fixed
+
+- Analysis output uses code-point ordering and root-relative hashing, so
+  artifacts are byte-identical across hosts and checkout directories.
+- Mutation reports no longer embed wall-clock durations; persisted baselines
+  clear capture time and per-check timing. The similarity cache is now read as
+  well as written, with malformed entries rejected.
+- Fixture and e2e gates cover dead branches, stale spans, dynamic CSS, and
+  Guard-and-Go false-positive controls.
+
 ## [1.1.0] — 2026-11-27
 
 The agent-first cleanup release: dead-weight reporting, verified `clean` and
@@ -167,6 +218,7 @@ gates and release steps are recorded in [`docs/release.md`](docs/release.md).
 - The Windows arm64 target and a standalone single-binary distribution are
   post-1.0; `win32-x64` is the only Windows platform package.
 
+[1.2.0]: https://github.com/getshrike/shrike/releases/tag/v1.2.0
 [1.1.0]: https://github.com/getshrike/shrike/releases/tag/v1.1.0
 [1.0.1]: https://github.com/getshrike/shrike/releases/tag/v1.0.1
 [1.0.0]: https://github.com/getshrike/shrike/releases/tag/v1.0.0
