@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
@@ -10,21 +10,23 @@ import { formatCount, writeHuman, writeJson, writeStderr } from "../output.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
 import { commitAll, createBranchWorktree, ensureBranch, isDirty, listRemotes, pullRequestBase, restoreAll } from "../git.ts";
 import {
-  classifyCheck, detectPackageManager, detectRepositoryChecks, runChecks,
-  type Baseline, type CheckResult, type CheckSpec, type ComparedCheck,
+  classifyCheck, detectPackageManager, detectRepositoryChecks, measureDeletion, readPackageScripts,
+  runChecks, selectTests, selectedTestCheck,
+  type Baseline, type CheckResult, type CheckSpec, type ComparedCheck, type PlannedSpan,
 } from "@shrike/verifier";
 import {
   readReceipt, renderPrBody, renderReceiptComment, writeReceipt,
-  type ReceiptRejection,
+  type ReceiptDeletionCoverage, type ReceiptRemovalAssertion, type ReceiptRejection,
 } from "@shrike/receipts";
 import { analyze, analyzePair, toReceiptBuild, type AnalysisPair } from "../session.ts";
 import { storePlan } from "../plan-store.ts";
 import { loadOrCaptureBaseline } from "../baseline.ts";
 import {
-  bisectBatch, blockingChecks, makeReceipt, parseTier, rejectionsFor, subsetBatch,
-  type BatchLike,
+  bisectBatch, blockingChecks, compareChecks, deletionCoverageRejection, makeReceipt, parseTier, rejectionsFor,
+  subsetBatch, type BatchLike,
 } from "../receipts.ts";
-import { applySymbols, writePatch } from "../apply.ts";
+import { applySymbols, contentLineCount, writePatch } from "../apply.ts";
+import { createRemovalAssertion } from "../assertion.ts";
 import { renderPlan } from "../render.ts";
 import type { Plan, Snapshot } from "../cli-types.ts";
 
@@ -60,11 +62,53 @@ export async function branchCleanupCommand(
 ): Promise<number> {
   return runCleanup(root, args, {
     command,
+    extraFlags: ["with", "build"],
     prepare: async ({ root: repository, args: parsed, config, tier }) => {
       const pair = await analyzePair(repository, parsed, {
         allowDirty: config.verification.allowDirty,
-        extraFlags: ["pr", "verify", "receipt"],
+        extraFlags: ["pr", "verify", "receipt", "session", "with", "build"],
       });
+      const withValue = stringFlag(parsed, "with");
+      const { isCleanupAnalysis, CLEANUP_ANALYSES, isSurfaceAnalysis } = await import("../cleanup.ts");
+      if (withValue !== undefined && !isCleanupAnalysis(withValue)) {
+        throw new UsageError(
+          `invalid --with value: ${withValue}; expected ${CLEANUP_ANALYSES.join(", ")}`,
+        );
+      }
+      if (isSurfaceAnalysis(withValue)) {
+        throw new UsageError(
+          `${withValue} is a current-state surface action; use \`shrike clean --with ${withValue}\``,
+        );
+      }
+      if (withValue === "dupes") {
+        throw new UsageError(
+          "dupes merges only through the verifier; use `shrike clean --with dupes --merge-patch <file>`",
+        );
+      }
+      if (withValue === "routes") {
+        throw new UsageError(
+          "routes are report-only; use `shrike report --with routes` or `shrike plan --with routes`",
+        );
+      }
+      if (withValue !== undefined) {
+        const { projectCleanupForRoot, gateCleanupInputs } = await import("../cleanup.ts");
+        const { projection } = await projectCleanupForRoot(
+          repository,
+          pair.head,
+          config,
+          withValue,
+          stringFlag(parsed, "build"),
+        );
+        const gate = gateCleanupInputs(pair.head, projection);
+        const blocked = new Set(gate.blocked);
+        const hidden = new Set(gate.hidden);
+        pair.delta.newlyDead = pair.delta.newlyDead.filter(
+          (item) => !blocked.has(item.symbol) && !hidden.has(item.symbol),
+        );
+        pair.delta.newlyDeadFiles = pair.delta.newlyDeadFiles.filter(
+          (file) => !blocked.has(file) && !hidden.has(file),
+        );
+      }
       const plan = await requestEngine<Plan>("plan", {
         snapshot: pair.head,
         delta: pair.delta,
@@ -84,9 +128,14 @@ export async function runCleanup(
   rejectUnknownFlags(args, [
     "json", "base", "help", "allow-dirty", "pr", "in-place", "verify", "receipt",
     "dry-run", "no-checks", "build", "require-build-evidence", "run-build",
-    "build-command", "no-client-boundary-leaks", "tier",
+    "build-command", "no-client-boundary-leaks", "tier", "session", "routes",
     ...(options.extraFlags ?? []),
   ]);
+  if (booleanFlag(args, "routes")) {
+    throw new UsageError(
+      "routes are report-only; use `shrike report --with routes` or `shrike plan --with routes`",
+    );
+  }
   if (booleanFlag(args, "no-checks")) {
     throw new UsageError("--no-checks is not supported: a verified deletion requires at least one project check");
   }
@@ -107,20 +156,22 @@ export async function runCleanup(
     patchPath: string,
     rejected: ReceiptRejection[] = [],
     recovery?: RecoveryReference,
-  ) => makeReceipt(root, pair, plan, batch, checks, outcome, patchPath, rejected, recovery, receiptBuild);
+    deletionCoverage?: ReceiptDeletionCoverage,
+    removalAssertion?: ReceiptRemovalAssertion,
+  ) => makeReceipt(root, pair, plan, batch, checks, outcome, patchPath, rejected, recovery, receiptBuild, deletionCoverage, removalAssertion);
   pair.cleanup();
   const current = options.scope === "current";
   const branch = `${config.pr.branchPrefix}-${plan.id.replace(/^plan_/, "")}`;
   const emit = (value: Record<string, unknown>): void => {
-    if (!current) {
-      writeJson(value);
-      return;
+    const output: Record<string, unknown> = { ...value };
+    if (current) output.scope = "current";
+    if (Array.isArray(value.receipts)) {
+      output.receipts = (value.receipts as string[]).map((path) => relative(root, path)).sort();
     }
-    const outputReceipts = Array.isArray(value.receipts)
-      ? (value.receipts as string[]).map((path) => relative(root, path)).sort()
-      : [];
-    const worktreePath = typeof value.worktree === "string" ? relative(root, value.worktree) : null;
-    writeJson({ scope: "current", ...value, receipts: outputReceipts, worktree: worktreePath });
+    if (typeof value.worktree === "string") {
+      output.worktree = relative(root, value.worktree);
+    }
+    writeJson(output);
   };
   const relativeReceipts = (paths: readonly string[]): string[] =>
     paths.map((path) => relative(root, path)).sort();
@@ -169,13 +220,10 @@ export async function runCleanup(
     let rejectedBatches = 0;
     const receipts: string[] = [];
 
-    const compare = async (): Promise<ComparedCheck[]> => {
-      const after = await runChecks(checks, { cwd: workingRoot });
-      return after.map((result: CheckResult) => {
-        const base = baseline.checks.find((check) => check.name === result.name);
-        return { ...result, baselineStatus: base?.status ?? "missing", baselineSignature: base?.signature ?? null, classification: classifyCheck(result, base) };
-      });
-    };
+    const compare = async (): Promise<ComparedCheck[]> =>
+      compareChecks(await runChecks(checks, { cwd: workingRoot }), baseline);
+    const measurePatch = (patchPath: string, planned: PlannedSpan[]) =>
+      measureDeletion(readFileSync(join(root, patchPath), "utf8"), planned);
     const restore = (): void => {
       try {
         restoreAll(workingRoot);
@@ -210,16 +258,149 @@ export async function runCleanup(
       // tree so every edit uses current byte offsets and line numbers.
       return analyze(workingRoot, config);
     };
-    const applyAndCompare = async (symbols: string[], batch: BatchLike): Promise<{ compared: ComparedCheck[]; blocking: ComparedCheck[]; lines: number }> => {
+    const applyAndCompare = async (symbols: string[], batch: BatchLike): Promise<{ compared: ComparedCheck[]; blocking: ComparedCheck[]; lines: number; planned: PlannedSpan[]; selectedTests?: string[] }> => {
       const currentSnapshot = await restoreAndAnalyze();
       const batchWholeFiles = batch.files.filter((file) => wholeFiles.has(file));
+      const planned: PlannedSpan[] = symbols.flatMap((key) => {
+        const symbol = currentSnapshot.symbols.find((candidate) => candidate.key === key);
+        if (!symbol) return [];
+        const startLine = Math.max(1, symbol.span.line);
+        const declaredEnd = symbol.span.endLine ?? 0;
+        const endLine = declaredEnd >= startLine
+          ? declaredEnd
+          : startLine + Math.max(1, symbol.lines) - 1;
+        return [{ file: symbol.file, startLine, endLine }];
+      });
+      for (const file of batchWholeFiles) {
+        const record = currentSnapshot.files.find((candidate) => candidate.path === file);
+        if (!record) continue;
+        let lines = record.lines;
+        try {
+          lines = contentLineCount(readFileSync(join(workingRoot, file), "utf8"));
+        } catch {
+          // A missing file was already handled by applySymbols.
+        }
+        planned.push({ file, startLine: 1, endLine: Math.max(1, lines) });
+      }
+      // `applySymbols` also deletes a file when every one of its symbols is in
+      // the batch. Those lines are in scope even though no single symbol span
+      // covers them (the import lines are the common example).
+      const deleting = new Set(symbols);
+      const live = new Set(currentSnapshot.live ?? []);
+      const symbolsByFile = new Map<string, string[]>();
+      for (const symbol of currentSnapshot.symbols) {
+        const list = symbolsByFile.get(symbol.file) ?? [];
+        list.push(symbol.key);
+        symbolsByFile.set(symbol.file, list);
+      }
+      for (const [file, keys] of symbolsByFile) {
+        if (batchWholeFiles.includes(file)) continue;
+        const fileSymbols = keys.filter((key) => !key.endsWith("#__module__"));
+        if (fileSymbols.length === 0 || !fileSymbols.every((key) => deleting.has(key))) continue;
+        if (live.has(`${file}#__module__`)) continue;
+        const record = currentSnapshot.files.find((candidate) => candidate.path === file);
+        if (!record || record.publicApi || record.generated || record.parseStatus !== "ok") continue;
+        let lines = record.lines;
+        try {
+          lines = contentLineCount(readFileSync(join(workingRoot, file), "utf8"));
+        } catch {
+          // A missing file was already handled by applySymbols.
+        }
+        planned.push({ file, startLine: 1, endLine: Math.max(1, lines) });
+      }
       const lines = applySymbols(workingRoot, currentSnapshot, symbols, { wholeFiles: batchWholeFiles });
-      const compared = checksEnabled && lines > 0 ? await compare() : [];
-      return { compared, blocking: blockingChecks(compared), lines };
+      if (!checksEnabled || lines === 0) {
+        return { compared: [], blocking: [], lines, planned };
+      }
+      // Run the selected tests first. A failure here rejects the batch without
+      // paying for the full suite; a pass still runs every configured check.
+      const selected = selectTests(currentSnapshot, symbols);
+      const selectedCheck = selectedTestCheck(
+        workingRoot,
+        readPackageScripts(workingRoot).test,
+        selected,
+      );
+      if (selectedCheck !== null) {
+        const [result] = await runChecks([selectedCheck], { cwd: workingRoot });
+        const check: ComparedCheck | undefined = result
+          ? {
+              ...result,
+              baselineStatus: "missing",
+              baselineSignature: null,
+              classification: classifyCheck(result, undefined),
+            }
+          : undefined;
+        if (check === undefined || check.classification !== "pass") {
+          const compared = check ? [check] : [];
+          return {
+            compared,
+            blocking: blockingChecks(compared),
+            lines,
+            planned,
+            selectedTests: selected,
+          };
+        }
+        const compared = await compare();
+        return {
+          compared: [check, ...compared],
+          blocking: blockingChecks(compared),
+          lines,
+          planned,
+          selectedTests: selected,
+        };
+      }
+      const compared = await compare();
+      return {
+        compared,
+        blocking: blockingChecks(compared),
+        lines,
+        planned,
+        selectedTests: selected,
+      };
     };
     const snapshotBatch = (batch: BatchLike): void => {
       activeBatch = batch;
       activeRecovery = writeRecoverySnapshot(root, pair.headCommit, batch.files);
+    };
+    const runAssertion = async (
+      working: string,
+      batchId: string,
+      symbols: string[],
+      compared: ComparedCheck[],
+    ): Promise<{ check: ComparedCheck; reference: ReceiptRemovalAssertion }> => {
+      const reference = createRemovalAssertion(working, batchId, symbols);
+      const [result] = await runChecks([{
+        name: "removal-assertion",
+        command: reference.command,
+        cwd: working,
+        timeoutMs: 30_000,
+        required: true,
+      }], { cwd: working });
+      const check: ComparedCheck = result
+        ? {
+            ...result,
+            baselineStatus: "missing",
+            baselineSignature: null,
+            classification: classifyCheck(result, undefined),
+          }
+        : {
+            name: "removal-assertion",
+            command: reference.command,
+            status: "error",
+            exitCode: null,
+            durationMs: 0,
+            output: "removal assertion did not run",
+            signature: "sha256:assertion-missing",
+            timedOut: false,
+            reruns: 0,
+            flaky: false,
+            required: true,
+            baselineStatus: "missing",
+            baselineSignature: null,
+            classification: "error",
+          };
+      void compared;
+      return { check, reference };
     };
 
     try {
@@ -229,9 +410,48 @@ export async function runCleanup(
         activeCompared = applied.compared;
         activePatch = writePatch(root, workingRoot, batch.id);
         if (applied.lines === 0) continue;
+        const deletion = measurePatch(activePatch, applied.planned);
+        if (deletion.verdict !== "complete") {
+          restore();
+          const receipt = make(
+            { ...batch, lines: applied.lines },
+            applied.compared,
+            "rejected",
+            activePatch,
+            [deletionCoverageRejection(batch.symbols, batch.files, deletion)],
+            undefined,
+            deletion,
+          );
+          receipts.push(writeReceipt(root, receipt));
+          hadRejection = true;
+          rejectedBatches += 1;
+          outcome = "rejected";
+          if (!booleanFlag(args, "json")) {
+            writeHuman(`Shrike: rejected ${batch.id} (${deletion.verdict}: ${deletion.retainedLines} planned line(s) retained).`);
+          }
+          continue;
+        }
         if (applied.blocking.length === 0) {
+          const assertion = config.cleanup.requireRemovalAssertion
+            ? await runAssertion(workingRoot, batch.id, batch.symbols, applied.compared)
+            : null;
+          if (assertion && assertion.check.classification !== "pass") {
+            restore();
+            const receipt = make({ ...batch, lines: applied.lines }, [...applied.compared, assertion.check], "rejected", activePatch, [{
+              symbols: batch.symbols,
+              files: batch.files,
+              check: "removal-assertion",
+              signature: "assertion-failed",
+              reason: "the removed declaration is still present after the edit",
+            }], undefined, deletion, assertion.reference);
+            receipts.push(writeReceipt(root, receipt));
+            hadRejection = true;
+            rejectedBatches += 1;
+            outcome = "rejected";
+            continue;
+          }
           commitAll(workingRoot, `shrike: remove ${batch.symbols.length} dead symbols (${batch.id})`);
-          const receipt = make({ ...batch, lines: applied.lines }, applied.compared, "verified", activePatch);
+          const receipt = make({ ...batch, lines: applied.lines }, assertion ? [...applied.compared, assertion.check] : applied.compared, "verified", activePatch, [], undefined, deletion, assertion?.reference);
           receipts.push(writeReceipt(root, receipt));
           if (!booleanFlag(args, "quiet") && !booleanFlag(args, "json")) writeHuman(`Verified ${batch.id}: ${batch.symbols.length} symbols, ${batch.files.length} files.`);
           continue;
@@ -255,8 +475,18 @@ export async function runCleanup(
             activeCompared = retry.compared;
             const retryPatch = writePatch(root, workingRoot, batch.id);
             activePatch = retryPatch;
+            const retryDeletion = measurePatch(retryPatch, retry.planned);
+            if (retryDeletion.verdict !== "complete") {
+              restore();
+              const receipt = make({ ...batch, lines: retry.lines }, retry.compared, "rejected", retryPatch, [deletionCoverageRejection(batch.symbols, batch.files, retryDeletion)], undefined, retryDeletion);
+              receipts.push(writeReceipt(root, receipt));
+              hadRejection = true;
+              rejectedBatches += 1;
+              outcome = "rejected";
+              continue;
+            }
             commitAll(workingRoot, `shrike: remove ${batch.symbols.length} dead symbols (${batch.id})`);
-            const receipt = make({ ...batch, lines: retry.lines }, retry.compared, "flaky", retryPatch);
+            const receipt = make({ ...batch, lines: retry.lines }, retry.compared, "flaky", retryPatch, [], undefined, retryDeletion);
             receipts.push(writeReceipt(root, receipt));
             if (!booleanFlag(args, "quiet") && !booleanFlag(args, "json")) writeHuman(`Verified ${batch.id} (flaky on first attempt).`);
             continue;
@@ -305,8 +535,18 @@ export async function runCleanup(
         const remainderBatch = subsetBatch(snapshot, batch, remainder, `${batch.id}-verified`);
         const remainderPatch = writePatch(root, workingRoot, remainderBatch.id);
         activePatch = remainderPatch;
+        const remainderDeletion = measurePatch(remainderPatch, remainderRun.planned);
+        if (remainderDeletion.verdict !== "complete") {
+          restore();
+          const rejectedRemainder = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, "rejected", remainderPatch, [deletionCoverageRejection(remainderBatch.symbols, remainderBatch.files, remainderDeletion)], undefined, remainderDeletion);
+          receipts.push(writeReceipt(root, rejectedRemainder));
+          hadRejection = true;
+          rejectedBatches += 1;
+          outcome = "rejected";
+          continue;
+        }
         commitAll(workingRoot, `shrike: remove ${remainder.length} dead symbols (${batch.id})`);
-        const verifiedReceipt = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, "verified", remainderPatch);
+        const verifiedReceipt = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, "verified", remainderPatch, [], undefined, remainderDeletion);
         receipts.push(writeReceipt(root, verifiedReceipt));
         if (!booleanFlag(args, "quiet") && !booleanFlag(args, "json")) writeHuman(`Verified ${remainder.length} of ${batch.symbols.length} symbols from ${batch.id}.`);
       }

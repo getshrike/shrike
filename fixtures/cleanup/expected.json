@@ -1,0 +1,168 @@
+{
+  "schemaVersion": "1.0",
+  "command": "cleanup",
+  "scenarios": [
+    {
+      "id": "all-dead-clones",
+      "expect": {
+        "candidates": [
+          {
+            "subject": "src/dead-a.ts",
+            "kind": "unused-file",
+            "action": "delete-file",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/dead-a.ts#deadA",
+            "kind": "unused-export",
+            "action": "delete-symbol",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/dead-b.ts",
+            "kind": "unused-file",
+            "action": "delete-file",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/dead-b.ts#deadB",
+            "kind": "unused-export",
+            "action": "delete-symbol",
+            "confidence": "proven"
+          }
+        ],
+        "summary": {
+          "candidates": 4,
+          "actionable": 4,
+          "blocked": 0
+        }
+      }
+    },
+    {
+      "id": "basic",
+      "expect": {
+        "candidates": [
+          {
+            "subject": "src/dead.ts",
+            "kind": "unused-file",
+            "action": "delete-file",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/dead.ts#dead",
+            "kind": "unused-export",
+            "action": "delete-symbol",
+            "confidence": "proven"
+          }
+        ],
+        "summary": {
+          "candidates": 2,
+          "actionable": 2,
+          "blocked": 0
+        }
+      }
+    },
+    {
+      "id": "dead-branches",
+      "expect": {
+        "candidates": [
+          {
+            "subject": "src/index.ts#else@11",
+            "kind": "dead-branch",
+            "action": "remove-branch",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/index.ts#then@2",
+            "kind": "dead-branch",
+            "action": "remove-branch",
+            "confidence": "proven"
+          }
+        ],
+        "summary": {
+          "candidates": 2,
+          "actionable": 2,
+          "blocked": 0
+        }
+      }
+    },
+    {
+      "id": "dead-files",
+      "expect": {
+        "candidates": [
+          {
+            "subject": "src/__fixtures__/dead-sample.ts",
+            "kind": "unused-fixture",
+            "action": "remove-fixture",
+            "confidence": "probable"
+          },
+          {
+            "subject": "src/dead.test.ts",
+            "kind": "dead-test",
+            "action": "remove-test",
+            "confidence": "probable"
+          },
+          {
+            "subject": "src/live.test.ts#testLive",
+            "kind": "unused-export",
+            "action": "delete-symbol",
+            "confidence": "proven"
+          }
+        ],
+        "summary": {
+          "candidates": 3,
+          "actionable": 3,
+          "blocked": 0
+        }
+      }
+    },
+    {
+      "id": "evidence-records",
+      "expect": {
+        "candidates": [
+          {
+            "subject": "package.json#left-pad@^1.0.0",
+            "kind": "misplaced-dependency",
+            "action": "move-dependency",
+            "confidence": "probable"
+          },
+          {
+            "subject": "src/flag.ts#BETA@4",
+            "kind": "stale-flag",
+            "action": "remove-flag-branch",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/guard.ts#kept",
+            "kind": "guard-and-go",
+            "action": "remove-guarded-code",
+            "confidence": "proven"
+          }
+        ],
+        "summary": {
+          "candidates": 3,
+          "actionable": 3,
+          "blocked": 0
+        }
+      }
+    },
+    {
+      "id": "routes",
+      "expect": {
+        "candidates": [
+          {
+            "subject": "app/orphan/page.tsx",
+            "kind": "unused-route",
+            "action": "remove-route",
+            "confidence": "blocked"
+          }
+        ],
+        "summary": {
+          "candidates": 1,
+          "actionable": 0,
+          "blocked": 1
+        }
+      }
+    }
+  ]
+}

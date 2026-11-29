@@ -1,0 +1,160 @@
+{
+  "schemaVersion": "1.0",
+  "scenarios": [
+    {
+      "id": "exact",
+      "options": {
+        "minTokens": 20,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 1,
+        "instances": 2,
+        "files": [
+          "a.ts",
+          "b.ts"
+        ]
+      }
+    },
+    {
+      "id": "renamed",
+      "options": {
+        "mode": "mild",
+        "minTokens": 20,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 1,
+        "instances": 2
+      }
+    },
+    {
+      "id": "near",
+      "options": {
+        "near": true,
+        "minTokens": 20,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 1,
+        "instances": 2
+      }
+    },
+    {
+      "id": "short",
+      "options": {
+        "minTokens": 30,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 0
+      }
+    },
+    {
+      "id": "boilerplate",
+      "options": {
+        "minTokens": 40,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 0
+      }
+    },
+    {
+      "id": "public-api",
+      "config": {
+        "publicApi": [
+          "src/public.ts"
+        ]
+      },
+      "options": {
+        "minTokens": 20,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 1,
+        "instances": 2,
+        "files": [
+          "src/dead.ts",
+          "src/public.ts"
+        ]
+      }
+    },
+    {
+      "id": "regex",
+      "options": {
+        "mode": "mild",
+        "minTokens": 20,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 1,
+        "instances": 2
+      }
+    },
+    {
+      "id": "generated",
+      "config": {
+        "generated": [
+          "gen/**"
+        ]
+      },
+      "options": {
+        "minTokens": 20,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 0,
+        "diagnostics": [
+          "generated_file"
+        ]
+      }
+    },
+    {
+      "id": "unparsed",
+      "options": {
+        "minTokens": 20,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 0,
+        "diagnostics": [
+          "unparsed_file"
+        ]
+      }
+    },
+    {
+      "id": "jsx",
+      "options": {
+        "minTokens": 20,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 1,
+        "instances": 2
+      }
+    },
+    {
+      "id": "literals",
+      "options": {
+        "minTokens": 20,
+        "minLines": 3
+      },
+      "expect": {
+        "groups": 1,
+        "instances": 2
+      }
+    },
+    {
+      "id": "family",
+      "options": {
+        "minTokens": 20,
+        "minLines": 3
+      },
+      "expect": {
+        "groupsAtLeast": 2,
+        "families": 1
+      }
+    }
+  ]
+}

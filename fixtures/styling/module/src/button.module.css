@@ -1,0 +1,30 @@
+.used {
+  color: red;
+  font-family: "Used Font", sans-serif;
+  animation: spin 1s;
+  --used-token: 1px;
+  --unused-token: 2px;
+  border-color: var(--used-token);
+}
+
+.unused {
+  color: blue;
+}
+
+@keyframes spin {
+  from { opacity: 0; }
+}
+
+@keyframes unused-fade {
+  from { opacity: 0; }
+}
+
+@font-face {
+  font-family: "Used Font";
+  src: url(used.woff2);
+}
+
+@font-face {
+  font-family: "Unused Font";
+  src: url(unused.woff2);
+}

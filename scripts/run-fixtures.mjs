@@ -6,10 +6,11 @@
  * native engine over every delta scenario and checks the expected newly-dead
  * symbols. Verification fixtures are reported but executed by the host tests.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { engineRequest } from "./lib/engine.mjs";
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const engine = process.env.SHRIKE_ENGINE ?? join(root, "target", "debug", "shrike-engine");
@@ -21,24 +22,7 @@ function readJson(path) {
 }
 
 function request(command, payload) {
-  return new Promise((resolveRequest, reject) => {
-    const child = spawn(engine, [], { stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      const line = stdout.split("\n").find((value) => value.trim());
-      if (!line) return reject(new Error(`engine exit ${code}: ${stderr.trim()}`));
-      const response = JSON.parse(line);
-      if (!response.ok) return reject(new Error(`${response.error.code}: ${response.error.message}`));
-      resolveRequest(response.result);
-    });
-    child.stdin.end(`${JSON.stringify({ protocolVersion: "1.0", id: "fixture", command, payload })}\n`);
-  });
+  return engineRequest(engine, command, payload);
 }
 
 const deltaDir = join(root, "fixtures", "delta");
@@ -53,6 +37,12 @@ if (runEngine) {
       const config = { ...manifest.config };
       const base = await request("analyze", { root: join(directory, "base"), config });
       const head = await request("analyze", { root: join(directory, "head"), config });
+      const guard = await request("guard", {
+        baseRoot: join(directory, "base"),
+        headRoot: join(directory, "head"),
+        baseSnapshot: base.snapshot,
+        headSnapshot: head.snapshot,
+      });
       const delta = await request("delta", {
         baseSnapshot: base.snapshot,
         headSnapshot: head.snapshot,
@@ -76,11 +66,14 @@ if (runEngine) {
           triggerMismatches.push(`${symbol} file=${bySymbol.get(symbol)?.trigger?.file ?? "missing"} (wanted ${file})`);
         }
       }
-      if (missing.length > 0 || unexpected.length > 0 || triggerMismatches.length > 0) {
+      const guardSymbols = guard.findings.map((finding) => finding.details.symbol);
+      const guardMissing = (manifest.expected?.guard ?? []).filter((symbol) => !guardSymbols.includes(symbol));
+      const guardUnexpected = guardSymbols.filter((symbol) => !(manifest.expected?.guard ?? []).includes(symbol));
+      if (missing.length > 0 || unexpected.length > 0 || triggerMismatches.length > 0 || guardMissing.length > 0 || guardUnexpected.length > 0) {
         failures += 1;
-        console.log(`FAIL ${scenario}: missing=[${missing.join(", ")}] unexpected=[${unexpected.join(", ")}] triggers=[${triggerMismatches.join(", ")}]`);
+        console.log(`FAIL ${scenario}: missing=[${missing.join(", ")}] unexpected=[${unexpected.join(", ")}] triggers=[${triggerMismatches.join(", ")}] guard-missing=[${guardMissing.join(", ")}] guard-unexpected=[${guardUnexpected.join(", ")}]`);
       } else {
-        console.log(`PASS ${scenario}: ${actual.size} newly dead`);
+        console.log(`PASS ${scenario}: ${actual.size} newly dead, ${guardSymbols.length} guard finding(s)`);
       }
     } catch (error) {
       failures += 1;

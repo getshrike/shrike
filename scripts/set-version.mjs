@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Set the release version across the workspace, Cargo, and the CLI banner. */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,20 +11,11 @@ if (!version || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
   process.exit(1);
 }
 
-const manifests = [
-  "package.json",
-  "packages/cli/package.json",
-  "packages/action/package.json",
-  "packages/agent/package.json",
-  "packages/receipts/package.json",
-  "packages/testkit/package.json",
-  "packages/verifier/package.json",
-  "packages/platform/linux-x64/package.json",
-  "packages/platform/linux-arm64/package.json",
-  "packages/platform/darwin-x64/package.json",
-  "packages/platform/darwin-arm64/package.json",
-  "packages/platform/win32-x64/package.json",
-];
+const manifests = readdirSync(join(root, "packages"), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => `packages/${entry.name}/package.json`)
+  .filter((relative) => existsSync(join(root, relative)));
+manifests.unshift("package.json");
 
 for (const relative of manifests) {
   const path = join(root, relative);
@@ -33,19 +24,18 @@ for (const relative of manifests) {
   writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-const versionPath = join(root, "packages", "cli", "src", "version.ts");
+const versionPath = join(root, "packages", "protocol", "src", "index.ts");
 const versionSource = readFileSync(versionPath, "utf8");
-const versionMatch = /export const VERSION = "([^"]+)";/.exec(versionSource);
-if (!versionMatch) {
+if (!/export const SHRIKE_VERSION = "[^"]+";/.test(versionSource)) {
   console.error(`FAIL version: could not update ${versionPath}`);
   process.exit(1);
 }
-if (versionMatch[1] !== version) {
+if (!versionSource.includes(`export const SHRIKE_VERSION = "${version}";`)) {
   writeFileSync(
     versionPath,
     versionSource.replace(
-      /export const VERSION = "[^"]+";/,
-      `export const VERSION = "${version}";`,
+      /export const SHRIKE_VERSION = "[^"]+";/,
+      `export const SHRIKE_VERSION = "${version}";`,
     ),
   );
 }

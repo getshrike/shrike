@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { applySymbols } from "../src/apply.ts";
+import { applySymbols, removeSpans } from "../src/apply.ts";
 
 function scratch() {
   const directory = mkdtempSync(join(tmpdir(), "shrike-apply-"));
@@ -340,6 +340,51 @@ test("deleting a multi-line re-export specifier removes only its line", () => {
     assert.equal(
       readFileSync(join(directory, file), "utf8"),
       ['export {', '  live as liveAlias,', '} from "./impl";', ""].join("\n"),
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a span that ends with a newline keeps the next line indentation", () => {
+  const directory = scratch();
+  try {
+    const file = "src/a.css";
+    const content = ".a {\n  color: red;\n  --dead: 1px;\n  border-color: var(--live);\n}\n";
+    writeFileSync(join(directory, file), content);
+    const start = content.indexOf("  --dead");
+    const end = content.indexOf("\n", start) + 1;
+    removeSpans(directory, [{ file, start, end }]);
+    assert.equal(
+      readFileSync(join(directory, file), "utf8"),
+      ".a {\n  color: red;\n  border-color: var(--live);\n}\n",
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a mid-line span that reaches the end of the line keeps the newline", () => {
+  const directory = scratch();
+  try {
+    const file = "src/a.ts";
+    const content = [
+      "function f() {",
+      "  if (true) {",
+      "    return 1;",
+      "  } else {",
+      "    return 2;",
+      "  }",
+      "}",
+      "",
+    ].join("\n");
+    writeFileSync(join(directory, file), content);
+    const start = content.indexOf(" else {");
+    const end = content.indexOf("  }", start) + 3;
+    removeSpans(directory, [{ file, start, end }]);
+    assert.equal(
+      readFileSync(join(directory, file), "utf8"),
+      ["function f() {", "  if (true) {", "    return 1;", "  }", "}", ""].join("\n"),
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });

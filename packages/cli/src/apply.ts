@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 
 import { CliError, ExitCode } from "./errors.ts";
-import { resolveInside } from "./recovery.ts";
+import { resolveInside } from "./safe-path.ts";
 import type { Snapshot } from "./cli-types.ts";
+import { compareText } from "./report/format.ts";
 
 type Edit = { start: number; end: number };
 
@@ -238,6 +239,103 @@ export interface ApplyOptions {
   wholeFiles?: readonly string[];
 }
 
+/** One exact byte span a verified action may remove. */
+export interface SpanRemoval {
+  file: string;
+  /** UTF-8 byte offset, matching engine spans. */
+  start: number;
+  end: number;
+}
+
+/**
+ * Remove exact declaration spans for actions that do not delete a whole
+ * symbol, such as `clean --members`. The edit expands to whole lines and one
+ * adjacent separator so removing a class member or enum variant leaves valid
+ * syntax. Overlapping spans fail closed instead of guessing.
+ */
+export function removeSpans(
+  root: string,
+  removals: readonly SpanRemoval[],
+): { lines: number; files: string[] } {
+  const byFile = new Map<string, SpanRemoval[]>();
+  for (const removal of removals) {
+    const list = byFile.get(removal.file);
+    if (list) list.push(removal);
+    else byFile.set(removal.file, [removal]);
+  }
+  let lines = 0;
+  const files: string[] = [];
+  for (const [file, spans] of [...byFile].sort(([left], [right]) => compareText(left, right))) {
+    let path: string;
+    try {
+      path = resolveInside(root, file);
+    } catch (error) {
+      throw new CliError(
+        ExitCode.COULD_NOT_RUN,
+        "invalid-path",
+        `refusing to edit a path outside the repository: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (!existsSync(path)) continue;
+    const content = readFileSync(path, "utf8");
+    const starts = lineStartsOf(content);
+    const edits: Edit[] = [];
+    for (const span of spans) {
+      if (!Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 || span.end <= span.start) {
+        throw new CliError(ExitCode.COULD_NOT_RUN, "invalid-span", `invalid removal span for ${file}`);
+      }
+      const start = indexAtByteOffset(content, span.start);
+      const end = indexAtByteOffset(content, span.end);
+      if (end <= start) {
+        throw new CliError(ExitCode.COULD_NOT_RUN, "invalid-span", `empty removal span for ${file}`);
+      }
+      const lineStart = starts[lineIndexAt(starts, start)]!;
+      const editStart = content.slice(lineStart, start).trim() === "" ? lineStart : start;
+      let editEnd = end;
+      // A span that already ends with a newline owns its whole line. Do not
+      // skip the indentation that follows it: those spaces belong to the next
+      // line, and widening the edit there turns a clean deletion into a
+      // modified neighbour (out-of-scope deletion).
+      if (editEnd === 0 || content[editEnd - 1] !== "\n") {
+        while (editEnd < content.length && (content[editEnd] === " " || content[editEnd] === "\t")) {
+          editEnd += 1;
+        }
+        if (content[editEnd] === "," || content[editEnd] === ";") editEnd += 1;
+        const newline = content.indexOf("\n", editEnd);
+        const lineEnd = newline === -1 ? content.length : newline;
+        // A span that starts mid-line joins its prefix to the next line, so
+        // consuming the newline would merge two lines. Only a span that owns
+        // the start of its line may take the trailing newline.
+        if (editStart === lineStart && content.slice(editEnd, lineEnd).trim() === "") {
+          editEnd = newline === -1 ? content.length : newline + 1;
+        }
+      }
+      edits.push({ start: editStart, end: editEnd });
+    }
+    edits.sort((left, right) => right.start - left.start || right.end - left.end);
+    let previousStart = Number.POSITIVE_INFINITY;
+    for (const edit of edits) {
+      if (edit.end > previousStart) {
+        throw new CliError(
+          ExitCode.COULD_NOT_RUN,
+          "overlapping-edits",
+          `refusing to apply overlapping member removals in ${file}`,
+        );
+      }
+      previousStart = edit.start;
+    }
+    let output = content;
+    for (const edit of edits) {
+      const removed = output.slice(edit.start, edit.end);
+      lines += Math.max(1, (removed.match(/\n/g) ?? []).length);
+      output = output.slice(0, edit.start) + output.slice(edit.end);
+    }
+    writeFileSync(path, output, "utf8");
+    files.push(file);
+  }
+  return { lines, files };
+}
+
 export function applySymbols(
   root: string,
   snapshot: Snapshot,
@@ -295,7 +393,7 @@ export function applySymbols(
     }
   }
   let removed = 0;
-  for (const file of [...wholeFiles].sort((left, right) => left.localeCompare(right))) {
+  for (const file of [...wholeFiles].sort((left, right) => compareText(left, right))) {
     const record = fileByPath.get(file);
     if (!record) continue;
     if (record.publicApi || record.generated || record.parseStatus !== "ok") continue;
@@ -316,7 +414,7 @@ export function applySymbols(
     rmSync(path);
   }
   const editFiles = [...new Set([...byFile.keys(), ...deletedImports.keys()])]
-    .sort((left, right) => left.localeCompare(right));
+    .sort((left, right) => compareText(left, right));
   for (const file of editFiles) {
     const keys = byFile.get(file) ?? [];
     if (wholeFiles.has(file)) continue;
@@ -337,10 +435,14 @@ export function applySymbols(
     const fileSymbols = (symbolsByFile.get(file) ?? []).filter(
       (key) => !key.endsWith("#__module__"),
     );
+    const record = fileByPath.get(file);
     if (
       fileSymbols.length > 0 &&
       fileSymbols.every((key) => deleting.has(key)) &&
-      !live.has(`${file}#__module__`)
+      !live.has(`${file}#__module__`) &&
+      !record?.publicApi &&
+      !record?.generated &&
+      record?.parseStatus === "ok"
     ) {
       removed += contentLineCount(content);
       rmSync(path);
@@ -540,6 +642,9 @@ export function writePatch(root: string, workingRoot: string, batchId: string): 
 
 export function execGitDiff(root: string): string {
   try {
-    return execFileSync("git", ["diff"], { cwd: root, encoding: "utf8" });
+    return execFileSync("git", ["diff", "--", ".", ":(exclude).shrike"], {
+      cwd: root,
+      encoding: "utf8",
+    });
   } catch { return ""; }
 }

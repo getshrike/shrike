@@ -21,6 +21,7 @@ function flag(name, fallback) {
 const files = Number(flag("files", "10000"));
 const runs = Number(flag("runs", "5"));
 const warmups = Number(flag("warmups", "3"));
+const analysis = flag("analysis", null);
 const engine = process.env.SHRIKE_ENGINE ?? [join(root, "target", "release", "shrike-engine"), join(root, "target", "debug", "shrike-engine")].find((path) => existsSync(path));
 if (!engine || !existsSync(engine)) {
   console.error("SKIP: build shrike-engine first (cargo build --release -p shrike-engine)");
@@ -115,6 +116,52 @@ try {
   const generated = spawnSync(process.execPath, ["benchmarks/generate.mjs", "--out", directory, "--files", String(files)], { cwd: root, encoding: "utf8" });
   if (generated.status !== 0) throw new Error(`generator failed: ${generated.stderr}`);
   rmSync(join(directory, ".shrike"), { recursive: true, force: true });
+
+  // Opt-in analyses are measured on the same generated repository. They run
+  // after the snapshot cache is warm so the number reflects the analysis, not
+  // discovery.
+  if (analysis) {
+    const supported = new Set(["dupes", "health", "arch", "flags", "style", "security"]);
+    if (!supported.has(analysis)) {
+      throw new Error(`unknown --analysis ${analysis}; expected ${[...supported].join(", ")}`);
+    }
+    // Options without a serde default must be sent explicitly. The CLI fills
+    // these from config; the benchmark uses the documented defaults.
+    const options = analysis === "health"
+      ? { complexityThreshold: 20, crapThreshold: 30, hotspots: false, coverage: [], churn: [] }
+      : analysis === "style"
+        ? { scope: "module", allowUnused: false }
+        : {};
+    const payload = {
+      root: directory,
+      config: {},
+      cacheDir: join(directory, ".shrike", "cache"),
+      ...(analysis === "security" ? {} : { options }),
+    };
+    const coldAnalysis = await invoke(request("analysis-cold", analysis, payload), "analysis-cold");
+    for (let index = 0; index < warmups; index += 1) {
+      await invoke(request(`analysis-warmup-${index}`, analysis, payload), `analysis-warmup-${index}`);
+    }
+    const measured = [];
+    for (let index = 0; index < runs; index += 1) {
+      measured.push(await invoke(request(`analysis-${index}`, analysis, payload), `analysis-${index}`));
+    }
+    const result = coldAnalysis.response.result;
+    console.log(JSON.stringify({
+      engine,
+      analysis,
+      files,
+      coldMs: Math.round(coldAnalysis.ms),
+      warmMs: Math.round(median(measured.map((value) => value.ms))),
+      warmP95Ms: Math.round(p95(measured.map((value) => value.ms))),
+      warmRunsMs: measured.map((value) => Math.round(value.ms)),
+      peakRssMb: coldAnalysis.rssKb === null ? null : Math.round(coldAnalysis.rssKb / 1024),
+      summary: result.summary ?? null,
+      diagnostics: result.diagnostics?.length ?? 0,
+    }, null, 2));
+    rmSync(directory, { recursive: true, force: true });
+    process.exit(0);
+  }
 
   const cold = await run("cold");
   for (let index = 0; index < warmups; index += 1) await run(`warmup-${index}`);

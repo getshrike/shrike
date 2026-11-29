@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { captureBaseline, type Baseline, type CheckSpec } from "@shrike/verifier";
+import { captureBaseline, persistableBaseline, type Baseline, type CheckSpec } from "@shrike/verifier";
 import type { ShrikeConfig } from "./config.ts";
 import { ConfigError } from "./errors.ts";
-import { resolveInside } from "./recovery.ts";
+import { resolveInside } from "./safe-path.ts";
 
 export function baselineConfigHash(checks: CheckSpec[]): string {
   const normalized = checks.map((check) => ({
@@ -61,6 +61,6 @@ export async function loadOrCaptureBaseline(
     configHash,
   });
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(baseline, null, 2)}\n`);
+  writeFileSync(path, `${JSON.stringify(persistableBaseline(baseline), null, 2)}\n`);
   return baseline;
 }

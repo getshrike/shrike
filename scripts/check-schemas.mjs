@@ -1,19 +1,13 @@
 #!/usr/bin/env node
-/** Validate the six schemas and every fixture manifest as JSON. */
+/** Validate every published schema and every fixture manifest as JSON. */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const schemaDir = join(root, "schemas");
-const expected = [
-  "cleanup-report.schema.json",
-  "config.schema.json",
-  "deletion-plan.schema.json",
-  "delta.schema.json",
-  "graph-snapshot.schema.json",
-  "protocol.schema.json",
-  "receipt.schema.json",
-];
+const expected = readdirSync(schemaDir)
+  .filter((name) => name.endsWith(".schema.json"))
+  .sort();
 const failures = [];
 const ids = new Set();
 

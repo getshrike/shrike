@@ -1,0 +1,82 @@
+import { watch, type FSWatcher } from "node:fs";
+import { sep } from "node:path";
+
+/** Path segments that never trigger a re-analysis. */
+const IGNORED = new Set([
+  ".git",
+  ".shrike",
+  "node_modules",
+  "target",
+  "dist",
+  "build",
+  ".next",
+  ".turbo",
+  "coverage",
+]);
+
+export interface WatchOptions {
+  debounceMs?: number;
+  /** Called after the debounce window with the changed repository-relative paths. */
+  onChange: (paths: string[]) => void;
+  /** Called when the platform cannot watch recursively. */
+  onError?: (error: Error) => void;
+}
+
+export interface WatchHandle {
+  close(): void;
+}
+
+function ignored(path: string): boolean {
+  return path.split(sep).some((segment) => IGNORED.has(segment));
+}
+
+/**
+ * Watch a repository and debounce bursts of edits.
+ *
+ * The returned paths are sorted and repository-relative, so a change batch is
+ * deterministic regardless of the order the operating system reports events.
+ */
+export function watchRepository(root: string, options: WatchOptions): WatchHandle {
+  const pending = new Set<string>();
+  let timer: NodeJS.Timeout | null = null;
+  let closed = false;
+  let watcher: FSWatcher;
+  try {
+    watcher = watch(root, { recursive: true }, (_event, filename) => {
+      if (closed) return;
+      if (filename === null) {
+        pending.add(".");
+      } else {
+        const path = String(filename);
+        if (ignored(path)) return;
+        pending.add(path.split(sep).join("/"));
+      }
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (closed || pending.size === 0) return;
+        const paths = [...pending].sort();
+        pending.clear();
+        options.onChange(paths);
+      }, options.debounceMs ?? 250);
+    });
+  } catch (error) {
+    const failure = error instanceof Error ? error : new Error(String(error));
+    if (options.onError) {
+      options.onError(failure);
+      return { close: () => {} };
+    }
+    throw failure;
+  }
+  watcher.on("error", (error) => {
+    if (!closed) options.onError?.(error);
+  });
+  return {
+    close() {
+      if (closed) return;
+      closed = true;
+      if (timer) clearTimeout(timer);
+      watcher.close();
+    },
+  };
+}

@@ -4,8 +4,10 @@ import { join } from "node:path";
 
 import { booleanFlag, type ParsedArgs } from "../args.ts";
 import { loadConfig, type ShrikeConfig } from "../config.ts";
+import { cliEntry } from "../entry.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { formatCount, writeHuman, writeJson } from "../output.ts";
+import { compareChecks } from "../receipts.ts";
 import { resolveInside } from "../recovery.ts";
 import { git, headCommit, isDirty, mergeBase, resolveDefaultBase } from "../git.ts";
 import {
@@ -93,13 +95,14 @@ export async function runHookChecks(
       { ...spec, timeoutMs: Math.min(spec.timeoutMs ?? remaining, remaining), reruns: 0 },
       { cwd: root },
     );
-    const base = baseline?.checks.find((check) => check.name === result.name);
-    const compared: ComparedCheck = {
-      ...result,
-      baselineStatus: base?.status ?? "missing",
-      baselineSignature: base?.signature ?? null,
-      classification: classifyCheck(result, base),
-    };
+    const compared: ComparedCheck = baseline
+      ? compareChecks([result], baseline)[0]!
+      : {
+        ...result,
+        baselineStatus: "missing",
+        baselineSignature: null,
+        classification: classifyCheck(result, undefined),
+      };
     results.push(compared);
     const blocking = baseline
       ? ["new-failure", "fail", "timeout", "error", "flaky"].includes(compared.classification)
@@ -142,7 +145,7 @@ export async function hookRunCommand(root: string, args: ParsedArgs): Promise<nu
     if (!quiet) writeHuman("Shrike hook: no base branch; skipping.");
     return ExitCode.OK;
   }
-  const cli = join(import.meta.dirname, "..", "main.ts");
+  const cli = cliEntry(import.meta.dirname);
   const result = spawnSync(
     process.execPath,
     [cli, "delta", "--json", "--allow-dirty", "--base", base],
@@ -165,6 +168,32 @@ export async function hookRunCommand(root: string, args: ParsedArgs): Promise<nu
     return ExitCode.OK;
   }
 
+  // Guard-and-Go is a second delta pass. It is best-effort and bounded: when
+  // the hook has already spent its budget the brief simply has no guard
+  // section, and a guard failure never blocks the agent.
+  let guards: unknown[] = [];
+  const guardRemaining = startedAt + totalBudgetMs - Date.now();
+  if (guardRemaining > 6_000) {
+    const guard = spawnSync(
+      process.execPath,
+      [cli, "guard", "--json", "--allow-dirty", "--base", base],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: Math.max(1, Math.min(10_000, guardRemaining - 1_000)),
+        env: { ...process.env, SHRIKE_HOOK: "1" },
+      },
+    );
+    if (!guard.error && guard.stdout.trim()) {
+      try {
+        const parsed = JSON.parse(guard.stdout) as { findings?: unknown };
+        if (Array.isArray(parsed.findings)) guards = parsed.findings;
+      } catch {
+        // A partial guard run must not block the brief.
+      }
+    }
+  }
+
   let head = "HEAD";
   try { head = headCommit(root); } catch { /* the brief still records the delta */ }
   let changedFiles: string[] = [];
@@ -182,8 +211,9 @@ export async function hookRunCommand(root: string, args: ParsedArgs): Promise<nu
   // Fast checks are advisory. Config, discovery, or check failures must never
   // block the agent, and the whole hook must stay inside its 60-second budget.
   let checksStatus = "skipped";
+  let config: ShrikeConfig | null = null;
   try {
-    const config = await loadConfig(root);
+    config = await loadConfig(root);
     const specs: CheckSpec[] = config.checks.length > 0
       ? config.checks.filter((check) => (check.tier ?? "standard") === "fast")
       : detectRepositoryChecks(root, { tier: "fast" });
@@ -206,7 +236,9 @@ export async function hookRunCommand(root: string, args: ParsedArgs): Promise<nu
     head,
     dirty: isDirty(root),
     delta,
+    guards,
     checks: checksStatus,
+    sessionCleanup: config?.cleanup.sessionCleanup === true,
     changedFiles,
   });
   try {
@@ -221,6 +253,9 @@ export async function hookRunCommand(root: string, args: ParsedArgs): Promise<nu
   } else if (!quiet) {
     writeHuman(`Shrike: ${formatCount(brief.newlyDead, "newly dead symbol")} (${brief.files} files, ${brief.untouchedFiles} untouched).`);
     for (const item of brief.top.slice(0, 3)) writeHuman(`  ${item.symbol}  [${item.file}]`);
+    for (const finding of brief.guardFindings.slice(0, 3)) {
+      writeHuman(`  guard ${finding.file}:${finding.line}  ${finding.symbol}`);
+    }
     writeHuman(`Next: ${brief.nextCommand}`);
   }
   return ExitCode.OK;

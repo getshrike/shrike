@@ -1,6 +1,7 @@
 target/
 node_modules/
 dist/
+.agents/skills/
 !packages/action/dist/
 !packages/action/dist/main.cjs
 packages/platform/*/bin/
@@ -11,5 +12,16 @@ packages/platform/*/LICENSE
 .wrangler/
 .next/
 coverage/
+!fixtures/coverage/
+!fixtures/coverage/**
+!packages/coverage/
+!packages/coverage/package.json
+!packages/coverage/tsconfig.json
+!packages/coverage/tsconfig.build.json
+!packages/coverage/src/
+!packages/coverage/src/**
+!packages/coverage/test/
+!packages/coverage/test/**
+fixtures/**/.shrike/
 .DS_Store
 *.log

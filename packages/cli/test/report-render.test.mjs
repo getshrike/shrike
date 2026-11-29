@@ -94,6 +94,22 @@ function branchReport(overrides = {}) {
   });
 }
 
+function candidate(overrides = {}) {
+  return {
+    id: "cand_0000000000000000",
+    kind: "unused-export",
+    subject: "src/dead.ts#dead",
+    confidence: "proven",
+    evidence: [],
+    gaps: [],
+    action: "delete-symbol",
+    impact: { lines: 10, bytes: 100, symbols: 1, files: 0, dependencies: 0, contextTokens: 20, routes: 0 },
+    risk: { publicApi: false, runtimeHot: false, testCoverage: "unknown", dynamic: false },
+    verification: { checks: [], tests: [], removalAssertion: false, requireEvidence: [], bisect: true },
+    ...overrides,
+  };
+}
+
 function render(report, overrides = {}) {
   return renderReport(report, {
     width: 80,
@@ -147,6 +163,57 @@ test("renders the branch report at 80 columns", () => {
     "        npx getshrike why src/features/billing/format.ts#formatInvoice",
   ].join("\n");
   assert.equal(render(branchReport()), expected);
+});
+
+test("renders cleanup candidates grouped by kind, confidence, and action", () => {
+  const report = currentReport({
+    candidates: [
+      candidate({ subject: "src/dead.ts", kind: "unused-file", action: "delete-file" }),
+      candidate(),
+      candidate({
+        subject: "package.json#left-pad@^1.0.0",
+        kind: "misplaced-dependency",
+        confidence: "probable",
+        action: "move-dependency",
+        impact: { ...candidate().impact, lines: 0 },
+      }),
+      candidate({
+        subject: "src/live.ts#hot",
+        confidence: "blocked",
+        impact: { ...candidate().impact, lines: 0 },
+      }),
+    ],
+  });
+  const text = render(report);
+  assert.match(text, /Cleanup candidates {2}3 actionable · 1 blocked/);
+  assert.match(
+    text,
+    /misplaced-dependency · probable · move-dependency\n {4}package\.json#left-pad@\^1\.0\.0$/m,
+  );
+  assert.match(text, /unused-export · proven · delete-symbol\n {4}src\/dead\.ts#dead {2}-10 lines/m);
+  assert.match(text, /unused-file · proven · delete-file\n {4}src\/dead\.ts {2}-10 lines/m);
+  assert.match(text, /unused-export · blocked · delete-symbol\n {4}src\/live\.ts#hot$/m);
+});
+
+test("shows context tokens on candidates only when context cost is enabled", () => {
+  const report = currentReport({ candidates: [candidate()] });
+  assert.match(render(report, { contextCost: true }), /src\/dead\.ts#dead {2}-10 lines {2}~20 tokens/);
+  assert.doesNotMatch(render(report), /~20 tokens/);
+});
+
+test("caps cleanup candidates unless verbose and stays within the width", () => {
+  const candidates = Array.from({ length: 14 }, (_, index) =>
+    candidate({ subject: `src/dead-${String(index).padStart(2, "0")}.ts#dead` }));
+  const report = currentReport({ candidates });
+  const compact = render(report);
+  assert.match(compact, /… 2 more; use --verbose to list all/);
+  assert.equal((compact.match(/src\/dead-/g) ?? []).length, 12);
+  const verbose = render(report, { verbose: true });
+  assert.doesNotMatch(verbose, /use --verbose/);
+  assert.equal((verbose.match(/src\/dead-/g) ?? []).length, 14);
+  for (const width of [40, 60, 80, 120]) {
+    assertWidth(render(report, { width }), width);
+  }
 });
 
 test("renders the empty report without celebration", () => {

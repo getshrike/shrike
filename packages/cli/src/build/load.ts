@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { resolveInside, safeRelativePath } from "../recovery.ts";
+import { resolveInside, safeRelativePath } from "../safe-path.ts";
 import { normalizeBuildEvidence, streamBuildEvidence } from "./normalize.ts";
 import { sha256 } from "./paths.ts";
 import { discoverBuildEvidence, packageNextVersion } from "./records.ts";

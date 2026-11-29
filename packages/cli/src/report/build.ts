@@ -519,7 +519,7 @@ export function buildCurrentReport(input: CurrentReportInput): CleanupReport {
   const protectedItems = currentProtected(snapshot, byKey);
   const diagnostics = reportDiagnostics(input.diagnostics);
   return {
-    schemaVersion: "1.0",
+    schemaVersion: "1.1",
     mode: "current",
     base: null,
     head: {
@@ -589,7 +589,7 @@ export function buildBranchReport(input: BranchReportInput): CleanupReport {
   const protectedItems = branchProtected(plan);
   const diagnostics = reportDiagnostics(input.diagnostics);
   return {
-    schemaVersion: "1.0",
+    schemaVersion: "1.1",
     mode: "branch",
     base: {
       ref: input.baseRef,

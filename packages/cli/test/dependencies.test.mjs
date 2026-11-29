@@ -371,6 +371,42 @@ test("peer, optional, type, workspace, and ignored dependencies are never unused
   assert.deepEqual(unusedNames(report), []);
 });
 
+test("bundled dependencies are never unused", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    dependencies: {
+      "bundled-array": "^1.0.0",
+      unused: "^1.0.0",
+    },
+    bundleDependencies: ["bundled-array"],
+  });
+
+  const report = analyzeDependencies(
+    root,
+    snapshot([{ path: "src/index.ts", specifiers: [], external: [] }]),
+  );
+
+  assert.deepEqual(unusedNames(report), ["unused"]);
+});
+
+test("bundledDependencies true protects every runtime dependency", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    dependencies: { one: "^1.0.0", two: "^1.0.0" },
+    devDependencies: { tool: "^1.0.0" },
+    bundledDependencies: true,
+  });
+
+  const report = analyzeDependencies(
+    root,
+    snapshot([{ path: "src/index.ts", specifiers: [], external: [] }]),
+  );
+
+  assert.deepEqual(unusedNames(report), ["tool"]);
+});
+
 test("a nested package may import a dependency hoisted to its ancestor", (t) => {
   const root = makeRepo(t);
   manifest(root, { name: "fixture", dependencies: { react: "^19.0.0" } });
@@ -539,4 +575,228 @@ test("a framework entry does not hide an unrelated unused package", (t) => {
   });
 
   assert.deepEqual(unusedNames(report), ["left-pad"]);
+});
+
+function misplacedNames(report) {
+  return report.packages.flatMap((item) =>
+    item.misplaced.map((entry) => `${entry.name}:${entry.kind}->${entry.targetKind}`),
+  ).sort();
+}
+
+test("a runtime dependency used only by tests is moved to devDependencies", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    dependencies: { "test-only": "^1.0.0", runtime: "^1.0.0" },
+  });
+
+  const report = analyzeDependencies(root, snapshot([
+    { path: "src/a.test.ts", specifiers: ["test-only"], external: ["test-only"] },
+    { path: "src/a.ts", specifiers: ["runtime"], external: ["runtime"] },
+  ]));
+
+  assert.deepEqual(misplacedNames(report), ["test-only:dependencies->devDependencies"]);
+});
+
+test("a dev dependency imported by production code is moved to dependencies", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    devDependencies: { "runtime-helper": "^1.0.0", "test-only": "^1.0.0" },
+  });
+
+  const report = analyzeDependencies(root, snapshot([
+    { path: "src/a.ts", specifiers: ["runtime-helper"], external: ["runtime-helper"] },
+    { path: "src/a.test.ts", specifiers: ["test-only"], external: ["test-only"] },
+  ]));
+
+  assert.deepEqual(misplacedNames(report), ["runtime-helper:devDependencies->dependencies"]);
+});
+
+test("a config-file import does not promote a dev dependency", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    devDependencies: { eslint: "^9.0.0", "eslint-config-next": "^16.0.0" },
+  });
+
+  const report = analyzeDependencies(root, snapshot([
+    {
+      path: "eslint.config.mjs",
+      specifiers: ["eslint", "eslint-config-next"],
+      external: ["eslint", "eslint-config-next"],
+    },
+  ]));
+
+  assert.deepEqual(misplacedNames(report), []);
+});
+
+test("type-only production references do not promote a dev dependency", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    devDependencies: { "@types/runtime": "^1.0.0" },
+  });
+
+  const report = analyzeDependencies(root, snapshot([
+    { path: "src/a.ts", specifiers: [], typeRefs: ["@types/runtime"], external: [] },
+  ]));
+
+  assert.deepEqual(misplacedNames(report), []);
+});
+
+test("a dynamic access in the package scope suppresses dependency moves", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    dependencies: { "test-only": "^1.0.0" },
+  });
+
+  const report = analyzeDependencies(root, {
+    files: [{ path: "src/a.test.ts" }, { path: "src/a.ts" }],
+    modules: [
+      { path: "src/a.test.ts", specifiers: ["test-only"], external: ["test-only"] },
+      { path: "src/a.ts", specifiers: [], external: [] },
+    ],
+    unknowns: [{ reason: "dynamic import", file: "src/a.ts" }],
+  });
+
+  assert.deepEqual(misplacedNames(report), []);
+});
+
+test("a bundled runtime dependency is never moved", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    dependencies: { bundled: "^1.0.0" },
+    bundledDependencies: ["bundled"],
+  });
+
+  const report = analyzeDependencies(root, snapshot([
+    { path: "src/a.test.ts", specifiers: ["bundled"], external: ["bundled"] },
+  ]));
+
+  assert.deepEqual(misplacedNames(report), []);
+});
+
+test("a dependency used only by tooling is moved to devDependencies", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    scripts: { lint: "tool" },
+    dependencies: { tool: "^1.0.0" },
+  });
+
+  const report = analyzeDependencies(root, snapshot([]));
+
+  assert.deepEqual(misplacedNames(report), ["tool:dependencies->devDependencies"]);
+});
+
+test("a dependency used by both production and development stays put", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    dependencies: { shared: "^1.0.0" },
+  });
+
+  const report = analyzeDependencies(root, snapshot([
+    { path: "src/a.ts", specifiers: ["shared"], external: ["shared"] },
+    { path: "src/a.test.ts", specifiers: ["shared"], external: ["shared"] },
+  ]));
+
+  assert.deepEqual(misplacedNames(report), []);
+});
+
+test("peer and optional dependencies are never moved", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    peerDependencies: { peer: "^1.0.0" },
+    optionalDependencies: { optional: "^1.0.0" },
+  });
+
+  const report = analyzeDependencies(root, snapshot([
+    { path: "src/a.test.ts", specifiers: ["peer", "optional"], external: ["peer", "optional"] },
+  ]));
+
+  assert.deepEqual(misplacedNames(report), []);
+});
+
+test("a dev dependency used by production and tests is still promoted", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    devDependencies: { shared: "^1.0.0" },
+  });
+
+  const report = analyzeDependencies(root, snapshot([
+    { path: "src/a.ts", specifiers: ["shared"], external: ["shared"] },
+    { path: "src/a.test.ts", specifiers: ["shared"], external: ["shared"] },
+  ]));
+
+  assert.deepEqual(misplacedNames(report), ["shared:devDependencies->dependencies"]);
+});
+
+test("a framework entry alone does not promote a dev dependency", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    devDependencies: { react: "^19.0.0" },
+  });
+
+  const report = analyzeDependencies(root, {
+    files: [{ path: "src/index.tsx" }],
+    modules: [{ path: "src/index.tsx", specifiers: [], external: [] }],
+    entries: [{ symbol: "src/index.tsx#__module__", framework: "react" }],
+  });
+
+  assert.deepEqual(misplacedNames(report), []);
+});
+
+test("a direct production import promotes a dev dependency even with a framework entry", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    devDependencies: { react: "^19.0.0" },
+  });
+
+  const report = analyzeDependencies(root, {
+    files: [{ path: "src/index.tsx" }],
+    modules: [{ path: "src/index.tsx", specifiers: ["react"], external: ["react"] }],
+    entries: [{ symbol: "src/index.tsx#__module__", framework: "react" }],
+  });
+
+  assert.deepEqual(misplacedNames(report), ["react:devDependencies->dependencies"]);
+});
+
+test("a generated or unparsed file in the package scope suppresses dependency moves", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    dependencies: { "test-only": "^1.0.0", "parse-only": "^1.0.0" },
+  });
+
+  const generated = analyzeDependencies(root, {
+    files: [
+      { path: "src/a.test.ts" },
+      { path: "src/generated.ts", generated: true },
+    ],
+    modules: [
+      { path: "src/a.test.ts", specifiers: ["test-only"], external: ["test-only"] },
+      { path: "src/generated.ts", specifiers: [], external: [] },
+    ],
+  });
+  assert.deepEqual(misplacedNames(generated), []);
+
+  const unparsed = analyzeDependencies(root, {
+    files: [
+      { path: "src/a.test.ts" },
+      { path: "src/broken.ts", parseStatus: "error" },
+    ],
+    modules: [
+      { path: "src/a.test.ts", specifiers: ["parse-only"], external: ["parse-only"] },
+      { path: "src/broken.ts", specifiers: [], external: [] },
+    ],
+  });
+  assert.deepEqual(misplacedNames(unparsed), []);
 });

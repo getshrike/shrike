@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "1.0",
+  "command": "coverage",
+  "scenarios": [
+    {
+      "id": "basic",
+      "expect": {
+        "format": "istanbul",
+        "records": {
+          "src/a.ts#__module__": "uncovered",
+          "src/a.ts#covered": "covered",
+          "src/a.ts#uncovered": "uncovered",
+          "src/b.ts#__module__": "unknown",
+          "src/b.ts#unknown": "unknown"
+        },
+        "summary": {
+          "files": 2,
+          "symbols": 5,
+          "covered": 1,
+          "uncovered": 2,
+          "partial": 0,
+          "unknown": 2
+        }
+      }
+    }
+  ]
+}

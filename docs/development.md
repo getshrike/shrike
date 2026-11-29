@@ -10,7 +10,7 @@
 
 ```bash
 pnpm install --frozen-lockfile
-cargo build --release -p shrike-engine
+cargo build -p shrike-engine   # debug build used by scripts/check.mjs and CI
 pnpm run build:ts            # types, CLI bundle, committed Action bundle
 ```
 
@@ -26,7 +26,7 @@ gates are invoked directly.
 
 | Goal | Command |
 | --- | --- |
-| Typecheck all packages | `pnpm run typecheck` |
+| Typecheck all packages | `pnpm -r typecheck` |
 | Lint repository scripts/sources | `pnpm run lint` |
 | Rust + Node test suites | `pnpm test` |
 | Rust tests only | `cargo test --workspace` |

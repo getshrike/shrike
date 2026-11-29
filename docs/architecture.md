@@ -11,12 +11,17 @@ schemas ──► crates (Rust engine) ──► engine binary
         fixtures / benchmarks / scripts / skills / .github
 ```
 
-- `schemas/` is the contract: seven JSON Schema 2020-12 files for the protocol,
-  graph snapshot, delta, deletion plan, receipt, config, and cleanup report.
-  Changing one is a protocol change; update both runtimes in the same PR.
+- `schemas/` is the contract: seventeen JSON Schema 2020-12 files for the
+  protocol, graph snapshot, delta, deletion plan, receipt, config, cleanup
+  report, and the opt-in analyses. Changing one is a protocol change; update
+  both runtimes in the same PR.
 - Rust crates never depend on TypeScript packages. The host talks to the engine
   over newline-delimited JSON, never by linking it.
 - Fixtures and benchmarks are consumers of the engine/host, not libraries.
+
+For the conventions used inside those crates and packages — module visibility,
+naming, errors, serialization, and command shape — see
+[code-patterns.md](code-patterns.md).
 
 ## Pipeline
 
@@ -38,22 +43,31 @@ data model, and a worked example are in [how-it-works.md](how-it-works.md).
 
 | Crate | Responsibility |
 | --- | --- |
-| `shrike-core` | IDs, spans, diagnostics, hashing, config; no other Shrike dependency |
+| `shrike-core` | IDs, spans, diagnostics, hashing, config, unified cleanup candidates and evidence; no other Shrike dependency |
 | `shrike-protocol` | Request/response types and JSON codec |
 | `shrike-syntax` | Parsing and file summaries (oxc); framework/dynamic import collection |
 | `shrike-resolve` | Path, tsconfig, workspace, and barrel resolution |
 | `shrike-graph` | Graph build, framework entries, reachability, liveness, diagnostics |
-| `shrike-delta` | Base/head comparison, changed-edge attribution, cascade closure |
+| `shrike-delta` | Base/head comparison, changed-edge attribution, cascade closure, Guard-and-Go |
 | `shrike-plan` | Conflict detection, batch partition, blast radius, impact |
 | `shrike-evidence` | Optional build-evidence join (routes, bytes, verdicts, fallbacks) |
+| `shrike-clones` | Deterministic JS/TS tokenizer and clone-group detection |
+| `shrike-health` | Complexity, CRAP, and hotspot metrics |
+| `shrike-arch` | SCC cycles and zone-boundary policy |
+| `shrike-css` | CSS/styling reference search and unused-class evidence |
+| `shrike-flags` | Feature-flag reads, providers, and retirement reasons |
+| `shrike-security` | Source-to-sink patterns and blind spots |
 | `shrike-engine` | Binary: dispatch, snapshot cache, stdout JSON |
 
 Actual crate dependencies: `protocol → core`, `syntax → core`, `resolve → core`,
 `graph → {core, syntax, resolve}`, `delta → {core, graph}`, `plan → {core, graph,
-delta}`, `evidence → {core, graph, syntax}`, `engine → all runtime crates`.
-`shrike-graph` and `shrike-resolve` read manifests/configs (package.json,
-next.config, cypress config, ...) during analysis; the engine owns the snapshot
-cache and protocol output. No crate spawns project processes or opens sockets.
+delta}`, `evidence → {core, graph, syntax}`, `clones → {core, syntax}`,
+`health → {core, graph}`, `arch → {core, graph}`, `css → {core, syntax}`,
+`flags → {core, syntax}`, `security → {core, syntax}`, `engine → all runtime
+crates`. `shrike-graph` and `shrike-resolve` read manifests/configs
+(package.json, next.config, cypress config, ...) during analysis; the engine
+owns the snapshot cache and protocol output. No crate spawns project processes
+or opens sockets.
 
 ## TypeScript packages (`packages/`)
 
@@ -66,6 +80,10 @@ cache and protocol output. No crate spawns project processes or opens sockets.
 | `action` | Thin GitHub Action wrapper; no business logic |
 | `testkit` | Dev-only fixture/assertion helpers; never published |
 | `protocol` | Private, shared TypeScript types for the wire protocol and JSON artifacts; mirrors `schemas/` |
+| `coverage` | Optional Istanbul/V8 coverage import and symbol join |
+| `type-aware` | Optional TypeScript checker confirmation |
+| `similar` | Optional model-backed semantic similarity with a content-addressed cache |
+| `mutation` | Optional mutation runner with a baseline and timeouts |
 | `platform/*` | Metadata and staged native binaries for each target |
 
 ESM, Node 22+, strict TypeScript. The published CLI is a bundle with no runtime
@@ -90,6 +108,9 @@ after changes.
 | Resolution rule | `shrike-resolve/src/` |
 | Delta attribution or cascade | `shrike-delta/src/` |
 | New diagnostic category | parser summary → graph builder → `cli/src/diagnostics.ts` |
+| Unified candidate, evidence, or confidence | `crates/shrike-core/src/cleanup.rs` → `crates/shrike-engine/src/cleanup.rs` |
+| Clone, health, architecture, CSS, flag, or security analysis | matching `crates/shrike-*` crate and `crates/shrike-engine/src/optin.rs` |
+| Coverage, type-aware, similar, or mutation behavior | matching `packages/*` package and `packages/cli/src/commands/` |
 | New CLI flag or output | `packages/cli/src/` (+ schema if JSON shape changes) |
 | Verifier check/baseline behavior | `packages/verifier/src/` |
 | Receipt field | `schemas/receipt.schema.json`, `packages/receipts` |

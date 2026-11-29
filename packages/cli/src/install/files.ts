@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
-import { resolveInside } from "../recovery.ts";
+import { resolveInside } from "../safe-path.ts";
 
 export type ActionName = "created" | "updated" | "unchanged" | "skipped" | "failed";
 

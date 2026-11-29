@@ -1,0 +1,6 @@
+{
+  "name": "surface-fixture",
+  "private": true,
+  "type": "module",
+  "main": "src/app.ts"
+}

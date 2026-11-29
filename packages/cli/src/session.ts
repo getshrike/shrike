@@ -31,6 +31,7 @@ export interface AnalysisPair {
   headCommit: string;
   dirty: boolean;
   build: BuildEvidenceInfo | null;
+  baseDirectory: string;
   cleanup: () => void;
 }
 
@@ -69,7 +70,10 @@ export async function analyzePair(
     const delta = await requestEngine<DeltaReport>("delta", {
       baseSnapshot: base, headSnapshot, baseRef, baseCommit, headCommit: head, dirty,
     });
-    return { base, head: headSnapshot, delta, baseRef, baseCommit, headCommit: head, dirty, build, cleanup: worktree.cleanup };
+    return {
+      base, head: headSnapshot, delta, baseRef, baseCommit, headCommit: head, dirty, build,
+      baseDirectory: worktree.directory, cleanup: worktree.cleanup,
+    };
   } catch (error) {
     worktree.cleanup();
     throw error;

@@ -41,6 +41,7 @@ See the CI workflows in `.github/workflows/` for the authoritative gate list.
 | What the product does, commands, integrations | [`docs/features.md`](docs/features.md) |
 | Algorithms, pipeline, invariants, worked example | [`docs/how-it-works.md`](docs/how-it-works.md) |
 | Where code lives, pipeline, where to change things | [`docs/architecture.md`](docs/architecture.md) |
+| Rust/TypeScript code conventions and new-crate checklist | [`docs/code-patterns.md`](docs/code-patterns.md) |
 | Writing and running tests, fixtures, performance | [`docs/testing.md`](docs/testing.md) |
 | Commits, PRs, review, code quality | [`docs/contributing.md`](docs/contributing.md) |
 | Tagging and publishing | [`docs/release.md`](docs/release.md) |

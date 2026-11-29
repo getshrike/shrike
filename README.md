@@ -176,6 +176,17 @@ build graph can add liveness evidence but can never authorize a deletion.
 | `shrike plan --base <ref>` | Deletion batches, impact, and blast radius |
 | `shrike clean --base <ref>` | Apply, verify, and commit branch-orphaned batches; alias of `prune` |
 | `shrike clean --all` | Explicit current-state cleanup through the same verified pipeline |
+| `shrike clean --deps` | Remove unused dependencies and regenerate the lockfile in a worktree |
+| `shrike clean --members` | Remove private members with exact declaration spans |
+| `shrike clean --css` | Remove unused CSS Module rules with exact whole-rule spans |
+| `shrike clean --keyframes` | Remove unused `@keyframes` blocks with exact whole-block spans |
+| `shrike clean --font-face` | Remove unused `@font-face` rules with exact whole-rule spans |
+| `shrike clean --css-token` | Remove unused custom-property declarations with exact line spans |
+| `shrike clean --flags` | Remove literal-constant guards whose live branch is empty |
+| `shrike clean --branches` | Remove boolean-literal dead branches with exact removal spans |
+| `shrike migrate` | Read other tools' configs and print a `shrike.config.ts` diff |
+| `shrike plugin-check` | Validate a host-side plugin manifest without running it |
+| `shrike lsp` | Language Server Protocol over stdio |
 | `shrike prune --base <ref>` | Apply, verify, and commit batches in a branch worktree; `--pr` opens a draft PR |
 | `shrike why <path#Name>` | Human proof for one symbol; `--json` is the engine proof |
 | `shrike install` | Write the agent skill directory and optional hook |

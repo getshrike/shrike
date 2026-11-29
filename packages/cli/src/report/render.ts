@@ -30,6 +30,8 @@ export interface RenderOptions {
   color: boolean;
   quiet?: boolean;
   verbose?: boolean;
+  /** Show the estimated context-token impact on candidates. */
+  contextCost?: boolean;
 }
 
 const ACCENT = 36;
@@ -84,10 +86,6 @@ function wrapWords(text: string, width: number): string[] {
   }
   if (current.length > 0) lines.push(truncateEnd(current, width));
   return lines;
-}
-
-function countPart(count: number, singular: string, plural = `${singular}s`): string {
-  return `${formatInteger(count)} ${count === 1 ? singular : plural}`;
 }
 
 function hasRemovable(report: CleanupReport): boolean {
@@ -150,19 +148,19 @@ function deadWeightLines(
 
 function countLines(report: CleanupReport, width: number): string[] {
   const summary = report.summary;
-  const files = countPart(summary.removableFiles, "file");
-  let symbols = countPart(summary.removableSymbols, "symbol");
+  const files = formatCount(summary.removableFiles, "file");
+  let symbols = formatCount(summary.removableSymbols, "symbol");
   if (summary.removableExports !== summary.removableSymbols) {
-    symbols = `${symbols} (${countPart(summary.removableExports, "export")})`;
+    symbols = `${symbols} (${formatCount(summary.removableExports, "export")})`;
   }
   const dependencies = summary.unusedDependencies > 0
-    ? `${countPart(summary.unusedDependencies, "dependency", "dependencies")} (advisory)`
+    ? `${formatCount(summary.unusedDependencies, "dependency", "dependencies")} (advisory)`
     : null;
   const protectedItems = summary.protectedItems > 0
     ? `${formatInteger(summary.protectedItems)} protected`
     : null;
   const diagnostics = summary.diagnostics.total > 0
-    ? `${countPart(summary.diagnostics.total, "diagnostic")}${summary.diagnostics.actionable > 0
+    ? `${formatCount(summary.diagnostics.total, "diagnostic")}${summary.diagnostics.actionable > 0
       ? ` (${formatInteger(summary.diagnostics.actionable)} actionable)`
       : ""}`
     : null;
@@ -187,28 +185,86 @@ function countLines(report: CleanupReport, width: number): string[] {
   if (report.mode === "branch" && report.preexisting) {
     const { symbols: preSymbols, files: preFiles, lines: preLines } = report.preexisting;
     if (preSymbols > 0 || preFiles > 0 || preLines > 0) {
-      const text = `Already dead before this branch: ${countPart(preSymbols, "symbol")}, ${countPart(preFiles, "file")}, ${countPart(preLines, "line")} (not counted)`;
+      const text = `Already dead before this branch: ${formatCount(preSymbols, "symbol")}, ${formatCount(preFiles, "file")}, ${formatCount(preLines, "line")} (not counted)`;
       for (const part of wrapWords(text, width - 2)) lines.push(`  ${part}`);
     }
   }
   return lines;
 }
 
+const CONFIDENCE_ORDER: Record<string, number> = {
+  proven: 0,
+  strong: 1,
+  probable: 2,
+  blocked: 3,
+};
+
+/**
+ * The unified candidates grouped by kind, confidence, and action. The legacy
+ * directory groups above stay in place; this section is additive and only
+ * appears when `--cleanup` projected candidates.
+ */
+function candidateLines(
+  report: CleanupReport,
+  width: number,
+  verbose: boolean,
+  contextCost: boolean,
+): string[] {
+  const candidates = report.candidates ?? [];
+  if (candidates.length === 0) return [];
+  const blocked = candidates.filter((candidate) => candidate.confidence === "blocked").length;
+  const actionable = candidates.length - blocked;
+  const lines = [
+    truncateEnd(
+      `  Cleanup candidates  ${formatInteger(actionable)} actionable · ${formatInteger(blocked)} blocked`,
+      width,
+    ),
+  ];
+  const sorted = [...candidates].sort((left, right) =>
+    compareText(left.kind, right.kind)
+    || (CONFIDENCE_ORDER[left.confidence] ?? 99) - (CONFIDENCE_ORDER[right.confidence] ?? 99)
+    || compareText(left.action, right.action)
+    || compareText(left.subject, right.subject));
+  const shown = verbose ? sorted : sorted.slice(0, 12);
+  let group = "";
+  for (const candidate of shown) {
+    const next = `${candidate.kind} · ${candidate.confidence} · ${candidate.action}`;
+    if (next !== group) {
+      lines.push(truncateEnd(`  ${next}`, width));
+      group = next;
+    }
+    const impactLines = candidate.impact?.lines ?? 0;
+    const impact = impactLines > 0 ? `  -${formatCount(impactLines, "line")}` : "";
+    const tokens = candidate.impact?.contextTokens ?? 0;
+    const context = contextCost && tokens > 0
+      ? `  ~${formatInteger(tokens)} tokens`
+      : "";
+    lines.push(truncateEnd(`    ${candidate.subject}${impact}${context}`, width));
+  }
+  if (sorted.length > shown.length) {
+    lines.push(truncateEnd(
+      `  … ${formatInteger(sorted.length - shown.length)} more; use --verbose to list all`,
+      width,
+    ));
+  }
+  return lines;
+}
+
 function groupCounts(group: ReportGroup): string {
   return [
-    countPart(group.removableLines, "line"),
-    countPart(group.removableSymbols, "symbol"),
-    countPart(group.removableFiles, "file"),
+    formatCount(group.removableLines, "line"),
+    formatCount(group.removableSymbols, "symbol"),
+    formatCount(group.removableFiles, "file"),
   ].join("   ");
 }
 
 function itemLine(item: CleanupItem): string {
   if (item.kind === "file") {
-    return `    ${item.path}  (file, ${countPart(item.lines, "line")})`;
+    return `    ${item.path}  (file, ${formatCount(item.lines, "line")})`;
   }
   const key = item.symbol ?? `${item.path}#${item.name ?? item.id}`;
   const trigger = item.trigger ? `  [${item.trigger.kind}]` : "";
-  return `    ${key}  -${countPart(item.lines, "line")}${trigger}`;
+  return `    ${key}  -${formatCount(item.lines, "line")}${trigger}`;
 }
 
 export function sortedReportGroups(report: CleanupReport): ReportGroup[] {
@@ -377,6 +433,7 @@ export function renderReport(report: CleanupReport, options: RenderOptions): str
   sections.push(deadWeightLines(report, width, options.color));
   sections.push(countLines(report, width));
   if (!quiet) {
+    sections.push(candidateLines(report, width, verbose, options.contextCost === true));
     sections.push(groupLines(report, width, verbose));
     sections.push(protectedLines(report, width, verbose));
     if (verbose) sections.push(dependencyLines(report, width));
