@@ -124,3 +124,21 @@ test("grouped reports without candidates still produce findings", () => {
   assert.equal(renderReportFormat(report, "sarif"), renderSarif(report));
   assert.equal(toSarif(report).runs[0].results.length, 3);
 });
+
+test("dependency findings trim every trailing slash from the directory", () => {
+  const findings = reportFindings({
+    groups: [],
+    dependencies: [{ package: "app", directory: "packages/app///", name: "left-pad", kind: "unused" }],
+  });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].file, "packages/app/package.json");
+});
+
+test("a long trailing slash run in a dependency directory is linear", { timeout: 2000 }, () => {
+  const directory = `packages/app${"/".repeat(20000)}`;
+  const findings = reportFindings({
+    groups: [],
+    dependencies: [{ package: "app", directory, name: "left-pad", kind: "unused" }],
+  });
+  assert.equal(findings[0].file, "packages/app/package.json");
+});

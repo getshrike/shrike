@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { commitAll, isDirty, pullRequestBase } from "../src/git.ts";
+import { commitAll, isDirty, pullRequestBase, remoteRefArgs } from "../src/git.ts";
 
 const remotes = ["origin", "upstream"];
 
@@ -117,4 +117,39 @@ test("commitAll leaves tracked .shrike changes out of the commit", () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("remoteRefArgs ends option parsing before the ref", () => {
+  assert.deepEqual(
+    remoteRefArgs("ls-remote", ["--heads"], "shrike/cleanup-abc"),
+    ["ls-remote", "--heads", "origin", "--", "shrike/cleanup-abc"],
+  );
+  assert.deepEqual(
+    remoteRefArgs("fetch", ["--quiet"], "shrike/cleanup-abc"),
+    ["fetch", "--quiet", "origin", "--", "shrike/cleanup-abc"],
+  );
+  assert.deepEqual(
+    remoteRefArgs("push", ["-u"], "shrike/cleanup-abc"),
+    ["push", "-u", "origin", "--", "shrike/cleanup-abc"],
+  );
+});
+
+test("an option-like ref cannot smuggle --upload-pack into ls-remote", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "shrike-git-ref-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  git(directory, ["init", "-q"]);
+  git(directory, ["config", "user.email", "test@example.com"]);
+  git(directory, ["config", "user.name", "Test"]);
+  git(directory, ["remote", "add", "origin", "."]);
+  writeFileSync(join(directory, "f"), "x");
+  git(directory, ["add", "-A"]);
+  git(directory, ["commit", "-qm", "init"]);
+
+  const payload = join(directory, "PWNED");
+  const result = spawnSync("git", remoteRefArgs("ls-remote", ["--heads"], `--upload-pack=touch ${payload}`), {
+    cwd: directory,
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0);
+  assert.equal(existsSync(payload), false, "--upload-pack must be treated as a ref, not an option");
 });

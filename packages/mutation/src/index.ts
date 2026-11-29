@@ -116,6 +116,25 @@ function isGeneratedSource(source: string): boolean {
   return GENERATED_MARKER.test(source.slice(0, 2048));
 }
 
+const DECLARATOR_PATTERN = /\b(?:const|let|var)\b/g;
+
+/**
+ * Detect a declarator whose initializer calls a function. This is the old
+ * `\b(?:const|let|var)\b[^=]*=\s*[^;]*\(` test without its backtracking: for
+ * each declarator, take the first `=` after it and look for a `(` before the
+ * next `;`.
+ */
+function hasDeclaratorCall(line: string): boolean {
+  for (const match of line.matchAll(DECLARATOR_PATTERN)) {
+    const equals = line.indexOf("=", (match.index ?? 0) + match[0].length);
+    if (equals < 0) continue;
+    const semi = line.indexOf(";", equals + 1);
+    const initializer = line.slice(equals + 1, semi < 0 ? undefined : semi);
+    if (initializer.includes("(")) return true;
+  }
+  return false;
+}
+
 /**
  * A conservative top-level side-effect check. Mutation rewrites source in
  * place, so a file that runs code at module load (I/O, process control, a
@@ -134,7 +153,7 @@ export function hasTopLevelSideEffect(source: string): boolean {
         if (/\b(?:process\.exit|process\.on|console\.|fetch\s*\(|fs\.|writeFile|exec\s*\(|spawn\s*\(|document\.|window\.|localStorage|sessionStorage)\b/.test(trimmed)) {
           return true;
         }
-        if (/\b(?:const|let|var)\b[^=]*=\s*[^;]*\(/.test(trimmed) && !trimmed.includes("=>")) {
+        if (hasDeclaratorCall(trimmed) && !trimmed.includes("=>")) {
           return true;
         }
       } else if (/\b(?:process\.exit|process\.on|console\.|fetch\s*\(|fs\.|writeFile|exec\s*\(|spawn\s*\(|document\.|window\.|localStorage|sessionStorage)\b/.test(trimmed)) {

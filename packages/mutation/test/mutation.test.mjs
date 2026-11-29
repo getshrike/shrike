@@ -128,6 +128,16 @@ test("top-level side effects require --unsafe", (t) => {
   );
 });
 
+test("a call in a later declarator on the same line is still a side effect", () => {
+  assert.equal(hasTopLevelSideEffect("const a = 1; let b = read();\n"), true);
+  assert.equal(hasTopLevelSideEffect("const a = 1; let b = 2;\n"), false);
+  assert.equal(hasTopLevelSideEffect("const make = () => 1;\n"), false);
+});
+
+test("a long declaration line is checked without backtracking", { timeout: 2000 }, () => {
+  assert.equal(hasTopLevelSideEffect(`${"const a ".repeat(5000)}= 1;\n`), false);
+});
+
 test("public API files require --include-public", (t) => {
   const root = workspace(t);
   writeFileSync(join(root, "src", "public.ts"), "export const flag = true;\n");

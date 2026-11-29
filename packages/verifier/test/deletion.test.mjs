@@ -91,3 +91,21 @@ test("a partial span that deleted nothing is still incomplete", () => {
   assert.equal(coverage.removedLines, 0);
   assert.equal(coverage.verdict, "incomplete-deletion");
 });
+
+test("a diff header with spaces in the path still selects the new file", () => {
+  const header = "diff --git a/src/a b.ts b/src/a b.ts\n--- a/src/a b.ts\n+++ b/src/a b.ts\n";
+  const coverage = measureDeletion(`${header}@@ -1,1 +1,0 @@\n-x\n`, [
+    { file: "src/a b.ts", startLine: 1, endLine: 1 },
+  ]);
+  assert.equal(coverage.removedLines, 1);
+  assert.equal(coverage.outOfScopeLines, 0);
+});
+
+test("an ambiguous diff header is scanned without backtracking", { timeout: 2000 }, () => {
+  const header = `diff --git a/a${" b/a".repeat(20000)} b/target.ts\n`;
+  const coverage = measureDeletion(`${header}@@ -1,1 +1,0 @@\n-x\n`, [
+    { file: "target.ts", startLine: 1, endLine: 1 },
+  ]);
+  assert.equal(coverage.removedLines, 1);
+  assert.equal(coverage.outOfScopeLines, 0);
+});

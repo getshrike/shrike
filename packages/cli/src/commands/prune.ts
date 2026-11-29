@@ -8,7 +8,7 @@ import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts";
 import { formatCount, writeHuman, writeJson, writeStderr } from "../output.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
-import { commitAll, createBranchWorktree, ensureBranch, isDirty, listRemotes, pullRequestBase, restoreAll } from "../git.ts";
+import { commitAll, createBranchWorktree, ensureBranch, isDirty, listRemotes, pullRequestBase, remoteRefArgs, restoreAll } from "../git.ts";
 import {
   classifyCheck, detectPackageManager, detectRepositoryChecks, measureDeletion, readPackageScripts,
   runChecks, selectTests, selectedTestCheck,
@@ -646,10 +646,10 @@ export function openPullRequest(
     : config.pr.title;
   // A remote-tracking ref can outlive a deleted branch, so ask the remote
   // instead of trusting `origin/<branch>`.
-  const remote = spawnSync("git", ["ls-remote", "--heads", "origin", branch], { cwd: root, encoding: "utf8" });
+  const remote = spawnSync("git", remoteRefArgs("ls-remote", ["--heads"], branch), { cwd: root, encoding: "utf8" });
   const remoteExists = remote.status === 0 && remote.stdout.trim().length > 0;
   if (remoteExists) {
-    const fetched = spawnSync("git", ["fetch", "--quiet", "origin", branch], { cwd: root, encoding: "utf8" });
+    const fetched = spawnSync("git", remoteRefArgs("fetch", ["--quiet"], branch), { cwd: root, encoding: "utf8" });
     if (fetched.status !== 0) {
       writeStderr(`Could not fetch origin/${branch}; refusing to force-push. Push manually after review.`);
       return null;
@@ -661,7 +661,7 @@ export function openPullRequest(
     }
   }
   const draft = config.pr.draft ? ["--draft"] : [];
-  const push = spawnSync("git", ["push", "-u", "origin", branch], { cwd: root, encoding: "utf8" });
+  const push = spawnSync("git", remoteRefArgs("push", ["-u"], branch), { cwd: root, encoding: "utf8" });
   if (push.status !== 0) {
     const detail = (push.stderr ?? "").trim();
     writeStderr(`Could not push ${branch}${detail ? `: ${detail}` : ""}; open the PR manually: gh pr create ${draft.join(" ")} --head ${branch} --base ${base}`);

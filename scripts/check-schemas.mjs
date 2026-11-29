@@ -3,6 +3,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { isJsonSchemaOrgSchema } from "./lib/schema-url.mjs";
+
 const root = resolve(new URL("..", import.meta.url).pathname);
 const schemaDir = join(root, "schemas");
 const expected = readdirSync(schemaDir)
@@ -19,7 +21,7 @@ for (const name of expected) {
   }
   try {
     const schema = JSON.parse(readFileSync(path, "utf8"));
-    if (!schema.$schema?.includes("json-schema.org")) failures.push(`${name}: missing draft $schema`);
+    if (!isJsonSchemaOrgSchema(schema.$schema)) failures.push(`${name}: missing draft $schema`);
     if (schema.type !== "object") failures.push(`${name}: root type must be object`);
     if (schema.$id) {
       if (ids.has(schema.$id)) failures.push(`${name}: duplicate $id`);

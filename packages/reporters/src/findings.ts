@@ -21,6 +21,13 @@ function candidateFingerprint(candidate: ReporterCandidate): string {
   return fingerprint(`${candidate.kind}\0${candidate.subject}\0${candidate.action}`);
 }
 
+/** Trim trailing slashes in linear time; `/\/+$/` backtracks on every slash. */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end -= 1;
+  return value.slice(0, end);
+}
+
 function splitSubject(subject: string): { file: string; symbol?: string } {
   const hash = subject.indexOf("#");
   if (hash <= 0) return { file: subject };
@@ -79,7 +86,7 @@ function itemFinding(item: ReporterGroup["items"][number]): Finding {
 
 function dependencyFinding(dependency: ReporterDependency): Finding {
   const file = dependency.directory
-    ? `${dependency.directory.replace(/\/+$/, "")}/package.json`
+    ? `${trimTrailingSlashes(dependency.directory)}/package.json`
     : "package.json";
   const subject = `${dependency.package}#${dependency.name}`;
   return {
