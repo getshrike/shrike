@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { validateReceipt } from "../src/validate.ts";
-import { verifyReceipt } from "../src/receipt.ts";
+import { toReceiptChecks, verifyReceipt } from "../src/receipt.ts";
 
 function fixture(name) {
   return JSON.parse(
@@ -93,4 +93,16 @@ test("tampered content hashes are detected", () => {
   const verification = verifyReceipt(receipt);
   assert.equal(verification.ok, false);
   assert.ok(verification.problems.some((problem) => problem.includes("contentHash")));
+});
+
+test("a check with no baseline is recorded as unknown, not missing", () => {
+  const checks = toReceiptChecks([{
+    name: "lockfile",
+    command: "npm install --package-lock-only --ignore-scripts",
+    status: "pass",
+    baselineStatus: "missing",
+    durationMs: 12,
+    reruns: 0,
+  }]);
+  assert.equal(checks[0].baselineStatus, "unknown");
 });

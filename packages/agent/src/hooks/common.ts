@@ -2,6 +2,11 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+import {
+  canonicalize, isRecord, stableStringify as stable,
+} from "@shrike/receipts";
+export { isRecord };
+
 export type HookTarget = "claude" | "cursor" | "opencode";
 
 export interface InstallResult {
@@ -24,26 +29,6 @@ export class HookConfigError extends Error {
 
 export const HOOK_COMMAND = "npx getshrike hook run --quiet";
 export const OPENCODE_PLUGIN_MARKER = "// shrike-hook v1";
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (isRecord(value)) {
-    const result: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      result[key] = canonicalize(value[key]);
-    }
-    return result;
-  }
-  return value;
-}
-
-export function stable(value: unknown, space = 0): string {
-  return JSON.stringify(canonicalize(value), null, space);
-}
 
 export function readJsonObject(path: string): Record<string, unknown> {
   if (!existsSync(path)) return {};

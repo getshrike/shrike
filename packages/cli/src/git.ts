@@ -14,10 +14,12 @@ export function git(root: string, args: string[], allowFailure = false): string 
 
 export function isDirty(root: string): boolean {
   // Shrike's own artifacts are never part of the project's review surface.
+  // Porcelain v1 is `XY PATH`; `git()` trims the leading space from the first
+  // line, so parse from the status columns and trim the path separately.
   return git(root, ["status", "--porcelain"], true)
     .split("\n")
     .filter((line) => line.trim().length > 0)
-    .some((line) => !line.slice(3).startsWith(".shrike/"));
+    .some((line) => !line.slice(2).trimStart().startsWith(".shrike/"));
 }
 
 export function headCommit(root: string): string {
@@ -143,11 +145,24 @@ export function ensureBranch(root: string, branch: string): void {
 }
 
 export function commitAll(root: string, message: string): void {
-  git(root, ["add", "-A"]);
+  // `.shrike/` holds caches, receipts, patches, and recovery snapshots. They
+  // are tool artifacts, never part of the source change the receipt describes.
+  //
+  // `git add` rejects an exclude pathspec when the excluded directory is also
+  // ignored, which is the recommended project setup. Stage everything, then
+  // unstage `.shrike` instead; `reset` keeps tracked files under it unchanged.
+  git(root, ["add", "-A", "--", "."]);
+  if (git(root, ["rev-parse", "--verify", "HEAD"], true)) {
+    git(root, ["reset", "--quiet", "--", ".shrike"]);
+  } else {
+    git(root, ["rm", "-r", "--cached", "--quiet", "--ignore-unmatch", ".shrike"]);
+  }
   git(root, ["commit", "-m", message]);
 }
 
 export function restoreAll(root: string): void {
   git(root, ["checkout", "--", "."]);
-  git(root, ["clean", "-fd", "--", "."]);
+  // Keep `.shrike/` so a rejected batch's patch and recovery snapshot survive
+  // the revert and the receipt can still point at them.
+  git(root, ["clean", "-fd", "--", ".", ":(exclude).shrike"]);
 }

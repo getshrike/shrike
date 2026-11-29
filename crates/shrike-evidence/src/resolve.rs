@@ -50,7 +50,7 @@ pub(crate) fn match_file<'a>(
             normalized.ends_with(&format!("/{known}")) || known.ends_with(&format!("/{normalized}"))
         })
         .collect();
-    candidates.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    candidates.sort_by(|a, b| shrike_core::cmp_longest_first(a, b));
     candidates.into_iter().next()
 }
 

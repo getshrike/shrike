@@ -4,6 +4,7 @@ import { exactKeys, isRecord } from "./primitives.ts";
 import {
   validateBase, validateBatch, validateBuild, validateChecks, validateEnvironment, validateHead,
   validatePlan, validatePolicy, validateRejected, validateRecovery, validateTool,
+  validateDeletionCoverage, validateEvidence, validateGaps, validateRemovalAssertion,
 } from "./sections.ts";
 
 /** Validate a receipt against the published schema's structural contract. */
@@ -29,13 +30,13 @@ export function validateReceipt(value: unknown): ReceiptValidation {
       "environment",
       "contentHash",
     ],
-    ["build", "recovery"],
+    ["build", "recovery", "deletionCoverage", "evidence", "gaps", "removalAssertion"],
     "receipt",
     problems,
   );
 
-  if (value.schemaVersion !== "1.0") {
-    problems.push("schemaVersion must be 1.0");
+  if (value.schemaVersion !== "1.0" && value.schemaVersion !== "1.1") {
+    problems.push("schemaVersion must be 1.0 or 1.1");
   }
   if (typeof value.id !== "string" || !RECEIPT_ID.test(value.id)) {
     problems.push("id must match rcpt_[A-Za-z0-9]{8,64}");
@@ -57,6 +58,10 @@ export function validateReceipt(value: unknown): ReceiptValidation {
   validatePolicy(value.policy, problems);
   validateEnvironment(value.environment, problems);
   if ("recovery" in value) validateRecovery(value.recovery, problems);
+  if ("deletionCoverage" in value) validateDeletionCoverage(value.deletionCoverage, problems);
+  if ("evidence" in value) validateEvidence(value.evidence, problems);
+  if ("gaps" in value) validateGaps(value.gaps, problems);
+  if ("removalAssertion" in value) validateRemovalAssertion(value.removalAssertion, problems);
   if (typeof value.contentHash !== "string" || !HASH.test(value.contentHash)) {
     problems.push("contentHash must be sha256:hex");
   }

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { isRecord, numberValue, stringArray } from "./paths.ts";
+import { compareText } from "../report/format.ts";
 
 export function packageNextVersion(root: string): string {
   const path = join(root, "package.json");
@@ -56,7 +57,7 @@ export function discoverBuildEvidence(root: string): string | null {
   candidates.sort((left, right) => {
     const leftTime = statSync(left).mtimeMs;
     const rightTime = statSync(right).mtimeMs;
-    return rightTime - leftTime || right.localeCompare(left);
+    return rightTime - leftTime || compareText(right, left);
   });
   return candidates[0] ?? null;
 }

@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shrike_core::Diagnostic;
 use shrike_core::Span;
-use shrike_core::ids::symbol_key;
+use shrike_core::symbol_key;
 use shrike_syntax::{DynamicSpecifier, FileSummary, NamespaceMemberUseRecord, ParseStatus};
 
 use super::Builder;
@@ -33,8 +33,9 @@ struct NamespaceData {
     name: String,
     /// Any declaration is `declare namespace`.
     ambient: bool,
-    /// Merged declarations keep one span per member name.
-    members: BTreeMap<String, Span>,
+    /// Merged declarations keep one span per member name. The second span is
+    /// the full declaration a verified removal may delete, when known.
+    members: BTreeMap<String, (Span, Option<Span>)>,
 }
 
 impl Builder<'_> {
@@ -50,6 +51,7 @@ impl Builder<'_> {
         let aliases = self.namespace_symbol_aliases();
         let export_all_aliases = self.namespace_export_all_aliases();
         let public_keys = self.public_namespace_keys(&aliases, &namespaces);
+        let opaque_files = self.file_scope_opaque_files();
         let mut usage: BTreeMap<String, NamespaceUsage> = BTreeMap::new();
 
         for summary in summaries.iter() {
@@ -94,6 +96,7 @@ impl Builder<'_> {
                 continue;
             };
             if summary.module_kind == "dts"
+                || opaque_files.contains(&namespace.file)
                 || self
                     .file_generated
                     .get(&namespace.file)
@@ -107,11 +110,12 @@ impl Builder<'_> {
             }
             let used = usage.get(key).map(|usage| &usage.members);
             let mut suppressed: Vec<String> = Vec::new();
-            let mut members: Vec<(&String, &Span)> = namespace.members.iter().collect();
+            let mut members: Vec<(&String, &(Span, Option<Span>))> =
+                namespace.members.iter().collect();
             members.sort_by(|(left, _), (right, _)| {
                 depth(left).cmp(&depth(right)).then_with(|| left.cmp(right))
             });
-            for (name, span) in members {
+            for (name, (span, removal_span)) in members {
                 if used.is_some_and(|used| used.contains(name)) {
                     continue;
                 }
@@ -125,7 +129,13 @@ impl Builder<'_> {
                     .members
                     .keys()
                     .any(|other| other.starts_with(&format!("{name}.")));
-                self.push_unused_namespace_member(&namespace.file, &namespace.name, name, *span);
+                self.push_unused_namespace_member(
+                    &namespace.file,
+                    &namespace.name,
+                    name,
+                    *span,
+                    *removal_span,
+                );
                 if nested {
                     suppressed.push(format!("{name}."));
                 }
@@ -139,21 +149,24 @@ impl Builder<'_> {
         namespace: &str,
         member: &str,
         span: Span,
+        removal_span: Option<Span>,
     ) {
         let (owner, leaf) = match member.rsplit_once('.') {
             Some((prefix, leaf)) => (format!("{namespace}.{prefix}"), leaf),
             None => (namespace.to_string(), member),
         };
-        self.diagnostics.push(
-            Diagnostic::warning(
-                "unused_namespace_member",
-                format!(
-                    "`{owner}` declares namespace member `{leaf}` but no project reference reads it"
-                ),
-            )
-            .in_file(path)
-            .at(span),
-        );
+        let mut diagnostic = Diagnostic::warning(
+            "unused_namespace_member",
+            format!(
+                "`{owner}` declares namespace member `{leaf}` but no project reference reads it"
+            ),
+        )
+        .in_file(path)
+        .at(span);
+        if let Some(removal_span) = removal_span {
+            diagnostic = diagnostic.removing(removal_span);
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     fn namespace_records_by_key(&self) -> BTreeMap<String, NamespaceData> {
@@ -175,7 +188,7 @@ impl Builder<'_> {
                     record
                         .members
                         .entry(member.name.clone())
-                        .or_insert(member.span);
+                        .or_insert((member.span, member.declaration_span));
                 }
             }
         }
@@ -507,6 +520,39 @@ mod tests {
 
     fn package() -> &'static str {
         r#"{"name":"probe","private":true,"main":"src/index.ts"}"#
+    }
+
+    #[test]
+    fn eval_blocks_namespace_member_diagnostics_in_its_file_only() {
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            (
+                "src/eval.ts",
+                "export namespace Dynamic { export const used = 1; export const dead = 2; }\n\
+                 export function run() { return eval(\"1\"); }\n",
+            ),
+            (
+                "src/plain.ts",
+                "export namespace Plain { export const used = 1; export const dead = 2; }\n",
+            ),
+            (
+                "src/index.ts",
+                "import { Dynamic } from \"./eval\";\n\
+                 import { Plain } from \"./plain\";\n\
+                 export const current = [Dynamic.used, Plain.used];\n",
+            ),
+        ]);
+        let messages = messages(&snapshot);
+        assert!(
+            !messages.iter().any(|message| message.contains("`Dynamic`")),
+            "eval blocks namespace member diagnostics in its file: {messages:?}"
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("`Plain`") && message.contains("`dead`")),
+            "a sibling file without dynamic code still reports: {messages:?}"
+        );
     }
 
     #[test]

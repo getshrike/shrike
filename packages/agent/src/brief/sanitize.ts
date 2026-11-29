@@ -12,9 +12,8 @@ export const INSTRUCTION_PATTERNS: RegExp[] = [
   /(^|\s)(?:system|developer|assistant)\s*:/gim,
 ];
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isRecord } from "@shrike/receipts";
+export { isRecord };
 
 /** Strip control characters, bidi overrides, and instruction-like phrases. */
 export function sanitizeText(input: string, maxLength = 512): string {

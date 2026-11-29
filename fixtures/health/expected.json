@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0",
+  "command": "health",
+  "scenarios": [
+    {
+      "id": "basic",
+      "expect": {
+        "summary.functions": 2,
+        "summary.files": 2,
+        "summary.highComplexity": 1,
+        "summary.highCrap": 0,
+        "functions": [
+          "src/complex.ts#classify",
+          "src/simple.ts#add"
+        ]
+      }
+    },
+    {
+      "id": "crap",
+      "expect": {
+        "summary.functions": 1,
+        "summary.files": 1,
+        "summary.highComplexity": 0,
+        "summary.highCrap": 1,
+        "functions": [
+          "src/a.ts#risky"
+        ],
+        "functions.0.crapBasisPoints": 60000,
+        "hotspots.0.score": 8
+      }
+    }
+  ]
+}

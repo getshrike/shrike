@@ -9,6 +9,8 @@ import {
 import { logTiming } from "../timing.ts";
 import { summarizeDiagnostics, type DiagnosticSummary } from "../diagnostics.ts";
 import type { ScanResult, Snapshot } from "../cli-types.ts";
+import type { CleanupProjection } from "@shrike/protocol";
+import { watchRepository } from "../watch.ts";
 
 /**
  * The engine's compact dependency projection.
@@ -21,6 +23,9 @@ import type { ScanResult, Snapshot } from "../cli-types.ts";
  */
 interface DependencyInput {
   files: string[];
+  generatedFiles: string[];
+  unparsedFiles: string[];
+  unknowns: { file: string; package?: string | null }[];
   modules: {
     path: string;
     specifiers: string[];
@@ -74,7 +79,9 @@ function splitScanResponse(line: Buffer, id: string): {
   }
   if (
     typeof input !== "object" || input === null ||
-    !Array.isArray(input.files) || !Array.isArray(input.modules) ||
+    !Array.isArray(input.files) || !Array.isArray(input.generatedFiles) ||
+    !Array.isArray(input.unparsedFiles) || !Array.isArray(input.unknowns) ||
+    !Array.isArray(input.modules) ||
     !Array.isArray(input.entries) || !Array.isArray(input.moduleKeys) ||
     !Array.isArray(input.liveModules) || !Array.isArray(input.diagnostics) ||
     typeof input.candidateCount !== "number" || typeof input.unusedFileCount !== "number"
@@ -85,8 +92,15 @@ function splitScanResponse(line: Buffer, id: string): {
 }
 
 function projectionSnapshot(input: DependencyInput): SnapshotLike {
+  const generated = new Set(input.generatedFiles);
+  const unparsed = new Set(input.unparsedFiles);
   return {
-    files: input.files.map((path) => ({ path })),
+    files: input.files.map((path) => ({
+      path,
+      generated: generated.has(path),
+      parseStatus: unparsed.has(path) ? "error" : "ok",
+    })),
+    unknowns: input.unknowns,
     modules: input.modules,
     entries: input.entries,
     symbols: input.moduleKeys.map((key) => ({ key, kind: "module" })),
@@ -126,12 +140,92 @@ function scanExitCode(
   return candidateCount > 0
     || unusedFileCount > 0
     || dependencies.summary.unused > 0
+    || dependencies.summary.misplaced > 0
     || dependencies.summary.unlisted > 0
     ? ExitCode.FINDINGS
     : ExitCode.OK;
 }
 
 export async function scanCommand(root: string, args: ParsedArgs): Promise<number> {
+  if (booleanFlag(args, "watch")) return watchScan(root, args);
+  return scanOnce(root, args);
+}
+
+/**
+ * Re-run a scan after edits. The engine snapshot cache makes an unchanged scan
+ * cheap; a change re-analyzes only the files whose hashes moved.
+ */
+async function watchScan(root: string, args: ParsedArgs): Promise<number> {
+  const json = booleanFlag(args, "json");
+  let last: number = ExitCode.OK;
+  let running = false;
+  let rerun = false;
+  let closed = false;
+  let resolveDone: () => void = () => {};
+  const done = new Promise<void>((resolve) => {
+    resolveDone = resolve;
+  });
+
+  const run = async (paths: string[] | null): Promise<void> => {
+    if (closed) return;
+    if (running) {
+      rerun = true;
+      return;
+    }
+    running = true;
+    try {
+      if (paths && !json) {
+        writeHuman(`\nChanged: ${paths.length === 1 ? paths[0] : `${paths.length} paths`}`);
+      }
+      last = await scanOnce(root, args, { compact: json });
+    } catch (error) {
+      last = ExitCode.COULD_NOT_RUN;
+      const message = error instanceof Error ? error.message : String(error);
+      if (json) writeRawJson([`${JSON.stringify({ error: message })}\n`]);
+      else writeHuman(`Scan failed: ${message}`);
+    } finally {
+      running = false;
+      if (rerun && !closed) {
+        rerun = false;
+        void run([]);
+      }
+    }
+  };
+
+  let closeWatch = (): void => {};
+  const handle = watchRepository(root, {
+    onChange: (paths) => {
+      void run(paths);
+    },
+    onError: (error) => {
+      if (!json) writeHuman(`Watch unavailable: ${error.message}`);
+      closeWatch();
+      resolveDone();
+    },
+  });
+  closeWatch = () => handle.close();
+
+  const stop = (): void => {
+    if (closed) return;
+    closed = true;
+    closeWatch();
+    resolveDone();
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  await run(null);
+  if (!json) writeHuman("\nWatching for changes. Press Ctrl-C to stop.");
+  await done;
+  process.removeListener("SIGINT", stop);
+  process.removeListener("SIGTERM", stop);
+  return last;
+}
+
+async function scanOnce(
+  root: string,
+  args: ParsedArgs,
+  options: { compact?: boolean } = {},
+): Promise<number> {
   const started = performance.now();
   const config = await loadConfig(root);
   logTiming("config", started);
@@ -142,7 +236,8 @@ export async function scanCommand(root: string, args: ParsedArgs): Promise<numbe
     cacheDir: cacheDirectory(root, config),
   });
   logTiming("engine", engineStarted);
-  const fast = fastScan(raw.line, raw.id, root, config);
+  const cleanupRequested = booleanFlag(args, "cleanup");
+  const fast = cleanupRequested ? null : fastScan(raw.line, raw.id, root, config);
   if (fast) {
     if (booleanFlag(args, "json")) {
       const outputStarted = performance.now();
@@ -163,10 +258,25 @@ export async function scanCommand(root: string, args: ParsedArgs): Promise<numbe
   const dependencies = analyzeDependencies(root, result.snapshot, config.ignoreDependencies);
   logTiming("dependencies", depsStarted);
   const diagnosticsSummary = summarizeDiagnostics(result.snapshot.diagnostics ?? []);
+  let cleanup: CleanupProjection | undefined;
+  if (cleanupRequested) {
+    const {
+      projectCleanup, cleanupOptionsFromConfig, dependencyCandidates,
+      misplacedDependencyCandidates,
+    } = await import("../cleanup.ts");
+    cleanup = await projectCleanup(result.snapshot, {
+      ...cleanupOptionsFromConfig(config.cleanup),
+      dependencies: dependencyCandidates(dependencies),
+      misplacedDependencies: misplacedDependencyCandidates(dependencies),
+    });
+  }
   if (booleanFlag(args, "json")) {
-    writeJson({ ...result, dependencies, diagnosticsSummary });
+    const payload = { ...result, dependencies, diagnosticsSummary, ...(cleanup ? { cleanup } : {}) };
+    if (options.compact) writeRawJson([`${JSON.stringify(payload)}\n`]);
+    else writeJson(payload);
   } else {
     renderScan(result, dependencies, diagnosticsSummary);
+    if (cleanup) renderCleanup(cleanup);
   }
   return scanExitCode(
     result.candidates.length,
@@ -209,6 +319,19 @@ function renderScan(
   renderDependencies(dependencies);
 }
 
+function renderCleanup(projection: CleanupProjection): void {
+  if (projection.candidates.length === 0) return;
+  writeHuman(
+    `Cleanup candidates: ${formatCount(projection.summary.candidates, "candidate")}, ` +
+      `${projection.summary.actionable} actionable, ${projection.summary.blocked} blocked`,
+  );
+  for (const candidate of projection.candidates) {
+    writeHuman(
+      `  ${candidate.id}  ${candidate.confidence.padEnd(8)}  ${candidate.action}  ${candidate.subject}`,
+    );
+  }
+}
+
 export async function depsCommand(root: string, args: ParsedArgs): Promise<number> {
   rejectUnknownFlags(args, ["json", "help"]);
   const config = await loadConfig(root);
@@ -227,25 +350,37 @@ export async function depsCommand(root: string, args: ParsedArgs): Promise<numbe
   }
   if (booleanFlag(args, "json")) writeJson(dependencies);
   else renderDependencies(dependencies);
-  return dependencies.summary.unused > 0 || dependencies.summary.unlisted > 0
+  return dependencies.summary.unused > 0 ||
+    dependencies.summary.misplaced > 0 ||
+    dependencies.summary.unlisted > 0
     ? ExitCode.FINDINGS
     : ExitCode.OK;
 }
 
 function renderDependencies(report: DependencyReport): void {
   const { summary } = report;
-  if (summary.unused === 0 && summary.unlisted === 0 && summary.transitive === 0) {
-    writeHuman("Dependencies: none unused or unlisted.");
+  if (
+    summary.unused === 0 &&
+    summary.misplaced === 0 &&
+    summary.unlisted === 0 &&
+    summary.transitive === 0
+  ) {
+    writeHuman("Dependencies: none unused, misplaced, or unlisted.");
     return;
   }
   writeHuman(
-    `Dependencies: ${formatCount(summary.unused, "unused")}, ${formatCount(summary.unlisted, "unlisted")}` +
+    `Dependencies: ${formatCount(summary.unused, "unused")}, ` +
+      `${formatCount(summary.misplaced, "misplaced")}, ` +
+      `${formatCount(summary.unlisted, "unlisted")}` +
       (summary.transitive > 0 ? `, ${formatCount(summary.transitive, "transitive")}` : ""),
   );
   for (const pkg of report.packages) {
     const label = pkg.directory === "" ? pkg.name : `${pkg.name} (${pkg.directory})`;
     for (const item of pkg.unused) {
       writeHuman(`  ${label}: ${item.name}  [${item.kind}]`);
+    }
+    for (const item of pkg.misplaced) {
+      writeHuman(`  ${label}: ${item.name}  [${item.kind} -> ${item.targetKind}]`);
     }
     for (const item of pkg.unlisted) {
       writeHuman(`  ${label}: ${item.name}  [imported but not declared]`);

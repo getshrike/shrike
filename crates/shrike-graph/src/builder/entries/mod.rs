@@ -2,7 +2,7 @@
 
 mod context;
 mod detect;
-mod helpers;
+mod frameworks;
 mod precompute;
 #[cfg(test)]
 mod tests;
@@ -10,9 +10,9 @@ mod tests;
 use super::Builder;
 use crate::types::EntryRecord;
 
-pub(crate) use helpers::{NEXT_APP_ROOT_ONLY_STEMS, framework_module, next_convention_stem};
+pub(crate) use frameworks::{NEXT_APP_ROOT_ONLY_STEMS, framework_module, next_convention_stem};
 #[cfg(test)]
-pub(crate) use helpers::{expo_config_plugin_paths, expo_router_root};
+pub(crate) use frameworks::{expo_config_plugin_paths, expo_router_root};
 
 impl Builder<'_> {
     pub(super) fn detect_entries(&mut self) {

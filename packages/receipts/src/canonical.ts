@@ -9,6 +9,11 @@ import type { Receipt } from "./types.ts";
  * the hash without circularity.
  */
 
+/** Narrow an unknown JSON value to an object record. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function normalizeValue(value: unknown): unknown {
   if (value === null) return null;
   if (typeof value === "string" || typeof value === "boolean") return value;

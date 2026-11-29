@@ -86,12 +86,15 @@ export function validateBatch(value: unknown, problems: string[]): void {
   exactKeys(
     value,
     ["id", "symbols", "files", "linesRemoved", "patches"],
-    [],
+    ["action"],
     "batch",
     problems,
   );
   if (typeof value.id !== "string" || !BATCH_ID.test(value.id)) {
     problems.push("batch.id must match batch_[A-Za-z0-9_-]+");
+  }
+  if ("action" in value && (typeof value.action !== "string" || value.action.length === 0)) {
+    problems.push("batch.action must be a non-empty string");
   }
   if (!isStringArray(value.symbols, 1) || !unique(value.symbols)) {
     problems.push("batch.symbols must be a non-empty unique array of strings");
@@ -262,4 +265,74 @@ export function validateRecovery(value: unknown, problems: string[]): void {
   if (!isString(value.restoreCommand)) {
     problems.push("recovery.restoreCommand must be a non-empty string");
   }
+}
+
+export function validateDeletionCoverage(value: unknown, problems: string[]): void {
+  if (!isRecord(value)) {
+    problems.push("deletionCoverage must be an object");
+    return;
+  }
+  exactKeys(
+    value,
+    ["plannedLines", "removedLines", "retainedLines", "addedLines", "outOfScopeLines", "verdict"],
+    [],
+    "deletionCoverage",
+    problems,
+  );
+  for (const key of ["plannedLines", "removedLines", "retainedLines", "addedLines", "outOfScopeLines"]) {
+    if (!isInteger(value[key])) problems.push(`deletionCoverage.${key} must be a non-negative integer`);
+  }
+  if (!new Set(["complete", "incomplete-deletion", "guard-and-go", "out-of-scope-deletion"]).has(String(value.verdict))) {
+    problems.push("deletionCoverage.verdict is not a known verdict");
+  }
+}
+
+export function validateEvidence(value: unknown, problems: string[]): void {
+  if (!Array.isArray(value)) {
+    problems.push("evidence must be an array");
+    return;
+  }
+  for (const [index, item] of value.entries()) {
+    if (!isRecord(item)) {
+      problems.push(`evidence[${index}] must be an object`);
+      continue;
+    }
+    exactKeys(item, ["kind", "status", "coverage"], ["detail"], `evidence[${index}]`, problems);
+    if (!isString(item.kind)) problems.push(`evidence[${index}].kind must be a non-empty string`);
+    if (!new Set(["supports", "contradicts", "unknown"]).has(String(item.status))) {
+      problems.push(`evidence[${index}].status is not a known status`);
+    }
+    if (!new Set(["complete", "partial", "unavailable"]).has(String(item.coverage))) {
+      problems.push(`evidence[${index}].coverage is not a known coverage`);
+    }
+    if ("detail" in item && typeof item.detail !== "string") {
+      problems.push(`evidence[${index}].detail must be a string`);
+    }
+  }
+}
+
+export function validateGaps(value: unknown, problems: string[]): void {
+  if (!Array.isArray(value)) {
+    problems.push("gaps must be an array");
+    return;
+  }
+  for (const [index, item] of value.entries()) {
+    if (!isRecord(item)) {
+      problems.push(`gaps[${index}] must be an object`);
+      continue;
+    }
+    exactKeys(item, ["kind", "reason"], [], `gaps[${index}]`, problems);
+    if (!isString(item.kind)) problems.push(`gaps[${index}].kind must be a non-empty string`);
+    if (!isString(item.reason)) problems.push(`gaps[${index}].reason must be a non-empty string`);
+  }
+}
+
+export function validateRemovalAssertion(value: unknown, problems: string[]): void {
+  if (!isRecord(value)) {
+    problems.push("removalAssertion must be an object");
+    return;
+  }
+  exactKeys(value, ["command", "script"], [], "removalAssertion", problems);
+  if (!isString(value.command)) problems.push("removalAssertion.command must be a non-empty string");
+  if (!isString(value.script)) problems.push("removalAssertion.script must be a non-empty string");
 }

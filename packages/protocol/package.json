@@ -1,6 +1,6 @@
 {
   "name": "@shrike/protocol",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Shared TypeScript types for the Shrike engine wire protocol and JSON artifacts.",

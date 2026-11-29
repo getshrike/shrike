@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shrike.dev/schemas/security.schema.json",
+  "title": "Shrike security candidate report",
+  "description": "Source-to-sink candidates and blind spots from the opt-in `security` analysis. Candidates raise cleanup priority; they never authorize deletion.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "graphHash", "candidates", "blindSpots", "summary", "diagnostics"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "graphHash": {
+      "$ref": "#/$defs/hash"
+    },
+    "candidates": {
+      "type": "array",
+      "description": "Ordered by file, span start, sink, then source.",
+      "items": {
+        "$ref": "#/$defs/candidate"
+      }
+    },
+    "blindSpots": {
+      "type": "array",
+      "description": "Ordered by file, span start, then kind.",
+      "items": {
+        "$ref": "#/$defs/blindSpot"
+      }
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^(sha256|blake3):[0-9a-f]{64}$"
+    },
+    "filePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^#]+$"
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "line", "column"],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "sink", "path", "sanitized", "confidence", "file", "span"],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sink": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "sanitized": {
+          "type": "boolean"
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["certain", "probable", "unknown"]
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        }
+      }
+    },
+    "blindSpot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "reason", "file", "span"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidates", "sanitized", "blindSpots"],
+      "properties": {
+        "candidates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sanitized": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blindSpots": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

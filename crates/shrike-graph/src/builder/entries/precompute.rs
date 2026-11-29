@@ -5,7 +5,7 @@ use std::fs;
 
 use super::Builder;
 use super::context::EntryContext;
-use super::helpers::*;
+use super::frameworks::*;
 use crate::config::webpack::{self, EntryBase};
 use crate::config::{cosmos, cypress, docusaurus, gatsby, ladle, next, storybook, test};
 

@@ -24,7 +24,11 @@
   "properties": {
     "schemaVersion": {
       "type": "string",
-      "const": "1.0"
+      "enum": [
+        "1.0",
+        "1.1"
+      ],
+      "description": "Receipt schema version. 1.1 adds deletion coverage, evidence, gaps, and removal assertions."
     },
     "id": {
       "type": "string",
@@ -92,6 +96,24 @@
     "contentHash": {
       "$ref": "#/$defs/hash",
       "description": "sha256 of the canonical receipt payload excluding createdAt and contentHash."
+    },
+    "deletionCoverage": {
+      "$ref": "#/$defs/deletionCoverage"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidence"
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/gap"
+      }
+    },
+    "removalAssertion": {
+      "$ref": "#/$defs/removalAssertion"
     }
   },
   "allOf": [
@@ -136,7 +158,8 @@
     },
     "symbolKey": {
       "type": "string",
-      "pattern": "^[^#]+#[^#]+$"
+      "pattern": "^[^#]+#.+$",
+      "description": "A file path and member name. Private class names keep their leading #, so the member segment may itself contain #."
     },
     "tool": {
       "type": "object",
@@ -272,6 +295,11 @@
         "id": {
           "type": "string",
           "pattern": "^batch_[A-Za-z0-9_-]+$"
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The verified action, such as remove-member or remove-dependency."
         },
         "symbols": {
           "type": "array",
@@ -496,6 +524,119 @@
           "minLength": 1
         },
         "restoreCommand": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "deletionCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plannedLines",
+        "removedLines",
+        "retainedLines",
+        "addedLines",
+        "outOfScopeLines",
+        "verdict"
+      ],
+      "properties": {
+        "plannedLines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removedLines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retainedLines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "addedLines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outOfScopeLines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "incomplete-deletion",
+            "guard-and-go",
+            "out-of-scope-deletion"
+          ]
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "status",
+        "coverage"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "supports",
+            "contradicts",
+            "unknown"
+          ]
+        },
+        "coverage": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial",
+            "unavailable"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "removalAssertion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "script"
+      ],
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "script": {
           "type": "string",
           "minLength": 1
         }

@@ -19,16 +19,26 @@
   "properties": {
     "schemaVersion": {
       "type": "string",
-      "const": "1.0"
+      "enum": [
+        "1.0",
+        "1.1"
+      ]
     },
     "mode": {
       "type": "string",
-      "enum": ["current", "branch"]
+      "enum": [
+        "current",
+        "branch"
+      ]
     },
     "base": {
       "oneOf": [
-        { "type": "null" },
-        { "$ref": "#/$defs/base" }
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/base"
+        }
       ]
     },
     "head": {
@@ -39,21 +49,98 @@
     },
     "groups": {
       "type": "array",
-      "items": { "$ref": "#/$defs/group" }
+      "items": {
+        "$ref": "#/$defs/group"
+      }
     },
     "preexisting": {
       "$ref": "#/$defs/preexisting"
     },
     "protected": {
       "type": "array",
-      "items": { "$ref": "#/$defs/protected" }
+      "items": {
+        "$ref": "#/$defs/protected"
+      }
     },
     "dependencies": {
       "type": "array",
-      "items": { "$ref": "#/$defs/dependency" }
+      "items": {
+        "$ref": "#/$defs/dependency"
+      }
     },
     "diagnostics": {
       "$ref": "#/$defs/diagnostics"
+    },
+    "candidates": {
+      "type": "array",
+      "description": "Optional unified cleanup candidates (schema 1.1). Existing groups and protected items are unchanged.",
+      "items": {
+        "$ref": "#/$defs/cleanupCandidate"
+      }
+    },
+    "evidenceSummary": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidenceKindCount"
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidenceGap"
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/actionCount"
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "hidden"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hidden": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "suppressions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "matched",
+        "stale",
+        "missingReason"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stale": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missingReason": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     }
   },
   "$defs": {
@@ -70,21 +157,45 @@
     "base": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ref", "commit"],
+      "required": [
+        "ref",
+        "commit"
+      ],
       "properties": {
-        "ref": { "type": ["string", "null"], "minLength": 1 },
-        "commit": { "type": "string", "minLength": 1 },
-        "graphHash": { "type": "string" }
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "graphHash": {
+          "type": "string"
+        }
       }
     },
     "head": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["commit", "dirty"],
+      "required": [
+        "commit",
+        "dirty"
+      ],
       "properties": {
-        "commit": { "type": "string", "minLength": 1 },
-        "dirty": { "type": "boolean" },
-        "graphHash": { "type": "string" }
+        "commit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "graphHash": {
+          "type": "string"
+        }
       }
     },
     "summary": {
@@ -104,24 +215,68 @@
         "diagnostics"
       ],
       "properties": {
-        "analyzedFiles": { "type": "integer", "minimum": 0 },
-        "analyzedLines": { "type": "integer", "minimum": 0 },
-        "removableFiles": { "type": "integer", "minimum": 0 },
-        "removableSymbols": { "type": "integer", "minimum": 0 },
-        "removableExports": { "type": "integer", "minimum": 0 },
-        "removableLines": { "type": "integer", "minimum": 0 },
-        "deadWeightBasisPoints": { "type": "integer", "minimum": 0, "maximum": 10000 },
-        "unusedDependencies": { "type": "integer", "minimum": 0 },
-        "protectedItems": { "type": "integer", "minimum": 0 },
-        "uncountedRemovableSymbols": { "type": "integer", "minimum": 0 },
+        "analyzedFiles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "analyzedLines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removableFiles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removableSymbols": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removableExports": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removableLines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deadWeightBasisPoints": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "unusedDependencies": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "protectedItems": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "uncountedRemovableSymbols": {
+          "type": "integer",
+          "minimum": 0
+        },
         "diagnostics": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["total", "actionable", "informational"],
+          "required": [
+            "total",
+            "actionable",
+            "informational"
+          ],
           "properties": {
-            "total": { "type": "integer", "minimum": 0 },
-            "actionable": { "type": "integer", "minimum": 0 },
-            "informational": { "type": "integer", "minimum": 0 }
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "actionable": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "informational": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         }
       }
@@ -139,19 +294,41 @@
         "confidence"
       ],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
         "kind": {
           "type": "string",
-          "enum": ["symbol", "file", "dependency"]
+          "enum": [
+            "symbol",
+            "file",
+            "dependency"
+          ]
         },
         "classification": {
           "type": "string",
-          "enum": ["branch-orphan", "never-used", "advisory"]
+          "enum": [
+            "branch-orphan",
+            "never-used",
+            "advisory"
+          ]
         },
-        "path": { "type": "string", "minLength": 1 },
-        "symbol": { "$ref": "#/$defs/symbolKey" },
-        "name": { "type": "string", "minLength": 1 },
-        "lines": { "type": "integer", "minimum": 0 },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "symbol": {
+          "$ref": "#/$defs/symbolKey"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
         "reason": {
           "type": "string",
           "enum": [
@@ -164,7 +341,11 @@
         },
         "confidence": {
           "type": "string",
-          "enum": ["certain", "probable", "unknown"]
+          "enum": [
+            "certain",
+            "probable",
+            "unknown"
+          ]
         },
         "trigger": {
           "$ref": "#/$defs/trigger"
@@ -174,9 +355,16 @@
     "trigger": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["file", "kind", "change", "certainty"],
+      "required": [
+        "file",
+        "kind",
+        "change",
+        "certainty"
+      ],
       "properties": {
-        "file": { "$ref": "#/$defs/filePath" },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
         "kind": {
           "type": "string",
           "enum": [
@@ -190,11 +378,20 @@
             "indirect"
           ]
         },
-        "change": { "type": "string", "minLength": 1 },
-        "edge": { "type": "string" },
+        "change": {
+          "type": "string",
+          "minLength": 1
+        },
+        "edge": {
+          "type": "string"
+        },
         "certainty": {
           "type": "string",
-          "enum": ["certain", "probable", "unknown"]
+          "enum": [
+            "certain",
+            "probable",
+            "unknown"
+          ]
         }
       }
     },
@@ -209,33 +406,67 @@
         "items"
       ],
       "properties": {
-        "directory": { "type": "string", "minLength": 1 },
-        "removableLines": { "type": "integer", "minimum": 0 },
-        "removableSymbols": { "type": "integer", "minimum": 0 },
-        "removableFiles": { "type": "integer", "minimum": 0 },
+        "directory": {
+          "type": "string",
+          "minLength": 1
+        },
+        "removableLines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removableSymbols": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removableFiles": {
+          "type": "integer",
+          "minimum": 0
+        },
         "items": {
           "type": "array",
-          "items": { "$ref": "#/$defs/item" }
+          "items": {
+            "$ref": "#/$defs/item"
+          }
         }
       }
     },
     "preexisting": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["symbols", "files", "lines"],
+      "required": [
+        "symbols",
+        "files",
+        "lines"
+      ],
       "properties": {
-        "symbols": { "type": "integer", "minimum": 0 },
-        "files": { "type": "integer", "minimum": 0 },
-        "lines": { "type": "integer", "minimum": 0 }
+        "symbols": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "protected": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "reason"],
+      "required": [
+        "path",
+        "reason"
+      ],
       "properties": {
-        "path": { "$ref": "#/$defs/filePath" },
-        "symbol": { "$ref": "#/$defs/symbolKey" },
+        "path": {
+          "$ref": "#/$defs/filePath"
+        },
+        "symbol": {
+          "$ref": "#/$defs/symbolKey"
+        },
         "reason": {
           "type": "string",
           "enum": [
@@ -254,49 +485,400 @@
             "other"
           ]
         },
-        "detail": { "type": "string" }
+        "detail": {
+          "type": "string"
+        }
       }
     },
     "dependency": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["package", "directory", "name", "kind", "advisory"],
+      "required": [
+        "package",
+        "directory",
+        "name",
+        "kind",
+        "advisory"
+      ],
       "properties": {
-        "package": { "type": "string", "minLength": 1 },
-        "directory": { "type": "string" },
-        "name": { "type": "string", "minLength": 1 },
+        "package": {
+          "type": "string",
+          "minLength": 1
+        },
+        "directory": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
         "kind": {
           "type": "string",
-          "enum": ["unused", "unlisted", "transitive"]
+          "enum": [
+            "unused",
+            "unlisted",
+            "transitive"
+          ]
         },
-        "advisory": { "type": "boolean", "const": true }
+        "advisory": {
+          "type": "boolean",
+          "const": true
+        }
       }
     },
     "diagnostics": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["total", "actionable", "informational", "groups"],
+      "required": [
+        "total",
+        "actionable",
+        "informational",
+        "groups"
+      ],
       "properties": {
-        "total": { "type": "integer", "minimum": 0 },
-        "actionable": { "type": "integer", "minimum": 0 },
-        "informational": { "type": "integer", "minimum": 0 },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actionable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "informational": {
+          "type": "integer",
+          "minimum": 0
+        },
         "groups": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["category", "code", "count", "actionable", "files"],
+            "required": [
+              "category",
+              "code",
+              "count",
+              "actionable",
+              "files"
+            ],
             "properties": {
-              "category": { "type": "string", "minLength": 1 },
-              "code": { "type": "string", "minLength": 1 },
-              "count": { "type": "integer", "minimum": 1 },
-              "actionable": { "type": "boolean" },
+              "category": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "actionable": {
+                "type": "boolean"
+              },
               "files": {
                 "type": "array",
-                "items": { "type": "string", "minLength": 1 }
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             }
           }
+        }
+      }
+    },
+    "cleanupCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "subject",
+        "confidence",
+        "evidence",
+        "gaps",
+        "action",
+        "impact",
+        "risk",
+        "verification"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cand:[0-9a-f]{16}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "unused-export",
+            "unused-file",
+            "unused-dependency",
+            "misplaced-dependency",
+            "unused-member",
+            "unused-css",
+            "unused-asset",
+            "unused-i18n-key",
+            "unused-env-var",
+            "unused-config-key",
+            "unused-route",
+            "dead-test",
+            "unused-story",
+            "unused-fixture",
+            "stale-flag",
+            "dead-branch",
+            "guard-and-go",
+            "duplicate-code",
+            "public-api-reduction"
+          ]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confidence": {
+          "type": "string",
+          "enum": [
+            "proven",
+            "strong",
+            "probable",
+            "blocked"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidenceGap"
+          }
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "impact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "lines",
+            "bytes",
+            "symbols",
+            "files",
+            "dependencies",
+            "contextTokens",
+            "routes"
+          ],
+          "properties": {
+            "lines": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "symbols": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dependencies": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "contextTokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bundleBytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "routes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "risk": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "publicApi",
+            "runtimeHot",
+            "testCoverage",
+            "dynamic"
+          ],
+          "properties": {
+            "publicApi": {
+              "type": "boolean"
+            },
+            "runtimeHot": {
+              "type": "boolean"
+            },
+            "testCoverage": {
+              "type": "string",
+              "enum": [
+                "covered",
+                "uncovered",
+                "unknown"
+              ]
+            },
+            "churn": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dynamic": {
+              "type": "boolean"
+            }
+          }
+        },
+        "verification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "checks",
+            "tests",
+            "removalAssertion",
+            "requireEvidence",
+            "bisect"
+          ],
+          "properties": {
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "tests": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "removalAssertion": {
+              "type": "boolean"
+            },
+            "requireEvidence": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "bisect": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "status",
+        "source",
+        "coverage",
+        "detail"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "supports",
+            "contradicts",
+            "unknown"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coverage": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial",
+            "unavailable"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "evidenceGap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "reason",
+        "remediation"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "remediation": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "evidenceKindCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "count"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "actionCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "count"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

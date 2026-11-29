@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "1.0",
+  "command": "flags",
+  "scenarios": [
+    {
+      "id": "static",
+      "options": { "providers": [], "maxAgeDays": null },
+      "expect": {
+        "summary.flags": 1,
+        "summary.retirable": 1,
+        "summary.dynamicFiles": 0,
+        "flags": ["checkoutV2"],
+        "retirement": {
+          "checkoutV2": ["defined-never-read", "literal-constant"]
+        },
+        "branchCounts": { "checkoutV2": 1 },
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "dynamic",
+      "options": { "providers": [], "maxAgeDays": null },
+      "expect": {
+        "summary.flags": 0,
+        "summary.retirable": 0,
+        "summary.dynamicFiles": 1,
+        "flags": [],
+        "diagnostics": ["dynamic_flag_access"]
+      }
+    },
+    {
+      "id": "env",
+      "options": { "providers": [], "maxAgeDays": null },
+      "expect": {
+        "summary.flags": 2,
+        "summary.retirable": 2,
+        "summary.dynamicFiles": 0,
+        "flags": ["MODE", "REGION"],
+        "retirement": {
+          "MODE": ["single-read-site"],
+          "REGION": ["single-read-site"]
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "identical",
+      "options": { "providers": [], "maxAgeDays": null },
+      "expect": {
+        "summary.flags": 1,
+        "summary.retirable": 1,
+        "summary.dynamicFiles": 0,
+        "flags": ["LEGACY"],
+        "retirement": {
+          "LEGACY": ["defined-never-read", "identical-branches", "literal-constant"]
+        },
+        "branchCounts": { "LEGACY": 1 },
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "empty",
+      "options": { "providers": [], "maxAgeDays": null },
+      "expect": {
+        "summary.flags": 1,
+        "summary.retirable": 1,
+        "summary.dynamicFiles": 0,
+        "flags": ["EMPTY_BRANCH"],
+        "retirement": {
+          "EMPTY_BRANCH": ["defined-never-read", "empty-branch", "literal-constant"]
+        },
+        "branchCounts": { "EMPTY_BRANCH": 1 },
+        "diagnostics": []
+      }
+    }
+  ]
+}

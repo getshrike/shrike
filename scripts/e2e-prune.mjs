@@ -325,8 +325,27 @@ scenario("pr creation failure is reported", () => {
   }
 });
 
+scenario("with analysis flags reach the cleanup validator", () => {
+  const directory = makeRepo("with-flags");
+  try {
+    baseFiles(directory, `import { readFileSync } from "node:fs";\nconst page = readFileSync("app/page.tsx", "utf8");\nif (page.includes("formatInvoice")) throw new Error("stale caller");\n`);
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+
+    const result = runCli(directory, ["prune", "--base", "main", "--with", "dupes", "--json"]);
+    assert(result.status === 2, `expected exit 2, got ${result.status}: ${result.stderr}`);
+    assert(
+      result.stderr.includes("merges only through the verifier"),
+      `missing verifier message: ${result.stderr}`,
+    );
+    assert(!result.stderr.includes("unknown flag"), "prune rejected its own --with flag");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 if (failures.length > 0) {
   console.error(`FAIL: ${failures.length} prune scenario(s) failed`);
   process.exit(1);
 }
-console.log("OK: prune e2e (verified + rejected + revert recovery + pr failure)");
+console.log("OK: prune e2e (verified + rejected + revert recovery + pr failure + with flags)");

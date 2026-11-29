@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, readlinkSync, type Dirent } from "node:fs";
 import { join } from "node:path";
+import { compareText } from "./report/format.ts";
 
 /**
  * Dependency hygiene findings.
@@ -30,6 +31,8 @@ export interface SnapshotModule {
 
 export interface SnapshotFile {
   path: string;
+  generated?: boolean;
+  parseStatus?: string;
 }
 
 export interface SnapshotEntry {
@@ -50,6 +53,8 @@ export interface SnapshotLike {
   live?: string[];
   /** Symbol records, used to distinguish a dead module from an unparsed one. */
   symbols?: SnapshotSymbol[];
+  /** Dynamic or unresolved accesses that make a package scope incomplete. */
+  unknowns?: Array<{ file?: string; package?: string | null }>;
 }
 
 export type DependencyKind =
@@ -61,6 +66,21 @@ export type DependencyKind =
 export interface UnusedDependency {
   name: string;
   kind: DependencyKind;
+  /** Declared semver range from the manifest. */
+  version: string;
+  reason: string;
+}
+
+/**
+ * A dependency declared in the wrong manifest section. `targetKind` is the
+ * section the evidence says it belongs in. A move never removes the package.
+ */
+export interface MisplacedDependency {
+  name: string;
+  kind: "dependencies" | "devDependencies";
+  targetKind: "dependencies" | "devDependencies";
+  /** Declared semver range from the manifest. */
+  version: string;
   reason: string;
 }
 
@@ -74,6 +94,7 @@ export interface PackageDependencyReport {
   name: string;
   directory: string;
   unused: UnusedDependency[];
+  misplaced: MisplacedDependency[];
   unlisted: UnlistedDependency[];
   /** Packages imported directly but provided by a declared dependency. */
   transitive: UnlistedDependency[];
@@ -89,6 +110,7 @@ export interface DependencyReport {
   summary: {
     packages: number;
     unused: number;
+    misplaced: number;
     unlisted: number;
     transitive: number;
     unusedByKind: Record<DependencyKind, number>;
@@ -103,6 +125,8 @@ interface PackageJson {
   optionalDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
   bin?: string | Record<string, string>;
+  bundleDependencies?: string[] | boolean;
+  bundledDependencies?: string[] | boolean;
 }
 
 interface PackageContext {
@@ -148,6 +172,43 @@ const STANDALONE_PREFIXES = [
   "jest/",
   ".storybook/",
 ];
+
+function isTestPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return lower.includes(".test.")
+    || lower.includes(".spec.")
+    || lower.includes("__tests__/")
+    || lower.includes("/tests/")
+    || lower.includes("/test/")
+    || lower.startsWith("tests/")
+    || lower.startsWith("test/")
+    || lower.startsWith("cypress/")
+    || lower.startsWith("e2e/");
+}
+
+function isStoryOrFixturePath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return lower.includes(".stories.")
+    || lower.includes(".story.")
+    || lower.includes("__fixtures__/")
+    || lower.includes("/fixtures/")
+    || lower.startsWith("fixtures/")
+    || lower.includes("/testdata/")
+    || lower.startsWith("testdata/");
+}
+
+/**
+ * A module is development-only when it is a test, story, fixture, example,
+ * benchmark, or tooling config. Everything else is production source for the
+ * dependency-section boundary. Config files run at build time, so importing
+ * `eslint` from `eslint.config.mjs` is not a reason to promote it.
+ */
+function isDevelopmentModule(path: string): boolean {
+  return isTestPath(path)
+    || isStoryOrFixturePath(path)
+    || CONFIG_FILE.test(path)
+    || STANDALONE_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
 
 const CONFIG_FILE = /(^|\/)(?:[^/]*\.config\.(?:[cm]?[jt]sx?|json)|gatsby-(?:config|node|browser|ssr|shared)\.[cm]?[jt]s|\.(?:eslintrc|prettierrc|babelrc|commitlintrc|lintstagedrc|stylelintrc|swcrc|npmrc)(?:\.[cm]?[jt]sx?|\.json)?|eslint\.config\.[cm]?[jt]s|tsconfig(?:\.[^/]*)?\.json|jsconfig\.json|pnpm-workspace\.yaml|turbo\.json|biome\.jsonc?|renovate\.json|nx\.json|lerna\.json)$/;
 
@@ -231,7 +292,7 @@ function discoverPackageDirectories(root: string, cache: ScanCache): string[] {
     }
   };
   walk("", 0);
-  return [...directories].sort((a, b) => a.length - b.length || a.localeCompare(b));
+  return [...directories].sort((a, b) => a.length - b.length || compareText(a, b));
 }
 
 function packageNameOf(specifier: string): string | null {
@@ -774,6 +835,13 @@ export function analyzeDependencies(
   const contexts: PackageContext[] = [];
   const modules = snapshot.modules ?? [];
   const files = (snapshot.files ?? []).map((file) => file.path);
+  const generatedFiles = new Set(
+    (snapshot.files ?? []).filter((file) => file.generated === true).map((file) => file.path),
+  );
+  const unparsedFiles = new Set(
+    (snapshot.files ?? []).filter((file) => file.parseStatus === "error").map((file) => file.path),
+  );
+  const unknowns = snapshot.unknowns ?? [];
   const entries = snapshot.entries ?? [];
   // A module is live when its `__module__` symbol is reachable. Without
   // liveness data, or when the module symbol is missing (a parse failure), the
@@ -838,14 +906,56 @@ export function analyzeDependencies(
     }
     const aliasesOf = (name: string): string[] => aliasesByName.get(name) ?? [name];
     const used = new Set<string>();
+    const productionUsed = new Set<string>();
+    // A direct production import, as opposed to a framework entry, a build
+    // helper, or a transitive runtime requirement. Promotion of a dev
+    // dependency needs direct import evidence; the weaker signals keep a
+    // runtime dependency from being demoted but are not enough to promote.
+    const directProduction = new Set<string>();
+    const developmentUsed = new Set<string>();
+    const productionEvidence = new Map<string, string[]>();
     const usedBy: Record<string, string[]> = {};
-    const mark = (name: string, evidence: string): void => {
+    const mark = (name: string, evidence: string, usage: "prod" | "dev" = "dev"): void => {
       if (!declarations.has(name)) return;
       used.add(name);
+      if (usage === "prod") {
+        productionUsed.add(name);
+        const evidenceList = productionEvidence.get(name) ?? [];
+        if (!evidenceList.includes(evidence)) evidenceList.push(evidence);
+        productionEvidence.set(name, evidenceList);
+      } else {
+        developmentUsed.add(name);
+      }
       const list = usedBy[name] ?? [];
       list.push(evidence);
       usedBy[name] = list;
     };
+
+    // npm publishes bundled dependencies inside the package tarball. The name
+    // is a distribution contract, not an import, so a bundled package is never
+    // a removal or move candidate. `true` bundles every runtime dependency.
+    const bundled = new Set<string>();
+    for (const field of ["bundleDependencies", "bundledDependencies"] as const) {
+      const value = context.json[field];
+      if (value === true) {
+        for (const name of Object.keys(context.json.dependencies ?? {})) bundled.add(name);
+      } else if (Array.isArray(value)) {
+        for (const name of value) bundled.add(name);
+      }
+    }
+    for (const name of bundled) mark(name, "package.json bundled dependency");
+
+    // A dynamic access, generated file, or parse failure in the package scope
+    // can hide a production import. Misplacement is opt-in evidence, so any
+    // such gap keeps the whole package's declarations where they are.
+    const packageUnknown = unknowns.some((unknown) => {
+      if (unknown.package && unknown.package === context.name) return true;
+      return unknown.file !== undefined
+        && (context.directory === "" || unknown.file.startsWith(`${context.directory}/`));
+    });
+    const placementUnsafe = packageUnknown
+      || context.modules.some((module) =>
+        generatedFiles.has(module.path) || unparsedFiles.has(module.path));
 
     const deadImporters = new Map<string, string[]>();
     const noteDeadImport = (name: string, path: string): void => {
@@ -855,20 +965,26 @@ export function analyzeDependencies(
     };
     for (const module of context.modules) {
       const live = moduleIsLive(module.path);
+      const development = isDevelopmentModule(module.path);
       // Mark declared dependencies from every specifier, including workspace
       // siblings that resolve to source instead of being external packages.
       for (const specifier of module.specifiers) {
         const name = packageNameOf(specifier);
         if (!name) continue;
-        if (live) mark(name, module.path);
-        else noteDeadImport(name, module.path);
+        if (live) {
+          mark(name, module.path, development ? "dev" : "prod");
+          if (!development) directProduction.add(name);
+        } else {
+          noteDeadImport(name, module.path);
+        }
       }
       // Type-only references (`import("pkg").Config`, JSDoc `@type`) are
       // dependency evidence even when no runtime module imports the package.
+      // They never make a package a production runtime dependency.
       for (const specifier of module.typeRefs ?? []) {
         const name = packageNameOf(specifier);
         if (!name) continue;
-        if (live) mark(name, module.path);
+        if (live) mark(name, module.path, "dev");
         else noteDeadImport(name, module.path);
       }
     }
@@ -877,7 +993,7 @@ export function analyzeDependencies(
     // reached through conventions or a JSX transform instead of an import.
     for (const framework of context.frameworks) {
       for (const name of FRAMEWORK_PACKAGES[framework] ?? []) {
-        mark(name, `${framework} entry`);
+        mark(name, `${framework} entry`, "prod");
       }
     }
 
@@ -975,7 +1091,7 @@ export function analyzeDependencies(
         if (!/tsconfig/.test(file)) continue;
         const text = readTextCached(root, file, cache);
         if (text !== null && /"importHelpers"\s*:\s*true/.test(text)) {
-          mark("tslib", `${file} importHelpers`);
+          mark("tslib", `${file} importHelpers`, "prod");
           break;
         }
       }
@@ -984,7 +1100,7 @@ export function analyzeDependencies(
     // Framework-provided runtime dependencies that are not in the manifest's
     // dependency lists but are required when the framework is used.
     if (used.has("next") && declarations.has("sharp")) {
-      mark("sharp", "required by next");
+      mark("sharp", "required by next", "prod");
     }
 
     // Requirements can be read from installed manifests or, when the
@@ -1019,7 +1135,11 @@ export function analyzeDependencies(
           if (!declarations.has(dependency) || used.has(dependency) || ignored.has(dependency)) {
             continue;
           }
-          mark(dependency, `required by ${requirer}`);
+          mark(
+            dependency,
+            `required by ${requirer}`,
+            productionUsed.has(requirer) ? "prod" : "dev",
+          );
           changed = true;
         }
       }
@@ -1069,7 +1189,7 @@ export function analyzeDependencies(
     }
 
     const unused: UnusedDependency[] = [];
-    for (const [name, kinds] of [...declarations].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [name, kinds] of [...declarations].sort(([a], [b]) => compareText(a, b))) {
       if (ignored.has(name) || used.has(name)) continue;
       const kind = kinds[0] ?? "dependencies";
       if (kind === "peerDependencies" || kind === "optionalDependencies") continue;
@@ -1083,7 +1203,53 @@ export function analyzeDependencies(
               dead.length > 3 ? `, +${dead.length - 3} more` : ""
             }`
           : "no import, script, bin, or tool-config reference";
-      unused.push({ name, kind, reason });
+      unused.push({ name, kind, version: declaration, reason });
+    }
+
+    // Misplaced dependencies are a separate action from removal. The evidence
+    // must be one-sided: a production import keeps a package in
+    // `dependencies`; development-only imports, scripts, and tool configs keep
+    // it in `devDependencies`. Any dynamic access or generated/parsed file in
+    // the package scope keeps every declaration where it is.
+    const misplaced: MisplacedDependency[] = [];
+    if (!placementUnsafe) {
+      for (const [name, kinds] of [...declarations].sort(([a], [b]) => compareText(a, b))) {
+        if (ignored.has(name) || bundled.has(name) || allNames.has(name)) continue;
+        if (!used.has(name)) continue;
+        if (kinds.includes("peerDependencies") || kinds.includes("optionalDependencies")) continue;
+        if (kinds.length !== 1) continue;
+        const kind = kinds[0];
+        if (kind !== "dependencies" && kind !== "devDependencies") continue;
+        const declaration = context.json[kind]?.[name] ?? "";
+        if (declaration.startsWith("workspace:") || declaration.startsWith("file:")) continue;
+        const production = productionUsed.has(name);
+        const development = developmentUsed.has(name);
+        if (kind === "dependencies" && !production && development) {
+          const evidence = [...(usedBy[name] ?? [])].sort();
+          const detail = evidence.slice(0, 3).join(", ");
+          misplaced.push({
+            name,
+            kind,
+            targetKind: "devDependencies",
+            version: declaration,
+            reason: `only development evidence references it${
+              detail.length > 0 ? `: ${detail}${evidence.length > 3 ? `, +${evidence.length - 3} more` : ""}` : ""
+            }`,
+          });
+        } else if (kind === "devDependencies" && directProduction.has(name)) {
+          const evidence = [...(productionEvidence.get(name) ?? [])].sort();
+          const detail = evidence.slice(0, 3).join(", ");
+          misplaced.push({
+            name,
+            kind,
+            targetKind: "dependencies",
+            version: declaration,
+            reason: `production code imports it${
+              detail.length > 0 ? `: ${detail}${evidence.length > 3 ? `, +${evidence.length - 3} more` : ""}` : ""
+            }`,
+          });
+        }
+      }
     }
 
     const moduleFiles = moduleFilesFor(context, directories);
@@ -1135,7 +1301,7 @@ export function analyzeDependencies(
       }
     }
     const unlisted: UnlistedDependency[] = [];
-    for (const [name, entry] of [...byName].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [name, entry] of [...byName].sort(([a], [b]) => compareText(a, b))) {
       unlisted.push({
         name,
         importedBy: entry.importedBy.sort(),
@@ -1143,7 +1309,7 @@ export function analyzeDependencies(
       });
     }
     const transitive: UnlistedDependency[] = [];
-    for (const [name, entry] of [...transitiveByName].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [name, entry] of [...transitiveByName].sort(([a], [b]) => compareText(a, b))) {
       transitive.push({
         name,
         importedBy: entry.importedBy.sort(),
@@ -1151,11 +1317,19 @@ export function analyzeDependencies(
       });
     }
 
-    if (unused.length === 0 && unlisted.length === 0 && transitive.length === 0) continue;
+    if (
+      unused.length === 0 &&
+      misplaced.length === 0 &&
+      unlisted.length === 0 &&
+      transitive.length === 0
+    ) {
+      continue;
+    }
     reports.push({
       name: context.name,
       directory: context.directory,
       unused,
+      misplaced,
       unlisted,
       transitive,
       counts: {
@@ -1180,6 +1354,7 @@ export function analyzeDependencies(
     summary: {
       packages: reports.length,
       unused: reports.reduce((total, report) => total + report.unused.length, 0),
+      misplaced: reports.reduce((total, report) => total + report.misplaced.length, 0),
       unlisted: reports.reduce((total, report) => total + report.unlisted.length, 0),
       transitive: reports.reduce((total, report) => total + report.transitive.length, 0),
       unusedByKind,

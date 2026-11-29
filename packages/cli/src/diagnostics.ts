@@ -7,6 +7,8 @@
  * without turning a large repository's asset imports into alarm noise.
  */
 
+import { compareText } from "./report/format.ts";
+
 export interface DiagnosticLike {
   code: string;
   severity: string;
@@ -126,8 +128,8 @@ export function summarizeDiagnostics(items: DiagnosticLike[] = []): DiagnosticSu
     (a, b) =>
       Number(b.actionable) - Number(a.actionable) ||
       b.count - a.count ||
-      a.category.localeCompare(b.category) ||
-      a.code.localeCompare(b.code),
+      compareText(a.category, b.category) ||
+      compareText(a.code, b.code),
   );
   for (const group of ordered) group.files.sort();
   return {

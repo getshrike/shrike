@@ -1,19 +1,27 @@
+import { readFileSync } from "node:fs";
+import { relative } from "node:path";
+
+import { compareText } from "./report/format.ts";
+
 import {
-  buildReceipt, captureEnvironment, toReceiptChecks,
-  type ReceiptBuild, type ReceiptRejection,
+  buildReceipt, captureEnvironment, toReceiptChecks, writeReceipt,
+  type ReceiptBuild, type ReceiptDeletionCoverage, type ReceiptEvidence, type ReceiptGap,
+  type ReceiptRejection, type ReceiptRemovalAssertion,
 } from "@shrike/receipts";
 import {
-  bisectFailure, classifyCheck, detectPackageManager, runChecks,
+  bisectFailure, classifyCheck, detectPackageManager, measureDeletion, runChecks,
   type Baseline, type BisectUnit, type CheckResult, type CheckSpec, type ComparedCheck,
+  type PlannedSpan,
 } from "@shrike/verifier";
-import { restoreAll } from "./git.ts";
+import { commitAll, createBranchWorktree, restoreAll } from "./git.ts";
+import { loadOrCaptureBaseline } from "./baseline.ts";
 import type { RecoveryReference } from "./recovery.ts";
 import { UsageError } from "./errors.ts";
 import { VERSION } from "./version.ts";
 import type { ShrikeConfig, VerificationTier } from "./config.ts";
 import type { Plan, Snapshot } from "./cli-types.ts";
 import type { AnalysisPair } from "./session.ts";
-import { applySymbols } from "./apply.ts";
+import { applySymbols, writePatch } from "./apply.ts";
 
 export interface BatchLike {
   id: string;
@@ -33,6 +41,8 @@ export function makeReceipt(
   rejected: ReceiptRejection[] = [],
   recovery?: RecoveryReference,
   build?: ReceiptBuild,
+  deletionCoverage?: ReceiptDeletionCoverage,
+  removalAssertion?: ReceiptRemovalAssertion,
 ) {
   const policy = plan.policy;
   return buildReceipt({
@@ -53,6 +63,8 @@ export function makeReceipt(
     environment: captureEnvironment({ packageManager: detectPackageManager(root) }),
     ...(recovery ? { recovery } : {}),
     ...(build ? { build } : {}),
+    ...(deletionCoverage ? { deletionCoverage } : {}),
+    ...(removalAssertion ? { removalAssertion } : {}),
   });
 }
 
@@ -68,6 +80,21 @@ export function rejectionsFor(symbols: string[], files: string[], blocking: Comp
     signature: check.signature ?? `status:${check.status}`,
     reason,
   }));
+}
+
+/** The standard rejection when a patch did not remove every planned line. */
+export function deletionCoverageRejection(
+  symbols: string[],
+  files: string[],
+  deletion: ReceiptDeletionCoverage,
+): ReceiptRejection {
+  return {
+    symbols,
+    files,
+    check: "deletion-coverage",
+    signature: deletion.verdict,
+    reason: `planned ${deletion.plannedLines} line(s), removed ${deletion.removedLines}, retained ${deletion.retainedLines}`,
+  };
 }
 
 export function subsetBatch(snapshot: Snapshot, batch: BatchLike, symbols: string[], id: string): BatchLike {
@@ -97,12 +124,8 @@ export async function bisectBatch(
       const lines = applySymbols(workingRoot, snapshot, subset.map((unit) => unit.id));
       if (lines === 0 || !checksEnabled) return true;
       const after = await runChecks(checks, { cwd: workingRoot });
-      const compared: ComparedCheck[] = after.map((check: CheckResult) => {
-        const base = baseline.checks.find((candidate) => candidate.name === check.name);
-        return { ...check, baselineStatus: base?.status ?? "missing", baselineSignature: base?.signature ?? null, classification: classifyCheck(check, base) };
-      });
-      lastCompared = compared;
-      const blocking = blockingChecks(compared);
+      lastCompared = compareChecks(after, baseline);
+      const blocking = blockingChecks(lastCompared);
       if (blocking.length > 0) lastReason = blocking.map((check) => check.name).join(", ");
       return blocking.length === 0;
     } finally {
@@ -115,4 +138,175 @@ export function parseTier(value: string | undefined, fallback: VerificationTier)
   if (value === undefined) return fallback;
   if (value === "fast" || value === "standard" || value === "full") return value;
   throw new UsageError(`invalid check tier: ${value}; expected fast, standard, or full`);
+}
+
+export { compareText } from "./report/format.ts";
+
+/** Join checks to their baseline and classify them. Shared by every action. */
+export function compareChecks(checks: CheckResult[], baseline: Baseline): ComparedCheck[] {
+  return checks.map((check) => {
+    const base = baseline.checks.find((candidate) => candidate.name === check.name);
+    return {
+      ...check,
+      baselineStatus: base?.status ?? "missing",
+      baselineSignature: base?.signature ?? null,
+      classification: classifyCheck(check, base),
+    };
+  });
+}
+
+/** Typecheck first, then alphabetical; the same order in every action. */
+export function orderedChecks(checks: CheckSpec[]): CheckSpec[] {
+  const rank = (name: string): number =>
+    name === "typecheck" || name === "type-check" || name === "tsc" ? 0 : 1;
+  return [...checks].sort((left, right) =>
+    rank(left.name) - rank(right.name) || compareText(left.name, right.name));
+}
+
+export interface CurrentStateReceipt {
+  root: string;
+  head: string;
+  graphHash: string;
+  batchId: string;
+  action: string;
+  symbols: string[];
+  files: string[];
+  linesRemoved: number;
+  patchPath: string;
+  checks: ComparedCheck[];
+  outcome: string;
+  rejected: ReceiptRejection[];
+  deletionCoverage?: ReceiptDeletionCoverage;
+  evidence: ReceiptEvidence[];
+  gaps: ReceiptGap[];
+}
+
+/**
+ * The receipt envelope for a current-state action. Delta cleanup uses
+ * `makeReceipt`; every explicit action (`--deps`, `--members`, `--css`,
+ * `--flags`, `--branches`, ...) uses this one so their receipts stay identical
+ * apart from the action-specific fields.
+ */
+export function makeCurrentStateReceipt(input: CurrentStateReceipt) {
+  const hash = input.graphHash.replace(/^blake3:/, "");
+  return buildReceipt({
+    tool: { name: "shrike", version: VERSION },
+    base: { ref: "HEAD", commit: input.head, graphHash: input.graphHash },
+    head: { commit: input.head, graphHash: input.graphHash, dirty: false },
+    plan: { id: input.batchId, hash: `sha256:${hash}` },
+    batch: {
+      id: input.batchId,
+      action: input.action,
+      symbols: input.symbols,
+      files: input.files,
+      linesRemoved: input.linesRemoved,
+      patches: [relative(input.root, input.patchPath)],
+    },
+    checks: toReceiptChecks(input.checks, { root: input.root }),
+    outcome: input.outcome as never,
+    rejected: input.rejected,
+    policy: {
+      entryPolicy: "local",
+      maxSymbols: Math.max(50, input.symbols.length),
+      maxFiles: Math.max(10, input.files.length),
+      allowOversized: false,
+    },
+    environment: captureEnvironment({ packageManager: detectPackageManager(input.root) }),
+    ...(input.deletionCoverage ? { deletionCoverage: input.deletionCoverage } : {}),
+    evidence: input.evidence,
+    gaps: input.gaps,
+  });
+}
+
+export interface CurrentStateActionInput {
+  root: string;
+  head: string;
+  graphHash: string;
+  config: ShrikeConfig;
+  branch: string;
+  batchId: string;
+  action: string;
+  symbols: string[];
+  files: string[];
+  checks: CheckSpec[];
+  planned: PlannedSpan[];
+  /** Apply the action inside the worktree and return the removed line count. */
+  apply: (workingRoot: string) => number;
+  evidence: ReceiptEvidence[];
+  gaps: ReceiptGap[];
+  rejectionReason: string;
+  commitMessage: string;
+  /** Run inside the worktree after apply; may add action-specific rejections. */
+  afterApply?: (workingRoot: string) => ReceiptRejection[];
+}
+
+export interface CurrentStateActionResult {
+  outcome: string;
+  receiptPath: string;
+  compared: ComparedCheck[];
+  rejected: ReceiptRejection[];
+  deletion: ReceiptDeletionCoverage;
+  linesRemoved: number;
+}
+
+/**
+ * Worktree → baseline → apply → checks → coverage → receipt → keep/revert.
+ *
+ * Every current-state action uses this one orchestration. Commands own flag
+ * validation, analysis, removal extraction, their evidence/gaps, and their JSON
+ * or human summary; they do not re-implement the verification sequence.
+ */
+export async function runCurrentStateAction(
+  input: CurrentStateActionInput,
+): Promise<CurrentStateActionResult> {
+  const worktree = createBranchWorktree(input.root, input.branch, input.head);
+  const workingRoot = worktree.directory;
+  try {
+    const baseline = await loadOrCaptureBaseline(
+      input.root, workingRoot, input.head, input.checks, input.config,
+    );
+    const linesRemoved = input.apply(workingRoot);
+    const patchPath = writePatch(input.root, workingRoot, input.batchId);
+    const deletion = measureDeletion(readFileSync(patchPath, "utf8"), input.planned);
+    const compared = compareChecks(
+      await runChecks(input.checks.map((check) => ({ ...check, cwd: workingRoot })), {
+        cwd: workingRoot,
+      }),
+      baseline,
+    );
+    const rejected = rejectionsFor(
+      input.symbols, input.files, blockingChecks(compared), input.rejectionReason,
+    );
+    if (deletion.verdict !== "complete") {
+      rejected.push(deletionCoverageRejection(input.symbols, input.files, deletion));
+    }
+    rejected.push(...(input.afterApply?.(workingRoot) ?? []));
+    const outcome = rejected.length === 0 ? "verified" : "rejected";
+    const receipt = makeCurrentStateReceipt({
+      root: input.root,
+      head: input.head,
+      graphHash: input.graphHash,
+      batchId: input.batchId,
+      action: input.action,
+      symbols: input.symbols,
+      files: input.files,
+      linesRemoved,
+      patchPath,
+      checks: compared,
+      outcome,
+      rejected,
+      deletionCoverage: deletion,
+      evidence: input.evidence,
+      gaps: input.gaps,
+    });
+    const receiptPath = writeReceipt(input.root, receipt);
+    if (outcome === "rejected") restoreAll(workingRoot);
+    else commitAll(workingRoot, input.commitMessage);
+    return { outcome, receiptPath, compared, rejected, deletion, linesRemoved };
+  } catch (error) {
+    try { restoreAll(workingRoot); } catch { /* best effort */ }
+    throw error;
+  } finally {
+    worktree.cleanup();
+  }
 }

@@ -1,0 +1,52 @@
+{
+  "schemaVersion": "1.0",
+  "command": "arch",
+  "scenarios": [
+    {
+      "id": "cycles",
+      "options": { "preset": null, "zones": [] },
+      "expect": {
+        "summary.cycles": 1,
+        "summary.violations": 0,
+        "cycles": [["src/a.ts", "src/b.ts"]],
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "zones",
+      "options": {
+        "preset": null,
+        "zones": [
+          { "name": "ui", "include": ["src/ui/**"], "allow": ["core"], "deny": [] },
+          { "name": "data", "include": ["src/data/**"], "allow": [], "deny": [] }
+        ]
+      },
+      "expect": {
+        "summary.cycles": 0,
+        "summary.violations": 1,
+        "violations": ["ui->data:ui may not import data"],
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "policy",
+      "options": {
+        "preset": null,
+        "zones": [],
+        "policies": [
+          {
+            "name": "no-node-in-client",
+            "include": ["src/client/**"],
+            "denyImports": ["child_process"]
+          }
+        ]
+      },
+      "expect": {
+        "summary.cycles": 0,
+        "summary.violations": 1,
+        "violations": ["unzoned->external:no-node-in-client forbids import node:child_process"],
+        "diagnostics": []
+      }
+    }
+  ]
+}

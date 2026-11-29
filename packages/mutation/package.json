@@ -1,0 +1,23 @@
+{
+  "name": "@shrike/mutation",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Opt-in mutation testing. Never part of report, health, or clean by default.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "@shrike/verifier": "workspace:*",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}

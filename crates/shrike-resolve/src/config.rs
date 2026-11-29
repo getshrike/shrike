@@ -3,8 +3,8 @@ use std::path::Path;
 
 use shrike_core::{EngineConfig, normalize_relative};
 
+use crate::path::{normalize_path, parent_dir};
 use crate::types::PackageInfo;
-use crate::util::{normalize_path, parent_dir};
 
 pub(crate) fn load_tsconfig(
     root: &Path,
@@ -52,7 +52,7 @@ pub(crate) fn load_tsconfig(
             }
         }
         // Longest literal prefix wins.
-        paths.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+        paths.sort_by(|a, b| shrike_core::cmp_longest_first(&a.0, &b.0));
     }
     (base_url, paths)
 }
@@ -331,7 +331,7 @@ pub(crate) fn load_workspaces(
         let public_api = config
             .public_api
             .iter()
-            .any(|glob| shrike_core::glob::glob_match(glob, &public_api_pattern));
+            .any(|glob| shrike_core::glob_match(glob, &public_api_pattern));
         let mut public_sources = BTreeSet::new();
         if let Some(entry) = &entry {
             public_sources.insert(entry.clone());

@@ -1,0 +1,23 @@
+{
+  "name": "@shrike/lsp",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Language Server Protocol diagnostics and code actions for Shrike candidates.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "@shrike/protocol": "workspace:*",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}

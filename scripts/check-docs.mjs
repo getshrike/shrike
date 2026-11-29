@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const failures = [];
-const docs = ["README.md", "development.md", "features.md", "how-it-works.md", "architecture.md", "testing.md", "contributing.md", "release.md"];
+const docs = ["README.md", "development.md", "features.md", "how-it-works.md", "architecture.md", "code-patterns.md", "testing.md", "contributing.md", "release.md"];
 
 for (const name of docs) {
   const path = join(root, "docs", name);

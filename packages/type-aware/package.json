@@ -1,0 +1,25 @@
+{
+  "name": "@shrike/type-aware",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Optional TypeScript-checker confirmation for Shrike cleanup candidates.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "typescript": ">=5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}

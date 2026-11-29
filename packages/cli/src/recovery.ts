@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { stableStringify } from "@shrike/receipts";
+import { resolveInside, safeRelativePath, SafePathError } from "./safe-path.ts";
+
+export { resolveInside, safeRelativePath } from "./safe-path.ts";
 
 /**
  * Recovery snapshots for a failed revert.
@@ -31,7 +34,7 @@ export interface RecoveryReference {
   restoreCommand: string;
 }
 
-export class RecoveryError extends Error {
+export class RecoveryError extends SafePathError {
   readonly snapshotPath: string | null;
 
   constructor(message: string, snapshotPath: string | null = null) {
@@ -43,37 +46,6 @@ export class RecoveryError extends Error {
 
 export function contentHash(content: string): string {
   return `sha256:${createHash("sha256").update(content, "utf8").digest("hex")}`;
-}
-
-/**
- * Normalize a repository-relative path and reject anything that could escape
- * the repository. The engine is a separate process; its paths are data.
- */
-export function safeRelativePath(input: string): string {
-  const normalized = input.replaceAll("\\", "/").replace(/^\.\//, "");
-  if (normalized.length === 0) throw new RecoveryError("empty file path");
-  if (isAbsolute(normalized) || /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("/")) {
-    throw new RecoveryError(`absolute file path is not allowed: ${input}`);
-  }
-  const parts = normalized.split("/");
-  if (parts.some((part) => part === "..")) {
-    throw new RecoveryError(`path traversal is not allowed: ${input}`);
-  }
-  const clean = parts.filter((part) => part.length > 0 && part !== ".").join("/");
-  if (clean.length === 0) throw new RecoveryError(`invalid file path: ${input}`);
-  return clean;
-}
-
-/** Resolve a repository-relative path and prove it stays inside the root. */
-export function resolveInside(root: string, input: string): string {
-  const clean = safeRelativePath(input);
-  const base = resolve(root);
-  const target = resolve(base, clean);
-  const prefix = base.endsWith("/") ? base : `${base}/`;
-  if (target !== base && !target.startsWith(prefix)) {
-    throw new RecoveryError(`path escapes the repository: ${input}`);
-  }
-  return target;
 }
 
 function recoveryDir(root: string): string {

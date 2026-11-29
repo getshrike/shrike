@@ -2,14 +2,14 @@
 
 use std::collections::BTreeSet;
 
-use shrike_core::ids::module_symbol_key;
+use shrike_core::module_symbol_key;
 use shrike_core::{ClientBoundaryPolicy, EntryPolicy, ServerActionPolicy};
 use shrike_syntax::ParseStatus;
 
 use super::context::EntryContext;
-use super::helpers::*;
+use super::frameworks::*;
 use super::{Builder, add};
-use crate::util::route_of;
+use crate::builder::support::route_of;
 
 pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
     let summaries = &ctx.summaries;
@@ -879,7 +879,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             // must stay available even when the mock is not imported by
             // path. Type tests export aliases to assert them. Ordinary
             // test files are executed for their top-level test calls;
-            // their exports are helpers and follow the graph like any
+            // their exports are frameworks and follow the graph like any
             // other module, matching knip and fallow.
             let framework_exports = story
                 || path.contains("__mocks__/")
@@ -893,7 +893,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
         }
         // Standalone examples and benchmarks are run directly rather than
         // imported. The module is the root, so its top-level work stays
-        // live; its exports are ordinary helpers and follow the graph.
+        // live; its exports are ordinary frameworks and follow the graph.
         // Files under `scripts/` are not entries by directory alone: a
         // documented header or shebang is not a reference. They enter only
         // when package.json names them or another module imports them.

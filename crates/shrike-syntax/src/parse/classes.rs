@@ -241,6 +241,7 @@ fn record_class(
                 members.push(member(
                     member_name,
                     span_of(line_index, source, method.key.span()),
+                    Some(span_of(line_index, source, method.span)),
                     match method.kind {
                         MethodDefinitionKind::Get => ClassMemberKind::Getter,
                         MethodDefinitionKind::Set => ClassMemberKind::Setter,
@@ -264,6 +265,7 @@ fn record_class(
                 members.push(member(
                     member_name,
                     span_of(line_index, source, property.key.span()),
+                    Some(span_of(line_index, source, property.span)),
                     ClassMemberKind::Property,
                     MemberFlags {
                         is_static: property.r#static,
@@ -284,6 +286,7 @@ fn record_class(
                 members.push(member(
                     member_name,
                     span_of(line_index, source, property.key.span()),
+                    Some(span_of(line_index, source, property.span)),
                     ClassMemberKind::Property,
                     MemberFlags {
                         is_static: property.r#static,
@@ -347,6 +350,7 @@ fn harvest_parameter_properties(
         members.push(member(
             identifier.name.to_string(),
             span_of(line_index, source, parameter.span),
+            None,
             ClassMemberKind::Property,
             MemberFlags {
                 is_static: false,
@@ -363,6 +367,7 @@ fn harvest_parameter_properties(
 fn member(
     name: String,
     span: Span,
+    declaration_span: Option<Span>,
     kind: ClassMemberKind,
     flags: MemberFlags,
 ) -> ClassMemberRecord {
@@ -371,6 +376,7 @@ fn member(
     ClassMemberRecord {
         name,
         span,
+        declaration_span,
         kind,
         is_static: flags.is_static,
         is_private,

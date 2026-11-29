@@ -5,3 +5,5 @@ export * from "./classify.ts";
 export * from "./baseline.ts";
 export * from "./checks.ts";
 export * from "./bisect.ts";
+export * from "./deletion.ts";
+export * from "./test-impact.ts";

@@ -25,6 +25,36 @@ const DEFAULT_BOOLEANS = new Set([
 ]);
 
 /**
+ * Flags the CLI treats as booleans for every command.
+ *
+ * A name can be a value for one command and a boolean for another. The
+ * per-command override below removes the collision; `parseArgs` itself only
+ * sees one set.
+ */
+const BOOLEAN_FLAGS = new Set([
+  ...DEFAULT_BOOLEANS,
+  "no-checks", "require-build-evidence", "verbose", "no-tui", "gate",
+  "no-skill", "no-hook", "no-scripts", "scripts", "cleanup", "near",
+  "hotspots", "flag-age", "deps", "move-deps", "session", "members", "css", "css-token",
+  "keyframes", "font-face", "flags", "changed", "unsafe", "include-public", "allow-unused",
+  "check", "write", "watch", "tests", "routes", "summary",
+]);
+
+/** Value-taking flags that are global booleans for other commands. */
+const COMMAND_VALUE_FLAGS: Record<string, readonly string[]> = {
+  // `coverage --tests <file>` and `--write <file>` take paths; `clean --tests`
+  // and `migrate --write` are booleans.
+  coverage: ["tests", "write"],
+};
+
+/** Boolean flags for one command, with value-taking collisions removed. */
+export function commandBooleanFlags(command: string): Set<string> {
+  const flags = new Set(BOOLEAN_FLAGS);
+  for (const flag of COMMAND_VALUE_FLAGS[command] ?? []) flags.delete(flag);
+  return flags;
+}
+
+/**
  * Small, dependency-free argument parser.
  *
  * Unknown flags that are not in `booleanFlags` consume the next token as a
@@ -120,6 +150,37 @@ export function requireStringFlag(args: ParsedArgs, name: string): string {
     throw new UsageError(`--${name} requires a value`);
   }
   return value;
+}
+
+/** Parse an integer flag with an inclusive minimum (0 or 1 in the CLI). */
+export function integerFlag(args: ParsedArgs, name: string, min = 0): number | undefined {
+  const value = stringFlag(args, name);
+  if (value === undefined) return undefined;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isInteger(parsed) || parsed < min) {
+    throw new UsageError(
+      min > 0
+        ? `--${name} requires a positive integer`
+        : `--${name} requires a non-negative integer`,
+    );
+  }
+  return parsed;
+}
+
+/** Parse a bounded decimal flag, preserving the original error message. */
+export function numberFlag(
+  args: ParsedArgs,
+  name: string,
+  min = 0,
+  max = 1,
+): number | undefined {
+  const value = stringFlag(args, name);
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    throw new UsageError(`--${name} requires a number between ${min} and ${max}`);
+  }
+  return parsed;
 }
 
 export function rejectUnknownFlags(

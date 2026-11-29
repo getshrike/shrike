@@ -36,9 +36,10 @@ if (!body) {
 }
 body = body.replace(/^## \[[^\]]+\][^\n]*\n+/, "").trim();
 if (values.prerelease) {
+  const base = values.version.split("-")[0];
   body =
-    "> **Release candidate.** This is the 1.0.0 code line published for validation; " +
-    "the final 1.0.0 release follows after external acceptance.\n\n" +
+    `> **Release candidate.** This is the ${base} code line published for validation; ` +
+    `the final ${base} release follows after external acceptance.\n\n` +
     body;
 }
 process.stdout.write(`${body}\n`);

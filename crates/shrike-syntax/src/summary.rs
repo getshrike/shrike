@@ -284,6 +284,9 @@ pub enum UnknownScope {
     Repo,
     Package(String),
     Module(String),
+    /// Dynamic code (`eval`, `new Function`) can reach every binding in the
+    /// file, so the whole file is opaque.
+    File,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,6 +443,11 @@ pub struct ClassMemberRecord {
     pub name: String,
     /// Span of the member name, used to anchor the diagnostic.
     pub span: Span,
+    /// Full declaration span, used by the verified member-removal action. It is
+    /// deliberately not serialized into the snapshot; diagnostics carry the
+    /// removal span instead so cached snapshots stay compatible.
+    #[serde(skip)]
+    pub declaration_span: Option<Span>,
     pub kind: ClassMemberKind,
     pub is_static: bool,
     /// `#name` or TypeScript `private`.
@@ -505,6 +513,10 @@ pub struct NamespaceMemberRecord {
     pub name: String,
     /// Span of the member name, used to anchor the diagnostic.
     pub span: Span,
+    /// Full declaration span, used by the verified member-removal action.
+    /// Not serialized into the snapshot; diagnostics carry the removal span.
+    #[serde(skip)]
+    pub declaration_span: Option<Span>,
 }
 
 /// A top-level TypeScript namespace whose exported members can be checked
@@ -557,6 +569,25 @@ pub struct ClassBindingRecord {
     /// The binding came from `new Class(...)` rather than a type annotation.
     #[serde(default)]
     pub via_new: bool,
+}
+
+/// A branch that a boolean literal makes unreachable.
+///
+/// Only shapes whose removal needs no rewrite are recorded: `if (false)` with
+/// no alternate removes the whole statement, and `if (true) { ... } else { ... }`
+/// removes the alternate. The cleanup projection turns each record into a
+/// `dead-branch` candidate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeadBranchRecord {
+    /// The literal test value: `"true"` or `"false"`.
+    pub test: String,
+    /// The unreachable branch: `"then"` or `"else"`.
+    pub branch: String,
+    /// Span of the whole `if` statement.
+    pub span: Span,
+    /// Exact span a verified removal may delete.
+    pub removal_span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -693,6 +724,10 @@ pub struct FileSummary {
     #[serde(default)]
     pub client_only_dynamic_specifiers: Vec<String>,
     pub unknown: Vec<UnknownRecord>,
+    /// Branches that a boolean literal makes unreachable. The cleanup
+    /// projection emits a `dead-branch` candidate for each record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dead_branches: Vec<DeadBranchRecord>,
     /// `declare module "..."` and `declare global` names. Their bodies are
     /// type-level side effects and are always live once the file is compiled.
     #[serde(default)]

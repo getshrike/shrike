@@ -230,6 +230,9 @@ importers:
 
   packages/agent:
     devDependencies:
+      '@shrike/receipts':
+        specifier: workspace:*
+        version: link:../receipts
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.2
@@ -242,15 +245,42 @@ importers:
       '@shrike/agent':
         specifier: workspace:*
         version: link:../agent
+      '@shrike/coverage':
+        specifier: workspace:*
+        version: link:../coverage
+      '@shrike/lsp':
+        specifier: workspace:*
+        version: link:../lsp
+      '@shrike/migrate':
+        specifier: workspace:*
+        version: link:../migrate
+      '@shrike/mutation':
+        specifier: workspace:*
+        version: link:../mutation
+      '@shrike/plugins':
+        specifier: workspace:*
+        version: link:../plugins
       '@shrike/protocol':
         specifier: workspace:*
         version: link:../protocol
       '@shrike/receipts':
         specifier: workspace:*
         version: link:../receipts
+      '@shrike/reporters':
+        specifier: workspace:*
+        version: link:../reporters
+      '@shrike/similar':
+        specifier: workspace:*
+        version: link:../similar
+      '@shrike/surface':
+        specifier: workspace:*
+        version: link:../surface
       '@shrike/testkit':
         specifier: workspace:*
         version: link:../testkit
+      '@shrike/type-aware':
+        specifier: workspace:*
+        version: link:../type-aware
       '@shrike/verifier':
         specifier: workspace:*
         version: link:../verifier
@@ -289,6 +319,48 @@ importers:
         specifier: workspace:*
         version: link:../platform/win32-x64
 
+  packages/coverage:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/lsp:
+    devDependencies:
+      '@shrike/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/migrate:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/mutation:
+    devDependencies:
+      '@shrike/verifier':
+        specifier: workspace:*
+        version: link:../verifier
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   packages/platform/darwin-arm64: {}
 
   packages/platform/darwin-x64: {}
@@ -298,6 +370,15 @@ importers:
   packages/platform/linux-x64: {}
 
   packages/platform/win32-x64: {}
+
+  packages/plugins:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
 
   packages/protocol:
     devDependencies:
@@ -320,11 +401,47 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  packages/reporters:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/similar:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/surface:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   packages/testkit:
     devDependencies:
       '@shrike/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/type-aware:
+    devDependencies:
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.2
@@ -4392,7 +4509,7 @@ snapshots:
 
   '@types/node-fetch@2.6.13':
     dependencies:
-      '@types/node': 18.19.130
+      '@types/node': 24.19.2
       form-data: 4.0.6
 
   '@types/node@18.19.130':

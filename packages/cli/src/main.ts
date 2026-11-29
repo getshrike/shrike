@@ -1,15 +1,9 @@
 #!/usr/bin/env node
-import { booleanFlag, parseArgs } from "./args.ts";
+import { booleanFlag, commandBooleanFlags, parseArgs } from "./args.ts";
 import { repoRoot } from "./config.ts";
 import { CliError, ExitCode, isCliError, UsageError } from "./errors.ts";
 import { writeJson, writeJsonError, writeStderr } from "./output.ts";
 import { printCiHelp, printCleanupHelp, printHelp, printInstallHelp } from "./render.ts";
-const BOOLEAN_FLAGS = new Set([
-  "json", "help", "force", "pr", "in-place", "allow-dirty", "verify", "receipt",
-  "quiet", "dry-run", "claude", "cursor", "opencode", "all", "no-checks",
-  "require-build-evidence", "verbose", "no-tui", "gate", "no-skill", "no-hook",
-  "no-scripts", "scripts",
-]);
 
 async function main(argv: string[]): Promise<number> {
   const command = argv[0];
@@ -23,14 +17,14 @@ async function main(argv: string[]): Promise<number> {
       rows: process.stdout.rows,
     })) {
       const { reportCommand } = await import("./commands/report.ts");
-      return reportCommand(repoRoot(), parseArgs([], BOOLEAN_FLAGS), { interactive: true });
+      return reportCommand(repoRoot(), parseArgs([]), { interactive: true });
     }
   }
   if (!command || command === "--help" || command === "-h" || command === "help") {
     printHelp();
     return ExitCode.OK;
   }
-  const args = parseArgs(argv.slice(1), BOOLEAN_FLAGS);
+  const args = parseArgs(argv.slice(1), commandBooleanFlags(command));
   if (booleanFlag(args, "help")) {
     if (command === "clean") printCleanupHelp();
     else if (command === "install") printInstallHelp();
@@ -62,6 +56,14 @@ async function main(argv: string[]): Promise<number> {
       const { deltaCommand } = await import("./commands/basic.ts");
       return deltaCommand(root, args);
     }
+    case "guard": {
+      const { guardCommand } = await import("./commands/guard.ts");
+      return guardCommand(root, args);
+    }
+    case "session": {
+      const { sessionCommand } = await import("./commands/session.ts");
+      return sessionCommand(root, args);
+    }
     case "plan": {
       const { planCommand } = await import("./commands/basic.ts");
       return planCommand(root, args);
@@ -86,6 +88,30 @@ async function main(argv: string[]): Promise<number> {
       const { reportCommand } = await import("./commands/report.ts");
       return reportCommand(root, args);
     }
+    case "viz": {
+      const { vizCommand } = await import("./commands/viz.ts");
+      return vizCommand(root, args);
+    }
+    case "plugin-check": {
+      const { pluginCheckCommand } = await import("./commands/plugin-check.ts");
+      return pluginCheckCommand(root, args);
+    }
+    case "migrate": {
+      const { migrateCommand } = await import("./commands/migrate.ts");
+      return migrateCommand(root, args);
+    }
+    case "badge": {
+      const { badgeCommand } = await import("./commands/badge.ts");
+      return badgeCommand(root, args);
+    }
+    case "dashboard": {
+      const { dashboardCommand } = await import("./commands/dashboard.ts");
+      return dashboardCommand(root, args);
+    }
+    case "lsp": {
+      const { lspCommand } = await import("./commands/lsp.ts");
+      return lspCommand(root, args);
+    }
     case "verify": {
       const { verifyCommand } = await import("./commands/verify.ts");
       return verifyCommand(root, args);
@@ -105,6 +131,58 @@ async function main(argv: string[]): Promise<number> {
     case "why": {
       const { whyCommand } = await import("./commands/why.ts");
       return whyCommand(root, args);
+    }
+    case "explain": {
+      const { explainCommand } = await import("./commands/explain.ts");
+      return explainCommand(root, args);
+    }
+    case "baseline": {
+      const { baselineCommand } = await import("./commands/baseline.ts");
+      return baselineCommand(root, args);
+    }
+    case "suppressions": {
+      const { suppressionsCommand } = await import("./commands/suppressions.ts");
+      return suppressionsCommand(root, args);
+    }
+    case "dupes": {
+      const { dupesCommand } = await import("./commands/analysis.ts");
+      return dupesCommand(root, args);
+    }
+    case "health": {
+      const { healthCommand } = await import("./commands/analysis.ts");
+      return healthCommand(root, args);
+    }
+    case "arch": {
+      const { archCommand } = await import("./commands/analysis.ts");
+      return archCommand(root, args);
+    }
+    case "flags": {
+      const { flagsCommand } = await import("./commands/analysis.ts");
+      return flagsCommand(root, args);
+    }
+    case "style": {
+      const { styleCommand } = await import("./commands/analysis.ts");
+      return styleCommand(root, args);
+    }
+    case "security": {
+      const { securityCommand } = await import("./commands/analysis.ts");
+      return securityCommand(root, args);
+    }
+    case "coverage": {
+      const { coverageCommand } = await import("./commands/coverage.ts");
+      return coverageCommand(root, args);
+    }
+    case "type-aware": {
+      const { typeAwareCommand } = await import("./commands/type-aware.ts");
+      return typeAwareCommand(root, args);
+    }
+    case "similar": {
+      const { similarCommand } = await import("./commands/similar.ts");
+      return similarCommand(root, args);
+    }
+    case "mutation": {
+      const { mutationCommand } = await import("./commands/mutation.ts");
+      return mutationCommand(root, args);
     }
     case "evidence": {
       const { evidenceCommand } = await import("./commands/basic.ts");

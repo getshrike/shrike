@@ -4,8 +4,8 @@ use std::path::Path;
 use shrike_core::{EngineConfig, hash_json, normalize_relative};
 
 use crate::config::{load_tsconfig, load_workspaces};
+use crate::path::{match_alias, parent_dir, split_package};
 use crate::types::{PackageInfo, ResolvedSpecifier, Resolver};
-use crate::util::{match_alias, parent_dir, split_package};
 
 /// Metro platform suffixes, in resolution order. A neutral import first tries
 /// the platform-specific module, then `.native`, then the base module.

@@ -1,0 +1,93 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { measureDeletion } from "../src/deletion.ts";
+
+const patch = (body) => `diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n${body}`;
+
+test("complete deletion counts planned lines", () => {
+  const coverage = measureDeletion(patch("@@ -1,3 +1,0 @@\n-a\n-b\n-c\n"), [
+    { file: "src/a.ts", startLine: 1, endLine: 3 },
+  ]);
+  assert.deepEqual(coverage, {
+    plannedLines: 3,
+    removedLines: 3,
+    retainedLines: 0,
+    addedLines: 0,
+    outOfScopeLines: 0,
+    verdict: "complete",
+  });
+});
+
+test("retained planned lines under a guard fail as guard-and-go", () => {
+  const coverage = measureDeletion(patch("@@ -1,3 +1,7 @@\n a\n b\n c\n+if (false) {\n+  a();\n+}\n+try { b(); } catch {}\n"), [
+    { file: "src/a.ts", startLine: 1, endLine: 3 },
+  ]);
+  assert.equal(coverage.retainedLines, 3);
+  assert.equal(coverage.verdict, "guard-and-go");
+});
+
+test("removing an unplanned line fails as out-of-scope", () => {
+  const coverage = measureDeletion(patch("@@ -1,2 +1,0 @@\n-a\n-other\n"), [
+    { file: "src/a.ts", startLine: 1, endLine: 1 },
+  ]);
+  assert.equal(coverage.outOfScopeLines, 1);
+  assert.equal(coverage.verdict, "out-of-scope-deletion");
+});
+
+test("blank separator adjacent to a planned span is collateral", () => {
+  const coverage = measureDeletion(
+    patch("@@ -1,4 +1,1 @@\n-\n-b\n-c\n d\n"),
+    [{ file: "src/a.ts", startLine: 2, endLine: 3 }],
+  );
+  assert.equal(coverage.outOfScopeLines, 0);
+  assert.equal(coverage.verdict, "complete");
+});
+
+test("blank line away from a planned span is still out-of-scope", () => {
+  const coverage = measureDeletion(
+    patch("@@ -1,4 +1,3 @@\n a\n-\n c\n d\n"),
+    [{ file: "src/a.ts", startLine: 4, endLine: 4 }],
+  );
+  assert.equal(coverage.outOfScopeLines, 1);
+  assert.equal(coverage.verdict, "out-of-scope-deletion");
+});
+
+test("partial deletion below 95 percent is incomplete", () => {
+  const body = `@@ -1,10 +1,1 @@\n${"-line\n".repeat(9)} kept\n`;
+  const coverage = measureDeletion(patch(body), [
+    { file: "src/a.ts", startLine: 1, endLine: 10 },
+  ]);
+  assert.equal(coverage.removedLines, 9);
+  assert.equal(coverage.retainedLines, 1);
+  assert.equal(coverage.verdict, "incomplete-deletion");
+});
+
+test("a mid-line span does not require its boundary lines to be deleted", () => {
+  // `if (true) { live } else { dead }` removes only the alternate. The
+  // consequent's closing brace and the alternate's closing brace share the
+  // result, so the diff keeps one boundary line as context.
+  const body = "@@ -1,3 +1,1 @@\n-  } else {\n-    return 4;\n   }\n";
+  const coverage = measureDeletion(patch(body), [{
+    file: "src/a.ts",
+    startLine: 1,
+    endLine: 3,
+    partialStart: true,
+    partialEnd: true,
+  }]);
+  assert.equal(coverage.plannedLines, 3);
+  assert.equal(coverage.removedLines, 2);
+  assert.equal(coverage.retainedLines, 0);
+  assert.equal(coverage.verdict, "complete");
+});
+
+test("a partial span that deleted nothing is still incomplete", () => {
+  const coverage = measureDeletion(patch("@@ -1,1 +1,1 @@\n kept\n"), [{
+    file: "src/a.ts",
+    startLine: 1,
+    endLine: 1,
+    partialStart: true,
+    partialEnd: true,
+  }]);
+  assert.equal(coverage.removedLines, 0);
+  assert.equal(coverage.verdict, "incomplete-deletion");
+});

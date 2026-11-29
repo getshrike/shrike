@@ -1,0 +1,53 @@
+{
+  "name": "shrike-vscode",
+  "displayName": "Shrike",
+  "description": "Dead-code evidence and verified cleanup candidates in VS Code.",
+  "version": "1.1.0",
+  "private": true,
+  "publisher": "getshrike",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": ["Linters"],
+  "activationEvents": [
+    "workspaceContains:shrike.config.ts",
+    "workspaceContains:shrike.config.js",
+    "onCommand:shrike.explain",
+    "onCommand:shrike.clean"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "shrike.explain",
+        "title": "Shrike: Explain Candidate"
+      },
+      {
+        "command": "shrike.clean",
+        "title": "Shrike: Remove with Verified Cleanup"
+      }
+    ],
+    "configuration": {
+      "title": "Shrike",
+      "properties": {
+        "shrike.cliPath": {
+          "type": "string",
+          "default": "shrike",
+          "description": "Path to the shrike executable used for the language server and commands."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p tsconfig.json",
+    "watch": "tsc -w -p tsconfig.json"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.9.3"
+  }
+}

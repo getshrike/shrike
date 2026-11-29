@@ -51,7 +51,7 @@ function isolatedCli(directory) {
   cpSync(join(root, "packages", "cli", "package.json"), join(copy, "package.json"));
   const scope = join(copy, "node_modules", "@shrike");
   mkdirSync(scope, { recursive: true });
-  for (const name of ["agent", "receipts", "testkit", "verifier"]) {
+  for (const name of ["agent", "protocol", "receipts", "testkit", "verifier"]) {
     symlinkSync(join(root, "packages", name), join(scope, name), "dir");
   }
   return join(copy, "src", "main.ts");
@@ -388,7 +388,7 @@ test("a successful engine response without a result fails closed with exit 4", (
   }
 });
 
-test("MCP advertises exactly four read-only tools and rejects unknown tools", () => {
+test("MCP advertises the read-only tool set and rejects unknown tools", () => {
   const directory = scratch("mcp");
   try {
     const requests = [
@@ -414,7 +414,19 @@ test("MCP advertises exactly four read-only tools and rejects unknown tools", ()
     const tools = responses.find((response) => response.id === 2).result.tools;
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
-      ["shrike_delta", "shrike_plan", "shrike_proof", "shrike_receipt"],
+      [
+        "shrike_cleanup_budget",
+        "shrike_cleanup_candidates",
+        "shrike_coverage_status",
+        "shrike_delta",
+        "shrike_duplication_groups",
+        "shrike_explain_candidate",
+        "shrike_plan",
+        "shrike_proof",
+        "shrike_receipt",
+        "shrike_session_cleanup_brief",
+        "shrike_verify_deletion",
+      ],
     );
 
     const unknown = responses.find((response) => response.id === 3);
@@ -508,7 +520,10 @@ test("hook run exits zero and writes a brief when a base is available", { skip: 
     write(directory, "app/page.tsx", "import { orphan } from '../lib/orphan';\nexport default function Page() { return orphan(); }\n");
     write(directory, "lib/orphan.ts", "export function orphan() { return 1; }\n");
     write(directory, "package.json", '{"name":"hook-run","private":true,"type":"module","dependencies":{"next":"^16.0.0"}}\n');
-    write(directory, "shrike.config.json", JSON.stringify({ checks: [{ name: "smoke", command: "node -e 0", required: true }] }));
+    write(directory, "shrike.config.json", JSON.stringify({
+      checks: [{ name: "smoke", command: "node -e 0", required: true }],
+      cleanup: { sessionCleanup: true },
+    }));
     git(directory, ["add", "-A"]);
     git(directory, ["commit", "-q", "-m", "base"]);
     git(directory, ["checkout", "-q", "-b", "feature"]);
@@ -521,7 +536,63 @@ test("hook run exits zero and writes a brief when a base is available", { skip: 
     const brief = JSON.parse(readFileSync(join(directory, ".shrike", "brief.json"), "utf8"));
     assert.equal(brief.base, "main");
     assert.ok(brief.newlyDead >= 1);
-    assert.match(brief.nextCommand, /shrike/);
+    assert.equal(brief.commands.session, "shrike clean --session --base main");
+    assert.equal(brief.nextCommand, brief.commands.session);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("receipt --summary reports cleanup velocity from receipts", () => {
+  const directory = makeRepo("receipt-summary");
+  try {
+    write(directory, "package.json", '{"name":"receipt-summary","private":true,"type":"module"}\n');
+    const result = run(directory, ["receipt", "--summary", "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    const summary = JSON.parse(result.stdout);
+    assert.equal(summary.schemaVersion, "1.0");
+    assert.equal(summary.receipts, 0);
+    assert.equal(summary.cleanupVelocity.linesPerVerifiedBatch, 0);
+    assert.deepEqual(summary.byOutcome, []);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("clean rejects more than one cleanup action per invocation", () => {
+  const directory = makeRepo("clean-actions");
+  try {
+    write(directory, "package.json", '{"name":"clean-actions","private":true,"type":"module"}\n');
+    const result = run(directory, ["clean", "--deps", "--members", "--json"]);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /one action per invocation.*--members, --deps/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("hook run includes Guard-and-Go findings in the brief", { skip: !hasEngine }, () => {
+  const directory = makeRepo("hook-guard");
+  try {
+    write(directory, "app/page.tsx", 'import { caller } from "../lib/format";\nexport default function Page() { return caller(); }\n');
+    write(directory, "lib/format.ts", "export function oldPath() {\n  return 1;\n}\n\nexport function caller() {\n  return oldPath();\n}\n");
+    write(directory, "package.json", '{"name":"hook-guard","private":true,"type":"module","dependencies":{"next":"^16.0.0"}}\n');
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    git(directory, ["checkout", "-q", "-b", "feature"]);
+    write(directory, "app/page.tsx", "export default function Page() { return null; }\n");
+    write(directory, "lib/format.ts", "export function oldPath() {\n  if (false) {\n    return 1;\n  }\n}\n");
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "guard the dead path"]);
+
+    const result = run(directory, ["hook", "run", "--json"], { SHRIKE_HOOK_BASE: "main" });
+    assert.equal(result.status, 0, result.stderr);
+    const brief = JSON.parse(readFileSync(join(directory, ".shrike", "brief.json"), "utf8"));
+    assert.equal(brief.guardFindings.length, 1, JSON.stringify(brief.guardFindings));
+    assert.equal(brief.guardFindings[0].symbol, "lib/format.ts#oldPath");
+    assert.equal(brief.guardFindings[0].file, "lib/format.ts");
+    assert.ok(brief.guardFindings[0].line >= 1);
+    assert.match(brief.guardFindings[0].headGuard ?? "", /if \(false\)/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -658,7 +729,7 @@ test("prune runs the configured standard tier and records the test check", { ski
     const output = JSON.parse(result.stdout);
     assert.equal(output.outcome, "verified");
     assert.equal(output.receipts.length, 1);
-    const receipt = JSON.parse(readFileSync(output.receipts[0], "utf8"));
+    const receipt = JSON.parse(readFileSync(join(directory, output.receipts[0]), "utf8"));
     assert.deepEqual(
       receipt.checks.map((check) => check.name),
       ["typecheck", "lint", "test"],
@@ -715,7 +786,7 @@ test("plan persists an artifact and verify --plan re-runs verification", { skip:
     const output = JSON.parse(verified.stdout);
     assert.equal(output.outcome, "verified");
     assert.equal(output.receipts.length, 1);
-    const receipt = JSON.parse(readFileSync(output.receipts[0], "utf8"));
+    const receipt = JSON.parse(readFileSync(join(directory, output.receipts[0]), "utf8"));
     assert.equal(receipt.outcome, "verified");
     assert.equal(receipt.plan.id, plan.id);
   } finally {
@@ -737,6 +808,36 @@ test("delta --fail-on controls the findings exit code", { skip: !hasEngine }, ()
     const invalid = run(directory, ["delta", "--base", "main", "--json", "--fail-on", "sometimes"]);
     assert.equal(invalid.status, 2, invalid.stderr);
     assert.match(`${invalid.stderr}${invalid.stdout}`, /invalid --fail-on value/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("delta warns when a change adds a suppression for a finding it introduces", { skip: !hasEngine }, () => {
+  const directory = makeOrphanRepo("delta-added-suppression");
+  try {
+    write(
+      directory,
+      "lib/orphan.ts",
+      "// shrike-ignore-next-line unused-export -- new\n" +
+        "export function orphan() { return 1; }\n",
+    );
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "suppress the orphan"]);
+    const failing = run(directory, ["delta", "--base", "main", "--json"]);
+    assert.equal(failing.status, 1, failing.stderr);
+    const delta = JSON.parse(failing.stdout);
+    const warnings = delta.diagnostics.filter((item) => item.code === "added-suppression");
+    assert.equal(warnings.length, 1, JSON.stringify(delta.diagnostics));
+    assert.equal(warnings[0].severity, "warning");
+    assert.match(warnings[0].message, /lib\/orphan\.ts#orphan/);
+
+    const never = run(directory, ["delta", "--base", "main", "--json", "--fail-on", "never"]);
+    assert.equal(never.status, 0, never.stderr);
+    assert.ok(
+      JSON.parse(never.stdout).diagnostics.some((item) => item.code === "added-suppression"),
+      "advisory warnings must not change --fail-on behavior",
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -867,6 +968,182 @@ test("why emits proof JSON and explains the symbol in text", { skip: !hasEngine 
     assert.match(human.stdout, /lib\/orphan\.ts#orphan/);
     assert.match(human.stdout, /dead at HEAD/);
     assert.match(human.stdout, /Next: npx getshrike clean --all/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("coverage accepts --tests and --write as separate value flags", { skip: !hasEngine }, () => {
+  const directory = makeOrphanRepo("coverage-flags");
+  try {
+    write(directory, "coverage.json", JSON.stringify({
+      "lib/orphan.ts": {
+        path: "lib/orphan.ts",
+        statementMap: {
+          0: { start: { line: 1, column: 0 }, end: { line: 1, column: 42 } },
+        },
+        s: { 0: 1 },
+        fnMap: {},
+        f: {},
+      },
+    }));
+    const result = run(directory, [
+      "coverage", "--tests", "coverage.json", "--write", "out/coverage.json", "--json",
+    ]);
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.format, "istanbul");
+    assert.ok(
+      report.records.some((record) => record.symbol === "lib/orphan.ts#orphan" && record.status === "covered"),
+      `expected a covered orphan record: ${JSON.stringify(report.records)}`,
+    );
+    assert.ok(existsSync(join(directory, "out/coverage.json")), "--write did not write the report");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("every report --cleanup candidate is explainable by id", { skip: !hasEngine }, () => {
+  const directory = makeOrphanRepo("explain-report");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "explain-report",
+      private: true,
+      type: "module",
+      packageManager: "npm@11.0.0",
+      dependencies: { next: "^16.0.0", "left-pad": "^1.3.0" },
+      scripts: {
+        typecheck: "node -e 0",
+        lint: "node -e 0",
+        test: "node -e 0",
+      },
+    }));
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "add unused dependency"]);
+
+    const report = run(directory, ["report", "--cleanup", "--json"]);
+    assert.equal(report.status, 1, report.stderr);
+    const candidates = JSON.parse(report.stdout).candidates;
+    assert.ok(
+      candidates.some((candidate) => candidate.kind === "unused-dependency"),
+      `expected an unused dependency candidate: ${JSON.stringify(candidates.map((candidate) => candidate.kind))}`,
+    );
+    for (const candidate of candidates) {
+      const explained = run(directory, ["explain", candidate.id, "--json"]);
+      assert.equal(explained.status, 0, `${candidate.id}: ${explained.stderr}`);
+      assert.equal(JSON.parse(explained.stdout).id, candidate.id);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("explain respects cleanup.contextCost", { skip: !hasEngine }, () => {
+  const directory = makeOrphanRepo("explain-context", { cleanup: { contextCost: false } });
+  try {
+    const report = run(directory, ["report", "--cleanup", "--json"]);
+    assert.equal(report.status, 1, report.stderr);
+    const candidate = JSON.parse(report.stdout).candidates[0];
+    assert.ok(candidate, "expected a cleanup candidate");
+
+    const hidden = run(directory, ["explain", candidate.id]);
+    assert.equal(hidden.status, 0, hidden.stderr);
+    assert.doesNotMatch(hidden.stdout, /context tokens/);
+
+    write(directory, "shrike.config.json", JSON.stringify({ cleanup: { contextCost: true } }));
+    const shown = run(directory, ["explain", candidate.id]);
+    assert.equal(shown.status, 0, shown.stderr);
+    assert.match(shown.stdout, /context tokens/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("plan --base projects Guard-and-Go into a cleanup batch", { skip: !hasEngine }, () => {
+  const directory = makeRepo("guard-candidates");
+  try {
+    cpSync(join(root, "fixtures/guard/base"), directory, { recursive: true });
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    cpSync(join(root, "fixtures/guard/head"), directory, { recursive: true });
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "guard"]);
+
+    const result = run(directory, ["plan", "--base", "HEAD~1", "--cleanup", "--json"]);
+    assert.equal(result.status, 1, result.stderr);
+    const plan = JSON.parse(result.stdout);
+    const batch = plan.batches.find((candidate) => candidate.kind === "guard-and-go");
+    assert.ok(batch, `expected a guard-and-go batch: ${JSON.stringify(plan.batches)}`);
+    assert.equal(batch.action, "remove-guarded-code");
+    assert.ok(batch.subjects.includes("lib/format.ts#oldPath"));
+    assert.deepEqual(plan.blocked, []);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a report --with flags candidate is explainable with the same analysis", { skip: !hasEngine }, () => {
+  const directory = makeRepo("flag-candidates");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "flag-candidates",
+      private: true,
+      type: "module",
+      scripts: {
+        typecheck: "node -e 0",
+        lint: "node -e 0",
+        test: "node -e 0",
+      },
+    }));
+    write(directory, "app/page.tsx", "import { run } from '../src/a';\nexport default function Page() { return run(); }\n");
+    write(directory, "src/a.ts", [
+      "const BETA = false;",
+      "export function run() {",
+      "  if (BETA) {",
+      "    console.log('dead');",
+      "  }",
+      "  return 1;",
+      "}",
+      "",
+    ].join("\n"));
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "flag"]);
+
+    const report = run(directory, ["report", "--cleanup", "--with", "flags", "--json"]);
+    assert.equal(report.status, 1, report.stderr);
+    const flag = JSON.parse(report.stdout).candidates.find(
+      (candidate) => candidate.kind === "stale-flag",
+    );
+    assert.ok(flag, "expected a stale-flag candidate");
+    assert.equal(flag.action, "remove-flag-branch");
+    const explained = run(directory, ["explain", flag.id, "--with", "flags", "--json"]);
+    assert.equal(explained.status, 0, explained.stderr);
+    assert.equal(JSON.parse(explained.stdout).id, flag.id);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a report --base guard candidate is explainable with the base", { skip: !hasEngine }, () => {
+  const directory = makeRepo("guard-explain");
+  try {
+    cpSync(join(root, "fixtures/guard/base"), directory, { recursive: true });
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    cpSync(join(root, "fixtures/guard/head"), directory, { recursive: true });
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "guard"]);
+
+    const report = run(directory, ["report", "--cleanup", "--base", "HEAD~1", "--json"]);
+    assert.equal(report.status, 1, report.stderr);
+    const guard = JSON.parse(report.stdout).candidates.find(
+      (candidate) => candidate.kind === "guard-and-go",
+    );
+    assert.ok(guard, "expected a guard-and-go candidate");
+    assert.equal(guard.action, "remove-guarded-code");
+    const explained = run(directory, ["explain", guard.id, "--base", "HEAD~1", "--json"]);
+    assert.equal(explained.status, 0, explained.stderr);
+    assert.equal(JSON.parse(explained.stdout).id, guard.id);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shrike.dev/schemas/receipt-summary.schema.json",
+  "title": "Shrike receipt summary",
+  "description": "Deterministic cleanup velocity aggregated from receipts. Velocity is per verified batch, never per wall-clock second.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "receipts",
+    "verified",
+    "flaky",
+    "rejected",
+    "other",
+    "linesRemoved",
+    "symbolsRemoved",
+    "filesRemoved",
+    "cleanupVelocity",
+    "byOutcome"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "receipts": { "type": "integer", "minimum": 0 },
+    "verified": { "type": "integer", "minimum": 0 },
+    "flaky": { "type": "integer", "minimum": 0 },
+    "rejected": { "type": "integer", "minimum": 0 },
+    "other": { "type": "integer", "minimum": 0 },
+    "linesRemoved": { "type": "integer", "minimum": 0 },
+    "symbolsRemoved": { "type": "integer", "minimum": 0 },
+    "filesRemoved": { "type": "integer", "minimum": 0 },
+    "cleanupVelocity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verifiedBatches",
+        "linesPerVerifiedBatch",
+        "symbolsPerVerifiedBatch",
+        "filesPerVerifiedBatch"
+      ],
+      "properties": {
+        "verifiedBatches": { "type": "integer", "minimum": 0 },
+        "linesPerVerifiedBatch": { "type": "number", "minimum": 0 },
+        "symbolsPerVerifiedBatch": { "type": "number", "minimum": 0 },
+        "filesPerVerifiedBatch": { "type": "number", "minimum": 0 }
+      }
+    },
+    "byOutcome": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["outcome", "count"],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "rejected",
+              "known-failure",
+              "flaky",
+              "error",
+              "revert-failed",
+              "interaction-failure"
+            ]
+          },
+          "count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}

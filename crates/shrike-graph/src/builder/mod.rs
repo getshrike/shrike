@@ -6,8 +6,8 @@ use shrike_core::{EngineConfig, PROTOCOL_VERSION, SNAPSHOT_SCHEMA_VERSION, TOOL_
 use shrike_resolve::Resolver;
 use shrike_syntax::FileSummary;
 
+use crate::snapshot::graph_hash;
 use crate::types::GraphSnapshot;
-use crate::util::graph_hash;
 
 macro_rules! timed {
     ($enabled:expr, $name:expr, $body:expr) => {{
@@ -34,6 +34,7 @@ mod files;
 mod imports;
 mod namespace_members;
 mod page_data;
+mod support;
 
 pub(crate) struct Builder<'a> {
     config: &'a EngineConfig,
@@ -109,6 +110,17 @@ pub fn build_snapshot_with_resolver(
 }
 
 impl<'a> Builder<'a> {
+    /// Files whose dynamic code (`eval`, `new Function`) can read any local
+    /// binding. Member-level diagnostics must abstain in these files even when
+    /// the containing symbol is live.
+    fn file_scope_opaque_files(&self) -> BTreeSet<String> {
+        self.unknowns
+            .iter()
+            .filter(|unknown| unknown.scope == "file")
+            .map(|unknown| unknown.file.clone())
+            .collect()
+    }
+
     pub(crate) fn new(
         config: &'a EngineConfig,
         summaries: Vec<FileSummary>,

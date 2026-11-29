@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
 use shrike_core::Diagnostic;
-use shrike_core::ids::symbol_key;
+use shrike_core::symbol_key;
 use shrike_syntax::{
     ClassRecord, DynamicSpecifier, FileSummary, MemberAccess, ModuleRefs, ParseStatus,
 };
@@ -222,11 +222,13 @@ impl Builder<'_> {
             }
         });
 
+        let opaque_files = self.file_scope_opaque_files();
         timed!(timing, "class_report", {
             for summary in summaries.iter() {
                 if summary.parse_status != ParseStatus::Ok
                     || summary.module_kind == "dts"
                     || summary.classes.is_empty()
+                    || opaque_files.contains(&summary.path)
                     || self
                         .file_generated
                         .get(&summary.path)
@@ -280,17 +282,26 @@ impl Builder<'_> {
                         if inherited.contains(&member.name) {
                             continue;
                         }
-                        diagnostics.push(
-                        Diagnostic::warning(
-                            "unused_class_member",
-                            format!(
-                                "`{}` declares class member `{}` but no project reference reads it",
-                                class.name, member.name
-                            ),
-                        )
-                        .in_file(&summary.path)
-                        .at(member.span),
-                    );
+                        diagnostics.push({
+                            let mut diagnostic = Diagnostic::warning(
+                                "unused_class_member",
+                                format!(
+                                    "`{}` declares class member `{}` but no project reference reads it",
+                                    class.name, member.name
+                                ),
+                            )
+                            .in_file(&summary.path)
+                            .at(member.span);
+                            // Public members change an exported class contract
+                            // and stay advisory. A private member with a known
+                            // declaration span is safe for `clean --members`.
+                            if member.is_private {
+                                if let Some(span) = member.declaration_span {
+                                    diagnostic = diagnostic.removing(span);
+                                }
+                            }
+                            diagnostic
+                        });
                     }
                 }
             }
@@ -575,8 +586,7 @@ fn class_key(path: &str, class: &ClassRecord) -> String {
 }
 
 fn reportable_member(member: &shrike_syntax::ClassMemberRecord) -> bool {
-    !member.is_private
-        && !member.is_protected
+    !member.is_protected
         && !member.is_abstract
         && !member.is_declare
         && !member.is_override
@@ -906,6 +916,57 @@ export class Sub extends Base {
     }
 
     #[test]
+    fn eval_blocks_class_member_diagnostics_in_its_file_only() {
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            (
+                "src/eval.ts",
+                r#"
+export class Dynamic {
+  used() {}
+  dead() {}
+}
+export function run() {
+  return eval("1");
+}
+"#,
+            ),
+            (
+                "src/plain.ts",
+                r#"
+export class Plain {
+  used() {}
+  dead() {}
+}
+"#,
+            ),
+            (
+                "src/index.ts",
+                r#"
+import { Dynamic } from "./eval";
+import { Plain } from "./plain";
+new Dynamic().used();
+new Plain().used();
+"#,
+            ),
+        ]);
+        let findings = class_diagnostics(&snapshot);
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.message.contains("`Dynamic`")),
+            "eval blocks member diagnostics in its file: {findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains("`Plain`")
+                    && finding.message.contains("`dead`")),
+            "a sibling file without dynamic code still reports: {findings:?}"
+        );
+    }
+
+    #[test]
     fn skips_ambient_decorated_abstract_opaque_and_non_reportable_members() {
         let snapshot = snapshot(&[
             ("package.json", package()),
@@ -964,10 +1025,35 @@ new Ambient();
             ),
         ]);
         let findings = class_diagnostics(&snapshot);
-        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings.len(), 3, "{findings:?}");
+        let dead = findings
+            .iter()
+            .find(|finding| finding.message.contains("`dead`"))
+            .expect("public unused member stays advisory");
         assert!(
-            findings[0].message.contains("`Live`") && findings[0].message.contains("`dead`"),
-            "{findings:?}"
+            dead.message.contains("`Live`"),
+            "the public unused member belongs to Live: {findings:?}"
+        );
+        assert!(
+            dead.removal_span.is_none(),
+            "a public member must stay advisory: {findings:?}"
+        );
+        for name in ["`secret`", "`#hidden`"] {
+            let finding = findings
+                .iter()
+                .find(|finding| finding.message.contains(name))
+                .unwrap_or_else(|| panic!("missing private member {name}: {findings:?}"));
+            assert!(
+                finding.removal_span.is_some(),
+                "a private member carries an exact removal span: {findings:?}"
+            );
+        }
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.message.contains("`guarded`")
+                    || finding.message.contains("`typed`")),
+            "protected, ambient, and declared members stay advisory: {findings:?}"
         );
         assert!(
             snapshot

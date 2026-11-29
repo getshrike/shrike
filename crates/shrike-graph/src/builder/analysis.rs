@@ -69,6 +69,15 @@ impl<'a> Builder<'a> {
                         }
                     }
                 }
+                "file" => {
+                    // `eval` and `new Function` can read any binding in the
+                    // file, including private declarations that never leave it.
+                    for symbol in &self.symbols {
+                        if symbol.file == unknown.file && live.insert(symbol.key.clone()) {
+                            queue.push_back(symbol.key.as_str());
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -172,7 +181,9 @@ impl<'a> Builder<'a> {
         let mut external: HashSet<&str> = HashSet::new();
         let mut propagates: HashMap<&str, Vec<&str>> = HashMap::new();
         for edge in &self.edges {
-            if file_of(&edge.source) != file_of(&edge.target) {
+            if shrike_core::file_of_symbol_key(&edge.source)
+                != shrike_core::file_of_symbol_key(&edge.target)
+            {
                 if counts_as_external(&edge.source) {
                     external.insert(edge.target.as_str());
                 }
@@ -294,10 +305,4 @@ impl<'a> Builder<'a> {
         });
         components
     }
-}
-
-fn file_of(symbol_key: &str) -> &str {
-    symbol_key
-        .split_once('#')
-        .map_or(symbol_key, |(file, _)| file)
 }

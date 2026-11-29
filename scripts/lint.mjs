@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Lightweight lint gate: schema/corpus shape plus accidental console.log in libraries. */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 const root = resolve(new URL("..", import.meta.url).pathname);
@@ -17,6 +17,9 @@ function walk(directory) {
     }
   }
 }
-for (const pkg of ["verifier", "receipts", "agent", "testkit"]) walk(join(root, "packages", pkg, "src"));
+for (const pkg of readdirSync(join(root, "packages"))) {
+  if (!existsSync(join(root, "packages", pkg, "src"))) continue;
+  walk(join(root, "packages", pkg, "src"));
+}
 if (problems.length > 0) { for (const p of problems) console.error(`FAIL ${p}`); process.exit(1); }
 console.log("OK: lint checks");

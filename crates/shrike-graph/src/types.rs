@@ -15,6 +15,9 @@ pub struct FileRecord {
     pub package: Option<String>,
     pub public_api: bool,
     pub lines: u32,
+    /// Branches a boolean literal makes unreachable. Sorted by span.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dead_branches: Vec<shrike_syntax::DeadBranchRecord>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,19 +233,19 @@ pub fn deletion_groups(
 /// waits for the deletion cascade.
 #[must_use]
 pub fn unused_files(snapshot: &GraphSnapshot) -> Vec<String> {
-    fn file_of(key: &str) -> &str {
-        key.split_once('#').map_or(key, |(file, _)| file)
-    }
     let entry_files: BTreeSet<&str> = snapshot
         .entries
         .iter()
-        .map(|entry| file_of(entry.symbol.as_str()))
+        .map(|entry| shrike_core::file_of_symbol_key(entry.symbol.as_str()))
         .collect();
     let incoming_files: BTreeSet<&str> = snapshot
         .edges
         .iter()
-        .filter(|edge| file_of(&edge.source) != file_of(&edge.target))
-        .map(|edge| file_of(&edge.target))
+        .filter(|edge| {
+            shrike_core::file_of_symbol_key(&edge.source)
+                != shrike_core::file_of_symbol_key(&edge.target)
+        })
+        .map(|edge| shrike_core::file_of_symbol_key(&edge.target))
         .collect();
     let live: BTreeSet<&str> = snapshot.live.iter().map(String::as_str).collect();
     snapshot

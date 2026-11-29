@@ -132,6 +132,7 @@ fn record_members(
             members.push(NamespaceMemberRecord {
                 name: name.clone(),
                 span: span_of(line_index, source, id.span),
+                declaration_span: Some(span_of(line_index, source, child.span)),
             });
             record_members(child, &name, source, line_index, members);
         }
@@ -154,6 +155,7 @@ fn record_member(
                     prefix,
                     id.name.as_str(),
                     id.span,
+                    Some(function.span),
                     source,
                     line_index,
                 );
@@ -161,7 +163,14 @@ fn record_member(
         }
         Declaration::VariableDeclaration(variable) => {
             for declarator in &variable.declarations {
-                collect_binding_members(&declarator.id, prefix, source, line_index, members);
+                collect_binding_members(
+                    &declarator.id,
+                    prefix,
+                    Some(declarator.span),
+                    source,
+                    line_index,
+                    members,
+                );
             }
         }
         Declaration::ClassDeclaration(class) => {
@@ -171,6 +180,7 @@ fn record_member(
                     prefix,
                     id.name.as_str(),
                     id.span,
+                    Some(class.span),
                     source,
                     line_index,
                 );
@@ -182,6 +192,7 @@ fn record_member(
                 prefix,
                 enumeration.id.name.as_str(),
                 enumeration.id.span,
+                Some(enumeration.span),
                 source,
                 line_index,
             );
@@ -192,6 +203,7 @@ fn record_member(
                 prefix,
                 interface.id.name.as_str(),
                 interface.id.span,
+                Some(interface.span),
                 source,
                 line_index,
             );
@@ -202,6 +214,7 @@ fn record_member(
                 prefix,
                 alias.id.name.as_str(),
                 alias.id.span,
+                Some(alias.span),
                 source,
                 line_index,
             );
@@ -214,6 +227,7 @@ fn record_member(
             members.push(NamespaceMemberRecord {
                 name: name.clone(),
                 span: span_of(line_index, source, id.span),
+                declaration_span: Some(span_of(line_index, source, namespace.span)),
             });
             record_members(namespace, &name, source, line_index, members);
         }
@@ -223,6 +237,7 @@ fn record_member(
                 prefix,
                 import.id.name.as_str(),
                 import.id.span,
+                Some(import.span),
                 source,
                 line_index,
             );
@@ -235,18 +250,21 @@ fn push_member(
     prefix: &str,
     name: &str,
     span: oxc_span::Span,
+    declaration_span: Option<oxc_span::Span>,
     source: &str,
     line_index: &LineIndex,
 ) {
     members.push(NamespaceMemberRecord {
         name: join(prefix, name),
         span: span_of(line_index, source, span),
+        declaration_span: declaration_span.map(|span| span_of(line_index, source, span)),
     });
 }
 
 fn collect_binding_members(
     pattern: &BindingPattern<'_>,
     prefix: &str,
+    declaration_span: Option<oxc_span::Span>,
     source: &str,
     line_index: &LineIndex,
     members: &mut Vec<NamespaceMemberRecord>,
@@ -258,28 +276,36 @@ fn collect_binding_members(
                 prefix,
                 id.name.as_str(),
                 id.span,
+                declaration_span,
                 source,
                 line_index,
             );
         }
         BindingPatternKind::ObjectPattern(object) => {
             for property in &object.properties {
-                collect_binding_members(&property.value, prefix, source, line_index, members);
+                collect_binding_members(&property.value, prefix, None, source, line_index, members);
             }
             if let Some(rest) = &object.rest {
-                collect_binding_members(&rest.argument, prefix, source, line_index, members);
+                collect_binding_members(&rest.argument, prefix, None, source, line_index, members);
             }
         }
         BindingPatternKind::ArrayPattern(array) => {
             for element in array.elements.iter().flatten() {
-                collect_binding_members(element, prefix, source, line_index, members);
+                collect_binding_members(element, prefix, None, source, line_index, members);
             }
             if let Some(rest) = &array.rest {
-                collect_binding_members(&rest.argument, prefix, source, line_index, members);
+                collect_binding_members(&rest.argument, prefix, None, source, line_index, members);
             }
         }
         BindingPatternKind::AssignmentPattern(assignment) => {
-            collect_binding_members(&assignment.left, prefix, source, line_index, members);
+            collect_binding_members(
+                &assignment.left,
+                prefix,
+                declaration_span,
+                source,
+                line_index,
+                members,
+            );
         }
     }
 }

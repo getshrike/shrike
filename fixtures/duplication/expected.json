@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "1.0",
+  "command": "dupes",
+  "scenarios": [
+    {
+      "id": "boilerplate",
+      "expect": {
+        "groups": 0
+      }
+    },
+    {
+      "id": "exact",
+      "expect": {
+        "groups": 1,
+        "instances": 2,
+        "files": [
+          "a.ts",
+          "b.ts"
+        ]
+      }
+    },
+    {
+      "id": "family",
+      "expect": {
+        "groupsAtLeast": 2,
+        "families": 1
+      }
+    },
+    {
+      "id": "generated",
+      "expect": {
+        "groups": 0,
+        "diagnostics": [
+          "generated_file"
+        ]
+      }
+    },
+    {
+      "id": "jsx",
+      "expect": {
+        "groups": 1,
+        "instances": 2
+      }
+    },
+    {
+      "id": "literals",
+      "expect": {
+        "groups": 1,
+        "instances": 2
+      }
+    },
+    {
+      "id": "near",
+      "expect": {
+        "groups": 1,
+        "instances": 2
+      }
+    },
+    {
+      "id": "public-api",
+      "expect": {
+        "groups": 1,
+        "instances": 2,
+        "files": [
+          "src/dead.ts",
+          "src/public.ts"
+        ]
+      }
+    },
+    {
+      "id": "regex",
+      "expect": {
+        "groups": 1,
+        "instances": 2
+      }
+    },
+    {
+      "id": "renamed",
+      "expect": {
+        "groups": 1,
+        "instances": 2
+      }
+    },
+    {
+      "id": "short",
+      "expect": {
+        "groups": 0
+      }
+    },
+    {
+      "id": "unparsed",
+      "expect": {
+        "groups": 0,
+        "diagnostics": [
+          "unparsed_file"
+        ]
+      }
+    }
+  ]
+}

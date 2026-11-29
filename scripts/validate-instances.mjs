@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULT_CONFIG, engineConfig } from "../packages/cli/src/config.ts";
+import { summarizeReceipts } from "../packages/receipts/src/summary.ts";
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const engineCandidates = [
@@ -27,15 +28,11 @@ let checked = 0;
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
 const schemas = new Map();
-for (const name of [
-  "cleanup-report",
-  "config",
-  "deletion-plan",
-  "delta",
-  "graph-snapshot",
-  "protocol",
-  "receipt",
-]) {
+const schemaNames = readdirSync(join(root, "schemas"))
+  .filter((name) => name.endsWith(".schema.json"))
+  .map((name) => name.slice(0, -".schema.json".length))
+  .sort();
+for (const name of schemaNames) {
   const path = join(root, "schemas", `${name}.schema.json`);
   const schema = JSON.parse(readFileSync(path, "utf8"));
   ajv.addSchema(schema);
@@ -82,7 +79,7 @@ function fixtureRoots(directory, depth = 0) {
 async function main() {
   // The CLI's own default config is the canonical config instance.
   validate("config", engineConfig(DEFAULT_CONFIG), "DEFAULT_CONFIG");
-  for (const name of ["current", "branch"]) {
+  for (const name of ["current", "branch", "candidates"]) {
     const report = JSON.parse(readFileSync(join(root, "fixtures", "report", `${name}.json`), "utf8"));
     validate("cleanup-report", report, `fixtures/report/${name}.json`);
   }
@@ -148,6 +145,82 @@ async function main() {
         validate("deletion-plan", plan.result, "deletion plan result");
       }
     }
+  }
+
+  // Opt-in analysis commands emit their own schemas.
+  const analysisRoot = "fixtures/delta/removed-caller/head";
+  const analyses = [
+    ["dupes", { root: analysisRoot, config: {}, options: { minTokens: 10, minLines: 1 } }, "duplication"],
+    ["health", { root: analysisRoot, config: {} }, "health"],
+    ["arch", { root: analysisRoot, config: {} }, "architecture"],
+    ["flags", { root: analysisRoot, config: {} }, "flags"],
+    ["style", { root: analysisRoot, config: {} }, "styling"],
+    ["security", { root: analysisRoot, config: {} }, "security"],
+  ];
+  for (const [command, payload, schema] of analyses) {
+    const line = request("req_schema", command, payload);
+    validate("protocol", JSON.parse(line), `${command} request envelope`);
+    const response = run(line);
+    validate("protocol", response, `${command} response envelope`);
+    if (response.ok) validate(schema, response.result, `${command} result`);
+    else failures.push(`${command}: engine error ${response.error?.code}`);
+  }
+
+  // Host-only analysis reports are not produced by the engine. Validate a
+  // minimal instance of each so a broken schema cannot pass the gate, and
+  // prove the negative self-test rejects a wrong discriminator.
+  const zeroHash = `sha256:${"0".repeat(64)}`;
+  const coverageSample = {
+    schemaVersion: "1.1",
+    inputHash: zeroHash,
+    format: "normalized",
+    records: [{ symbol: "src/a.ts#a", file: "src/a.ts", status: "unknown" }],
+    advisories: [],
+    files: [{ file: "src/a.ts", status: "unknown", symbols: 1, covered: 0 }],
+    summary: { files: 1, symbols: 1, covered: 0, uncovered: 0, partial: 0, unknown: 1 },
+  };
+  const mutationSample = {
+    schemaVersion: "1.0",
+    kind: "mutation",
+    target: "1 file",
+    inputHash: zeroHash,
+    testCommand: "node --test",
+    mutants: [{
+      id: "mut_1",
+      file: "src/a.ts",
+      span: { start: 0, end: 1, line: 1, column: 1 },
+      mutator: "logical-not",
+      original: "a",
+      replacement: "!a",
+      status: "killed",
+    }],
+    summary: {
+      total: 1, killed: 1, survived: 0, timeout: 0, skipped: 0, error: 0,
+      scoreBasisPoints: 10000,
+    },
+    diagnostics: [],
+  };
+  const similarSample = {
+    schemaVersion: "1.0",
+    kind: "similar",
+    model: "pinned-model",
+    threshold: 0.8,
+    inputHash: zeroHash,
+    candidates: [{
+      a: "src/a.ts#a",
+      b: "src/b.ts#b",
+      score: 0.9,
+      disclaimer: "review aid, not proof",
+    }],
+    diagnostics: [],
+  };
+  validate("coverage", coverageSample, "coverage sample");
+  validate("mutation", mutationSample, "mutation sample");
+  validate("similar", similarSample, "similar sample");
+  validate("receipt-summary", summarizeReceipts([]), "empty receipt summary");
+  checked += 1;
+  if (validator("similar")({ ...similarSample, kind: "duplication" })) {
+    failures.push("negative self-test: wrong similar kind was accepted");
   }
 
   // Receipt fixtures and any locally generated receipts must be instances.

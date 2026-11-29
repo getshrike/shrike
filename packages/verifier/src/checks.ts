@@ -94,8 +94,14 @@ export function readPackageScripts(root: string): Record<string, string> {
   return {};
 }
 
-/** Detect the package manager from `packageManager` or lockfiles. */
-export function detectPackageManager(root: string): PackageManager {
+/**
+ * Detect the package manager from `packageManager` or lockfiles.
+ *
+ * Returns `null` when the repository declares neither. Callers that only need a
+ * label for a receipt can use `detectPackageManager`, which keeps the historic
+ * fallback; destructive callers must treat `null` as a refusal.
+ */
+export function detectPackageManagerOrNull(root: string): PackageManager | null {
   const packageJsonPath = join(root, "package.json");
   if (existsSync(packageJsonPath)) {
     try {
@@ -122,7 +128,12 @@ export function detectPackageManager(root: string): PackageManager {
   if (existsSync(join(root, "bun.lockb")) || existsSync(join(root, "bun.lock"))) {
     return "bun";
   }
-  return "pnpm";
+  return null;
+}
+
+/** Detect the package manager, defaulting to pnpm for non-destructive labels. */
+export function detectPackageManager(root: string): PackageManager {
+  return detectPackageManagerOrNull(root) ?? "pnpm";
 }
 
 function managerCommand(manager: PackageManager, script: string): string {

@@ -3,13 +3,13 @@ use std::sync::Arc;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use rayon::prelude::*;
-use shrike_core::ids::module_symbol_key;
+use shrike_core::module_symbol_key;
 use shrike_core::{Diagnostic, Span, normalize_relative};
 use shrike_syntax::{DynamicKind, DynamicRecord, DynamicSpecifier, FileSummary, ParseStatus};
 
 use super::Builder;
+use crate::builder::support::{edge, parent_dir};
 use crate::types::{EdgeRecord, ModuleRecord, UnknownRecord};
-use crate::util::{edge, parent_dir};
 
 /// Per-file output of import resolution. Files are processed in parallel and
 /// appended in file order, so the resulting snapshot matches the sequential
@@ -388,6 +388,7 @@ impl<'a> Builder<'a> {
                     shrike_syntax::UnknownScope::Repo => "repo".to_string(),
                     shrike_syntax::UnknownScope::Package(_) => "package".to_string(),
                     shrike_syntax::UnknownScope::Module(_) => "module".to_string(),
+                    shrike_syntax::UnknownScope::File => "file".to_string(),
                 },
                 package: self.package_of.get(&summary.path).cloned(),
                 file: summary.path.clone(),

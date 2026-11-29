@@ -143,6 +143,7 @@ most to least precise:
 | `import.meta.glob`, `require.context` | glob / directory | all matched modules' exports live; excludes honored |
 | literal namespace member reads, destructuring, `.then` callbacks | export names | narrow to the actually accessed names |
 | static worker / worklet URL | module | live module edge |
+| `eval` / `new Function` | file | every symbol in the file is live |
 | computed access or non-literal dynamic import | package → repo | widen; repo scope blocks deletion |
 
 A pattern that cannot be placed resolves to repo scope rather than guessing.
@@ -274,7 +275,45 @@ from a SHA-256 hash of the canonical receipt, excluding `createdAt`, `id`, and
 before it reaches the receipt. See
 [`schemas/receipt.schema.json`](../schemas/receipt.schema.json).
 
-## 10. Build-graph evidence
+## 10. Cleanup candidates and deletion coverage
+
+Every analysis that can lead to a cleanup decision projects into one candidate
+record: stable ID, kind, subject, confidence, supporting evidence, gaps, action,
+impact, risk, and verification plan. Confidence is derived from evidence, not
+from a score: `proven` requires complete supporting evidence and no material
+gap, `strong` and `probable` add named gaps, and `blocked` means an unknown
+edge, contradiction, or policy prevents deletion. A new analysis can add
+evidence or suppress a candidate; it cannot authorize a deletion by itself.
+
+The projection covers more than reachability. An unused dependency becomes
+`remove-dependency`; a one-sided dependency becomes `misplaced-dependency` with
+the `move-dependency` action, which changes the manifest section without
+removing the package. `--with flags` turns a literal-constant guard with an
+exact span into `stale-flag`/`remove-flag-branch`, while a dynamic or unproven
+flag stays `blocked` with a `flag-unproven` gap. A literal test needs no flag
+analysis: the parser records `if (false)` without an alternate and the alternate
+of `if (true)` as `dead-branch`/`remove-branch` with an exact removal span. A
+literal test that would require rewriting a live branch is not reported.
+`shrike clean --branches` applies those spans in a worktree and verifies the
+result; a span that no longer matches the file is skipped, never applied. A
+base/head delta adds `guard-and-go`/`remove-guarded-code` for a symbol that was
+live in the base and is retained behind a new guard; it replaces the generic
+unused-export candidate for the same subject.
+
+After each batch, the verifier compares the patch with the planned spans:
+
+- `incomplete-deletion` when fewer than 95% of planned lines were removed.
+- `guard-and-go` when planned lines survive behind a new guard or fallback.
+- `out-of-scope-deletion` when the patch removes lines outside the plan.
+
+The receipt records `plannedLines`, `removedLines`, `retainedLines`,
+`addedLines`, `outOfScopeLines`, and the verdict. `requireRemovalAssertion`
+adds a generated after-state check that the removed declaration is absent.
+Coverage and type-aware evidence are optional: positive coverage blocks a
+candidate, absence is `unknown`, and a checker-confirmed live symbol blocks.
+The default analysis path loads neither package.
+
+## 11. Build-graph evidence
 
 Optional, never a hard dependency. `next analyze export` (Next.js 16.4+) emits
 Turbopack JSONL; the parser streams it into module, chunk, route, and
@@ -301,7 +340,7 @@ fallback matrix (including `--require-build-evidence`, which turns statuses
 other than `full` or `partial` into exit 4) is exercised by the build-graph
 fixtures.
 
-## 11. Determinism and caching
+## 12. Determinism and caching
 
 Determinism is enforced by sorting: files by normalized path, symbols by
 `(file, span start, kind, name)`, edges by `(source, target, kind, certainty)`,
@@ -314,7 +353,16 @@ and snapshot hashes use BLAKE3 (`blake3:`); receipt content hashes use SHA-256
 The snapshot cache key hashes the analysis version, snapshot schema, tool and
 protocol versions, config, resolver, and file hashes. **Any change to analysis output must bump `ANALYSIS_VERSION` in
 `crates/shrike-engine/src/cache.rs`**, otherwise a stale snapshot can survive.
-See [testing.md](testing.md) for the determinism gate and cache troubleshooting.
+
+Opt-in analyses are cached separately under
+`.shrike/cache/analyses/<analysis>/<hash>.json`. The key covers the cache
+layout version, the analysis name and its own `*_ANALYSIS_VERSION`, the input
+graph hash, and the serialized options. A missing or corrupt entry recomputes
+and never changes the answer. Change a detector's rules and bump its crate
+version, not `ANALYSIS_VERSION`, unless the snapshot itself changed.
+
+See [testing.md](testing.md) for the determinism gate and cache
+troubleshooting.
 
 ## Worked example: removed caller
 
