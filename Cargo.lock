@@ -744,6 +744,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "shrike-arch"
+version = "1.1.0"
+dependencies = [
+ "globset",
+ "serde",
+ "serde_json",
+ "shrike-core",
+ "shrike-graph",
+]
+
+[[package]]
+name = "shrike-clones"
+version = "1.1.0"
+dependencies = [
+ "blake3",
+ "rayon",
+ "serde",
+ "serde_json",
+ "shrike-core",
+]
+
+[[package]]
 name = "shrike-core"
 version = "1.1.0"
 dependencies = [
@@ -752,6 +774,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "shrike-css"
+version = "1.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shrike-core",
 ]
 
 [[package]]
@@ -773,13 +804,19 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "shrike-arch",
+ "shrike-clones",
  "shrike-core",
+ "shrike-css",
  "shrike-delta",
  "shrike-evidence",
+ "shrike-flags",
  "shrike-graph",
+ "shrike-health",
  "shrike-plan",
  "shrike-protocol",
  "shrike-resolve",
+ "shrike-security",
  "shrike-syntax",
  "tempfile",
 ]
@@ -793,6 +830,15 @@ dependencies = [
  "shrike-core",
  "shrike-graph",
  "shrike-syntax",
+]
+
+[[package]]
+name = "shrike-flags"
+version = "1.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shrike-core",
 ]
 
 [[package]]
@@ -814,6 +860,21 @@ dependencies = [
  "shrike-resolve",
  "shrike-syntax",
  "tempfile",
+]
+
+[[package]]
+name = "shrike-health"
+version = "1.1.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_parser",
+ "oxc_span",
+ "oxc_syntax",
+ "serde",
+ "serde_json",
+ "shrike-core",
 ]
 
 [[package]]
@@ -846,6 +907,15 @@ dependencies = [
  "serde_json",
  "shrike-core",
  "tempfile",
+]
+
+[[package]]
+name = "shrike-security"
+version = "1.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shrike-core",
 ]
 
 [[package]]

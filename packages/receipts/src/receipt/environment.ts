@@ -1,3 +1,4 @@
+import { SHRIKE_VERSION } from "@shrike/protocol";
 import { redactCommand, type RedactOptions } from "../redact.ts";
 import type { ReceiptCheck, ReceiptEnvironment } from "../types.ts";
 
@@ -11,7 +12,7 @@ export function captureEnvironment(options: {
     platform: process.platform,
     os: process.platform,
     arch: process.arch,
-    shrike: "1.0.0",
+    shrike: SHRIKE_VERSION,
   };
 }
 
@@ -36,7 +37,13 @@ export function toReceiptChecks(
       name: check.name,
       command: redactCommand(check.command, redact),
       status: check.status as ReceiptCheck["status"],
-      baselineStatus: (check.baselineStatus ?? "unknown") as ReceiptCheck["baselineStatus"],
+      // A check that did not run before the change has no baseline. The
+      // receipt schema calls that `unknown`; `missing` is an internal state.
+      baselineStatus: (
+        check.baselineStatus === "missing" || check.baselineStatus === undefined
+          ? "unknown"
+          : check.baselineStatus
+      ) as ReceiptCheck["baselineStatus"],
       durationMs: Math.max(0, Math.round(check.durationMs)),
       reruns: Math.max(0, Math.trunc(check.reruns)),
     };

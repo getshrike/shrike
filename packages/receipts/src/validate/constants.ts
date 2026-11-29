@@ -41,4 +41,4 @@ export const HASH = /^sha256:[0-9a-f]{64}$/;
 export const GRAPH_HASH = /^(?:sha256|blake3):[0-9a-f]{64}$/;
 export const RECEIPT_ID = /^rcpt_[A-Za-z0-9]{8,64}$/;
 export const BATCH_ID = /^batch_[A-Za-z0-9_-]+$/;
-export const SYMBOL = /^[^#]+#[^#]+$/;
+export const SYMBOL = /^[^#]+#.+$/;
