@@ -4,6 +4,38 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] — 2026-11-29
+
+The cleanup-engine release: one candidate model for every finding, verified
+deletion actions, and opt-in structural analyses for JavaScript/TypeScript
+projects.
+
+### Added
+
+- A unified cleanup candidate model with content-addressed IDs, evidence, gaps,
+  impact, risk, and verification plans; cleanup-report and receipt schema 1.1.
+- Opt-in analyses: duplication, health, architecture, flags, styling, security,
+  coverage, type-aware confirmation, similarity, and mutation.
+- Verified cleanup actions for dependencies, members, CSS, flags, dead branches,
+  string surfaces, and reviewed duplicate merges, with deletion coverage and
+  revert-on-failure receipts.
+- Guard-and-Go detection, session cleanup briefs, baselines, suppressions,
+  bounded MCP tools, LSP code actions, viz, plugin validation, config migration,
+  reporters, badge/dashboard, and a cleanup benchmark.
+- Contributor conventions in docs/code-patterns.md.
+
+### Changed
+
+- report/scan/plan accept --cleanup and --with; scan supports --watch.
+- Receipts carry deletion coverage, evidence, gaps, and removal assertions.
+- Workspace crate versions, protocol constants, and manifests are updated together.
+
+### Fixed
+
+- Deterministic code-point ordering and root-relative content hashes.
+- No wall-clock durations in mutation artifacts or persisted baselines.
+- Similarity cache reads are validated; dead-branch spans are rechecked before edits.
+
 ## [1.1.0] — 2026-11-27
 
 The agent-first cleanup release: dead-weight reporting, verified `clean` and
@@ -167,6 +199,7 @@ gates and release steps are recorded in [`docs/release.md`](docs/release.md).
 - The Windows arm64 target and a standalone single-binary distribution are
   post-1.0; `win32-x64` is the only Windows platform package.
 
+[1.2.0]: https://github.com/getshrike/shrike/releases/tag/v1.2.0
 [1.1.0]: https://github.com/getshrike/shrike/releases/tag/v1.1.0
 [1.0.1]: https://github.com/getshrike/shrike/releases/tag/v1.0.1
 [1.0.0]: https://github.com/getshrike/shrike/releases/tag/v1.0.0
