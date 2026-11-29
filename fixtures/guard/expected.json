@@ -1,0 +1,38 @@
+{
+  "schemaVersion": "1.0",
+  "command": "guard",
+  "scenarios": [
+    {
+      "id": "feature-flag",
+      "expect": {
+        "findings": [],
+        "summary": {
+          "findings": 0,
+          "suppressed": 1
+        }
+      }
+    },
+    {
+      "id": "guard-and-go",
+      "expect": {
+        "findings": [
+          {
+            "symbol": "lib/format.ts#oldPath",
+            "file": "lib/format.ts",
+            "headGuard": "if (false) {",
+            "retainedLines": 5,
+            "baseWitness": [
+              "app/page.tsx#__module__",
+              "lib/format.ts#caller",
+              "lib/format.ts#oldPath"
+            ]
+          }
+        ],
+        "summary": {
+          "findings": 1,
+          "suppressed": 0
+        }
+      }
+    }
+  ]
+}

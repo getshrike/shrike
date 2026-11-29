@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "1.0",
+  "id": "fixture-duplicates",
+  "title": "Two live modules with a shared clone family",
+  "kind": "duplicate",
+  "repo": {
+    "local": true,
+    "path": "repo"
+  },
+  "scope": [
+    "src/**"
+  ],
+  "expected": [
+    {
+      "unit": "clone:src/duplicate-a.ts:1-7:src/duplicate-b.ts:1-7"
+    }
+  ],
+  "protect": [
+    {
+      "unit": "file:src/index.ts"
+    },
+    {
+      "unit": "symbol:src/duplicate-a.ts#formatRecord"
+    },
+    {
+      "unit": "symbol:src/duplicate-b.ts#formatEntry"
+    }
+  ]
+}

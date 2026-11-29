@@ -6,6 +6,8 @@
  * and never introduces a deletion candidate of its own.
  */
 
+import type { CleanupCandidate, EvidenceGap } from "@shrike/protocol";
+
 export type ReportMode = "current" | "branch";
 export type ReportClassification = "branch-orphan" | "never-used" | "advisory";
 export type ReportItemKind = "symbol" | "file" | "dependency";
@@ -137,7 +139,7 @@ export interface ReportHead {
 }
 
 export interface CleanupReport {
-  schemaVersion: "1.0";
+  schemaVersion: "1.0" | "1.1";
   mode: ReportMode;
   base: ReportBase | null;
   head: ReportHead;
@@ -147,4 +149,13 @@ export interface CleanupReport {
   protected: ProtectedItem[];
   dependencies: CleanupDependency[];
   diagnostics: ReportDiagnostics;
+  /** Unified cleanup candidates (schema 1.1, opt-in via `--cleanup`). */
+  candidates?: CleanupCandidate[];
+  evidenceSummary?: { kind: string; count: number }[];
+  gaps?: (EvidenceGap & { candidate: string; subject: string })[];
+  actions?: { action: string; count: number }[];
+  /** Host-side baseline filtering (schema 1.1). */
+  baseline?: { path: string; hidden: number };
+  /** Host-side suppression state (schema 1.1). */
+  suppressions?: { total: number; matched: number; stale: number; missingReason: number };
 }

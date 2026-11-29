@@ -1,0 +1,5 @@
+{
+  "name": "coverage-fixture",
+  "private": true,
+  "main": "src/a.ts"
+}

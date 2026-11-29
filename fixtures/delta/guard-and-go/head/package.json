@@ -1,0 +1,8 @@
+{
+  "name": "guard-and-go-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "next": "^16.0.0"
+  }
+}

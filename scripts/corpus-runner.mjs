@@ -13,10 +13,10 @@
  * Build evidence may only add liveness, so the second run must keep the case
  * green and must report how many candidates the evidence suppressed.
  */
-import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { engineRequest } from "./lib/engine.mjs";
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const engine = process.env.SHRIKE_ENGINE ?? join(root, "target", "debug", "shrike-engine");
@@ -31,24 +31,7 @@ const manifest = JSON.parse(readFileSync(join(corpus, "manifest.json"), "utf8"))
 const cacheRoot = mkdtempSync(join(tmpdir(), "shrike-corpus-"));
 
 function request(command, payload) {
-  return new Promise((resolveRequest, reject) => {
-    const child = spawn(engine, [], { stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      const line = stdout.split("\n").find((value) => value.trim());
-      if (!line) return reject(new Error(`engine exit ${code}: ${stderr.trim()}`));
-      const response = JSON.parse(line);
-      if (!response.ok) return reject(new Error(`${response.error.code}: ${response.error.message}`));
-      resolveRequest(response.result);
-    });
-    child.stdin.end(`${JSON.stringify({ protocolVersion: "1.0", id: "corpus", command, payload })}\n`);
-  });
+  return engineRequest(engine, command, payload);
 }
 
 const failures = [];

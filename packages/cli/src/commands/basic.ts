@@ -1,21 +1,24 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
+import { analysisSelection } from "../cleanup.ts";
 import { loadConfig, engineConfig, cacheDirectory } from "../config.ts";
 import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts";
 import { formatCount, writeHuman, writeJson } from "../output.ts";
 import { RecoveryError, restoreRecoverySnapshot } from "../recovery.ts";
+import { SafePathError } from "../safe-path.ts";
 import { VERSION, PROTOCOL_VERSION } from "../version.ts";
 import { loadBuildEvidence } from "../build.ts";
-import { readReceipt, listReceipts } from "@shrike/receipts";
+import { readReceipt, listReceipts, receiptsDir, summarizeReceipts } from "@shrike/receipts";
 import { analyze, analyzePair, toReceiptBuild } from "../session.ts";
 import { storePlan } from "../plan-store.ts";
 import { renderDelta, renderPlan } from "../render.ts";
-import type { BuildJoinResult, Plan, Snapshot } from "../cli-types.ts";
+import type { BuildJoinResult, GuardReport, Plan, Snapshot } from "../cli-types.ts";
 
 export function versionCommand(args: ParsedArgs): number {
+  rejectUnknownFlags(args, ["json", "help"]);
   const value = { name: "shrike", version: VERSION, protocolVersion: PROTOCOL_VERSION, engine: "rust" };
   if (booleanFlag(args, "json")) writeJson(value);
   else writeHuman(`shrike ${VERSION} (protocol ${PROTOCOL_VERSION})`);
@@ -23,6 +26,7 @@ export function versionCommand(args: ParsedArgs): number {
 }
 
 export function initCommand(root: string, args: ParsedArgs): number {
+  rejectUnknownFlags(args, ["json", "help", "force"]);
   const force = booleanFlag(args, "force");
   const path = join(root, "shrike.config.ts");
   if (existsSync(path) && !force) throw new UsageError("shrike.config.ts already exists; pass --force to replace it");
@@ -59,17 +63,73 @@ export async function deltaCommand(root: string, args: ParsedArgs): Promise<numb
   args.values.delete("fail-on");
   const pair = await analyzePair(root, args);
   try {
-    if (booleanFlag(args, "json")) writeJson(pair.delta);
-    else renderDelta(pair.delta);
+    const { addedSuppressionWarnings, parseSuppressions, symbolLineMap } =
+      await import("../suppressions.ts");
+    const baseSuppressions = parseSuppressions(
+      pair.baseDirectory,
+      pair.base.files.map((file) => file.path),
+    );
+    const headSuppressions = parseSuppressions(
+      root,
+      pair.head.files.map((file) => file.path),
+    );
+    const warnings = addedSuppressionWarnings(
+      baseSuppressions,
+      headSuppressions,
+      pair.delta.newlyDead,
+      pair.delta.newlyDeadFiles,
+      symbolLineMap(pair.head.symbols),
+    );
+    const delta = warnings.length > 0
+      ? { ...pair.delta, diagnostics: [...pair.delta.diagnostics, ...warnings] }
+      : pair.delta;
+    if (booleanFlag(args, "json")) writeJson(delta);
+    else renderDelta(delta);
     if (failOn === "never") return ExitCode.OK;
     return pair.delta.newlyDead.length > 0 || pair.delta.newlyDeadFiles.length > 0
       ? ExitCode.FINDINGS : ExitCode.OK;
   } finally { pair.cleanup(); }
 }
 export async function planCommand(root: string, args: ParsedArgs): Promise<number> {
-  const pair = await analyzePair(root, args);
+  const analysis = analysisSelection(args);
+  const cleanupRequested = booleanFlag(args, "cleanup") || analysis !== undefined;
+  const pair = await analyzePair(root, args, {
+    extraFlags: ["cleanup", "with", "tests", "routes", "build"],
+  });
   try {
     const config = await loadConfig(root);
+    if (cleanupRequested) {
+      const { projectCleanupForRoot, guardCandidates } = await import("../cleanup.ts");
+      const { buildCleanupPlan, renderCleanupPlan } = await import("../cleanup-plan.ts");
+      const guard = await requestEngine<GuardReport>("guard", {
+        baseRoot: pair.baseDirectory,
+        headRoot: root,
+        baseSnapshot: pair.base,
+        headSnapshot: pair.head,
+      });
+      const { projection, suppressions } = await projectCleanupForRoot(
+        root,
+        pair.head,
+        config,
+        analysis,
+        stringFlag(args, "build"),
+        guardCandidates(guard.findings),
+      );
+      const plan = buildCleanupPlan(projection);
+      mkdirSync(join(root, ".shrike"), { recursive: true });
+      writeFileSync(
+        join(root, ".shrike", "last-cleanup-plan.json"),
+        `${JSON.stringify({ ...plan, ...(suppressions ? { suppressions } : {}) }, null, 2)}\n`,
+      );
+      if (booleanFlag(args, "json")) {
+        writeJson({ ...plan, ...(suppressions ? { suppressions } : {}) });
+      } else {
+        writeHuman(renderCleanupPlan(plan));
+      }
+      return plan.totals.actionable > 0 || plan.totals.blocked > 0
+        ? ExitCode.FINDINGS
+        : ExitCode.OK;
+    }
     const plan = await requestEngine<Plan>("plan", { snapshot: pair.head, delta: pair.delta, config: engineConfig(config) });
     mkdirSync(join(root, ".shrike"), { recursive: true });
     writeFileSync(join(root, ".shrike", "last-plan.json"), `${JSON.stringify(plan, null, 2)}\n`);
@@ -80,7 +140,37 @@ export async function planCommand(root: string, args: ParsedArgs): Promise<numbe
   } finally { pair.cleanup(); }
 }
 export function receiptCommand(root: string, args: ParsedArgs): number {
+  rejectUnknownFlags(args, ["json", "help", "summary"]);
   const id = args.positionals[0];
+  if (booleanFlag(args, "summary")) {
+    if (id) throw new UsageError("receipt --summary does not take a receipt id");
+    const directory = receiptsDir(root);
+    const summary = summarizeReceipts(
+      listReceipts(root).map((name) => readReceipt(join(directory, name))),
+    );
+    if (booleanFlag(args, "json")) {
+      writeJson(summary);
+    } else {
+      const { cleanupVelocity } = summary;
+      writeHuman(
+        `Receipts: ${formatCount(summary.receipts, "receipt")} ` +
+          `(${summary.verified} verified, ${summary.flaky} flaky, ` +
+          `${summary.rejected} rejected, ${summary.other} other)`,
+      );
+      writeHuman(
+        `Removed: ${formatCount(summary.linesRemoved, "line")}, ` +
+          `${formatCount(summary.symbolsRemoved, "symbol")}, ` +
+          `${formatCount(summary.filesRemoved, "file")}`,
+      );
+      writeHuman(
+        `Cleanup velocity: ${cleanupVelocity.linesPerVerifiedBatch} lines/batch, ` +
+          `${cleanupVelocity.symbolsPerVerifiedBatch} symbols/batch, ` +
+          `${cleanupVelocity.filesPerVerifiedBatch} files/batch ` +
+          `over ${formatCount(cleanupVelocity.verifiedBatches, "verified batch", "verified batches")}`,
+      );
+    }
+    return ExitCode.OK;
+  }
   if (!id) {
     const receipts = listReceipts(root);
     if (booleanFlag(args, "json")) writeJson({ receipts });
@@ -97,6 +187,7 @@ export function receiptCommand(root: string, args: ParsedArgs): number {
 }
 
 export function recoverCommand(root: string, args: ParsedArgs): number {
+  rejectUnknownFlags(args, ["json", "help"]);
   const input = args.positionals[0];
   if (!input) throw new UsageError("recover requires a recovery snapshot path");
   try {
@@ -108,14 +199,16 @@ export function recoverCommand(root: string, args: ParsedArgs): number {
     }
     return ExitCode.OK;
   } catch (error) {
-    if (error instanceof RecoveryError) {
-      throw new RevertFailedError(error.message, error.snapshotPath ?? input);
+    if (error instanceof SafePathError) {
+      const snapshot = error instanceof RecoveryError ? error.snapshotPath : null;
+      throw new RevertFailedError(error.message, snapshot ?? input);
     }
     throw error;
   }
 }
 
 export async function proofCommand(root: string, args: ParsedArgs): Promise<number> {
+  rejectUnknownFlags(args, ["json", "help"]);
   const symbol = args.positionals[0];
   if (!symbol) throw new UsageError("proof requires a symbol key (path#Name)");
   const config = await loadConfig(root);
@@ -173,12 +266,13 @@ export async function evidenceCommand(root: string, args: ParsedArgs): Promise<n
   return ExitCode.OK;
 }
 export async function cacheCommand(root: string, args: ParsedArgs): Promise<number> {
+  rejectUnknownFlags(args, ["json", "help"]);
   const action = args.positionals[0];
   const config = await loadConfig(root);
   const cacheDir = cacheDirectory(root, config);
   if (action === "clean") {
     rmSync(cacheDir, { recursive: true, force: true });
-    if (booleanFlag(args, "json")) writeJson({ cleaned: cacheDir });
+    if (booleanFlag(args, "json")) writeJson({ cleaned: relative(root, cacheDir) });
     else writeHuman("Cache cleaned.");
     return ExitCode.OK;
   }
@@ -196,7 +290,7 @@ export async function cacheCommand(root: string, args: ParsedArgs): Promise<numb
         broken.push(name);
       }
     }
-    const result = { path: cacheDir, entries: entries.length, broken };
+    const result = { path: relative(root, cacheDir), entries: entries.length, broken };
     if (booleanFlag(args, "json")) writeJson(result);
     else writeHuman(entries.length === 0 ? "Cache is empty." : `Cache: ${entries.length} snapshot(s), ${broken.length} broken.`);
     return broken.length === 0 ? ExitCode.OK : ExitCode.FINDINGS;

@@ -43,8 +43,92 @@ export interface PrConfig {
   title: string;
 }
 
+export interface DuplicationConfig {
+  enabled: boolean;
+  mode: "strict" | "mild" | "weak";
+  near: boolean;
+  minLines: number;
+  minTokens: number;
+  maxGroups: number;
+}
+
+export interface HealthConfig {
+  enabled: boolean;
+  complexityThreshold: number;
+  crapThreshold: number;
+  hotspots: boolean;
+}
+
+export interface ZoneRule {
+  name: string;
+  include: string[];
+  allow: string[];
+  deny: string[];
+}
+
+export interface PolicyRule {
+  name: string;
+  include: string[];
+  denyImports: string[];
+}
+
+export interface ArchitectureConfig {
+  enabled: boolean;
+  preset: "layered" | "hexagonal" | "feature-sliced" | "deep-modules" | null;
+  zones: ZoneRule[];
+  policies: PolicyRule[];
+}
+
+export interface StylingConfig {
+  enabled: boolean;
+  scope: "module" | "global";
+}
+
+export interface FlagsConfig {
+  enabled: boolean;
+  providers: string[];
+  maxAgeDays: number | null;
+}
+
+export interface CoverageConfig {
+  runtime: string | null;
+  tests: string | null;
+}
+
+export interface TypeAwareConfig {
+  enabled: boolean;
+  tsconfig: string | null;
+  timeoutMs: number;
+}
+
+export interface AnalysisConfig {
+  duplication: DuplicationConfig;
+  health: HealthConfig;
+  architecture: ArchitectureConfig;
+  styling: StylingConfig;
+  flags: FlagsConfig;
+  coverage: CoverageConfig;
+  typeAware: TypeAwareConfig;
+}
+
+export interface CleanupConfig {
+  includeKinds: string[];
+  excludeKinds: string[];
+  confidenceThreshold: "proven" | "strong" | "probable";
+  requireRemovalAssertion: boolean;
+  guardAndGo: boolean;
+  sessionCleanup: boolean;
+  contextCost: boolean;
+}
+
+export interface SuppressionConfig {
+  enabled: boolean;
+  requireReason: boolean;
+  baseline: string | null;
+}
+
 export interface ShrikeConfig {
-  schemaVersion: "1.0";
+  schemaVersion: "1.0" | "1.1";
   include: string[];
   ignore: string[];
   tsconfig: string | null;
@@ -81,10 +165,13 @@ export interface ShrikeConfig {
   pr: PrConfig;
   verification: VerificationConfig;
   build: BuildConfig;
+  analysis: AnalysisConfig;
+  cleanup: CleanupConfig;
+  suppressions: SuppressionConfig;
 }
 
 export const DEFAULT_CONFIG: ShrikeConfig = {
-  schemaVersion: "1.0",
+  schemaVersion: "1.1",
   include: [
     "**/*.ts",
     "**/*.tsx",
@@ -134,6 +221,60 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
     snapshot: ".next/analyze.jsonl",
     requireEvidence: false,
   },
+  analysis: {
+    duplication: {
+      enabled: false,
+      mode: "mild",
+      near: false,
+      minLines: 5,
+      minTokens: 50,
+      maxGroups: 1000,
+    },
+    health: {
+      enabled: false,
+      complexityThreshold: 20,
+      crapThreshold: 30,
+      hotspots: false,
+    },
+    architecture: {
+      enabled: false,
+      preset: null,
+      zones: [],
+      policies: [],
+    },
+    styling: {
+      enabled: false,
+      scope: "module",
+    },
+    flags: {
+      enabled: false,
+      providers: [],
+      maxAgeDays: null,
+    },
+    coverage: {
+      runtime: null,
+      tests: null,
+    },
+    typeAware: {
+      enabled: false,
+      tsconfig: null,
+      timeoutMs: 60000,
+    },
+  },
+  cleanup: {
+    includeKinds: [],
+    excludeKinds: [],
+    confidenceThreshold: "strong",
+    requireRemovalAssertion: false,
+    guardAndGo: true,
+    sessionCleanup: false,
+    contextCost: true,
+  },
+  suppressions: {
+    enabled: true,
+    requireReason: true,
+    baseline: null,
+  },
 };
 
 const CONFIG_FILES = ["shrike.config.ts", "shrike.config.js", "shrike.config.mjs", "shrike.config.json"];
@@ -147,14 +288,26 @@ export function findConfigPath(root: string): string | null {
 }
 
 export function mergeConfig(input: Partial<ShrikeConfig> = {}): ShrikeConfig {
+  const analysis = input.analysis ?? DEFAULT_CONFIG.analysis;
   return {
     ...DEFAULT_CONFIG,
     ...input,
-    schemaVersion: "1.0",
+    schemaVersion: input.schemaVersion ?? DEFAULT_CONFIG.schemaVersion,
     batchPolicy: { ...DEFAULT_CONFIG.batchPolicy, ...(input.batchPolicy ?? {}) },
     pr: { ...DEFAULT_CONFIG.pr, ...(input.pr ?? {}) },
     verification: { ...DEFAULT_CONFIG.verification, ...(input.verification ?? {}) },
     build: { ...DEFAULT_CONFIG.build, ...(input.build ?? {}) },
+    analysis: {
+      duplication: { ...DEFAULT_CONFIG.analysis.duplication, ...(analysis.duplication ?? {}) },
+      health: { ...DEFAULT_CONFIG.analysis.health, ...(analysis.health ?? {}) },
+      architecture: { ...DEFAULT_CONFIG.analysis.architecture, ...(analysis.architecture ?? {}) },
+      styling: { ...DEFAULT_CONFIG.analysis.styling, ...(analysis.styling ?? {}) },
+      flags: { ...DEFAULT_CONFIG.analysis.flags, ...(analysis.flags ?? {}) },
+      coverage: { ...DEFAULT_CONFIG.analysis.coverage, ...(analysis.coverage ?? {}) },
+      typeAware: { ...DEFAULT_CONFIG.analysis.typeAware, ...(analysis.typeAware ?? {}) },
+    },
+    cleanup: { ...DEFAULT_CONFIG.cleanup, ...(input.cleanup ?? {}) },
+    suppressions: { ...DEFAULT_CONFIG.suppressions, ...(input.suppressions ?? {}) },
     include: input.include ?? DEFAULT_CONFIG.include,
     ignore: input.ignore ?? DEFAULT_CONFIG.ignore,
     checks: input.checks ?? DEFAULT_CONFIG.checks,

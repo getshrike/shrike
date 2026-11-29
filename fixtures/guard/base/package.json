@@ -1,0 +1,5 @@
+{
+  "name": "guard-fixture",
+  "private": true,
+  "main": "app/page.tsx"
+}

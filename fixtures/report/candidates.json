@@ -1,0 +1,304 @@
+{
+  "schemaVersion": "1.1",
+  "mode": "current",
+  "base": null,
+  "head": {
+    "commit": "e30c4b68184354e1213bd67ecb5cd9e89761c715",
+    "dirty": true,
+    "graphHash": "blake3:0189f1c2409999cf48fba76aaa2cf0180e49915dd4784af266d2208c09dbb225"
+  },
+  "summary": {
+    "analyzedFiles": 2,
+    "analyzedLines": 17,
+    "removableFiles": 2,
+    "removableSymbols": 2,
+    "removableExports": 2,
+    "removableLines": 17,
+    "deadWeightBasisPoints": 10000,
+    "unusedDependencies": 0,
+    "protectedItems": 0,
+    "uncountedRemovableSymbols": 0,
+    "diagnostics": {
+      "total": 0,
+      "actionable": 0,
+      "informational": 0
+    }
+  },
+  "groups": [
+    {
+      "directory": "src",
+      "removableLines": 17,
+      "removableSymbols": 2,
+      "removableFiles": 2,
+      "items": [
+        {
+          "id": "file:src/complex.ts",
+          "kind": "file",
+          "classification": "never-used",
+          "path": "src/complex.ts",
+          "lines": 13,
+          "reason": "whole-file",
+          "confidence": "certain"
+        },
+        {
+          "id": "file:src/simple.ts",
+          "kind": "file",
+          "classification": "never-used",
+          "path": "src/simple.ts",
+          "lines": 4,
+          "reason": "whole-file",
+          "confidence": "certain"
+        }
+      ]
+    }
+  ],
+  "protected": [],
+  "dependencies": [],
+  "diagnostics": {
+    "total": 0,
+    "actionable": 0,
+    "informational": 0,
+    "groups": []
+  },
+  "candidates": [
+    {
+      "id": "cand:280269933d2fddbd",
+      "kind": "unused-file",
+      "subject": "src/complex.ts",
+      "confidence": "proven",
+      "evidence": [
+        {
+          "kind": "reachability",
+          "status": "supports",
+          "source": "engine",
+          "coverage": "complete",
+          "detail": "no entry and no incoming edge from another file"
+        },
+        {
+          "kind": "file-analysis",
+          "status": "supports",
+          "source": "engine",
+          "coverage": "complete",
+          "detail": "13 lines, parse status Ok"
+        }
+      ],
+      "gaps": [],
+      "action": "delete-file",
+      "impact": {
+        "lines": 13,
+        "bytes": 0,
+        "symbols": 1,
+        "files": 1,
+        "dependencies": 0,
+        "contextTokens": 156,
+        "routes": 0
+      },
+      "risk": {
+        "publicApi": false,
+        "runtimeHot": false,
+        "testCoverage": "unknown",
+        "dynamic": false
+      },
+      "verification": {
+        "checks": [
+          "typecheck",
+          "lint",
+          "test"
+        ],
+        "tests": [],
+        "removalAssertion": false,
+        "requireEvidence": [
+          "reachability"
+        ],
+        "bisect": true
+      }
+    },
+    {
+      "id": "cand:bb879fc48b80fd4a",
+      "kind": "unused-export",
+      "subject": "src/complex.ts#classify",
+      "confidence": "proven",
+      "evidence": [
+        {
+          "kind": "reachability",
+          "status": "supports",
+          "source": "engine",
+          "coverage": "complete",
+          "detail": "no witness from any entry"
+        },
+        {
+          "kind": "graph",
+          "status": "supports",
+          "source": "engine",
+          "coverage": "complete",
+          "detail": "0 incoming edge(s)"
+        }
+      ],
+      "gaps": [],
+      "action": "delete-symbol",
+      "impact": {
+        "lines": 12,
+        "bytes": 0,
+        "symbols": 1,
+        "files": 1,
+        "dependencies": 0,
+        "contextTokens": 144,
+        "routes": 0
+      },
+      "risk": {
+        "publicApi": false,
+        "runtimeHot": false,
+        "testCoverage": "unknown",
+        "dynamic": false
+      },
+      "verification": {
+        "checks": [
+          "typecheck",
+          "lint",
+          "test"
+        ],
+        "tests": [],
+        "removalAssertion": false,
+        "requireEvidence": [
+          "reachability"
+        ],
+        "bisect": true
+      }
+    },
+    {
+      "id": "cand:7842a6de5000da23",
+      "kind": "unused-file",
+      "subject": "src/simple.ts",
+      "confidence": "proven",
+      "evidence": [
+        {
+          "kind": "reachability",
+          "status": "supports",
+          "source": "engine",
+          "coverage": "complete",
+          "detail": "no entry and no incoming edge from another file"
+        },
+        {
+          "kind": "file-analysis",
+          "status": "supports",
+          "source": "engine",
+          "coverage": "complete",
+          "detail": "4 lines, parse status Ok"
+        }
+      ],
+      "gaps": [],
+      "action": "delete-file",
+      "impact": {
+        "lines": 4,
+        "bytes": 0,
+        "symbols": 1,
+        "files": 1,
+        "dependencies": 0,
+        "contextTokens": 48,
+        "routes": 0
+      },
+      "risk": {
+        "publicApi": false,
+        "runtimeHot": false,
+        "testCoverage": "unknown",
+        "dynamic": false
+      },
+      "verification": {
+        "checks": [
+          "typecheck",
+          "lint",
+          "test"
+        ],
+        "tests": [],
+        "removalAssertion": false,
+        "requireEvidence": [
+          "reachability"
+        ],
+        "bisect": true
+      }
+    },
+    {
+      "id": "cand:42ce9ec26c9d39d4",
+      "kind": "unused-export",
+      "subject": "src/simple.ts#add",
+      "confidence": "proven",
+      "evidence": [
+        {
+          "kind": "reachability",
+          "status": "supports",
+          "source": "engine",
+          "coverage": "complete",
+          "detail": "no witness from any entry"
+        },
+        {
+          "kind": "graph",
+          "status": "supports",
+          "source": "engine",
+          "coverage": "complete",
+          "detail": "0 incoming edge(s)"
+        }
+      ],
+      "gaps": [],
+      "action": "delete-symbol",
+      "impact": {
+        "lines": 3,
+        "bytes": 0,
+        "symbols": 1,
+        "files": 1,
+        "dependencies": 0,
+        "contextTokens": 36,
+        "routes": 0
+      },
+      "risk": {
+        "publicApi": false,
+        "runtimeHot": false,
+        "testCoverage": "unknown",
+        "dynamic": false
+      },
+      "verification": {
+        "checks": [
+          "typecheck",
+          "lint",
+          "test"
+        ],
+        "tests": [],
+        "removalAssertion": false,
+        "requireEvidence": [
+          "reachability"
+        ],
+        "bisect": true
+      }
+    }
+  ],
+  "evidenceSummary": [
+    {
+      "kind": "file-analysis",
+      "count": 2
+    },
+    {
+      "kind": "graph",
+      "count": 2
+    },
+    {
+      "kind": "reachability",
+      "count": 4
+    }
+  ],
+  "gaps": [],
+  "actions": [
+    {
+      "action": "delete-file",
+      "count": 2
+    },
+    {
+      "action": "delete-symbol",
+      "count": 2
+    }
+  ],
+  "suppressions": {
+    "total": 0,
+    "matched": 0,
+    "stale": 0,
+    "missingReason": 0
+  }
+}

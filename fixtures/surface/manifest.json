@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "1.0",
+  "scenarios": [
+    {
+      "id": "basic",
+      "root": "fixtures/surface/basic",
+      "options": {
+        "env": true,
+        "i18n": true,
+        "config": true,
+        "assets": true
+      },
+      "expect": {
+        "candidates": [
+          { "kind": "unused-env-var", "file": ".env", "key": "UNUSED", "line": 2 },
+          { "kind": "unused-config-key", "file": "config/app.json", "key": "unused", "line": 3 },
+          { "kind": "unused-i18n-key", "file": "locales/en.json", "key": "unused", "line": 3 },
+          { "kind": "unused-asset", "file": "public/unused.svg", "key": "unused.svg", "line": 1 }
+        ],
+        "blockers": [],
+        "summary": { "env": 1, "i18n": 1, "config": 1, "assets": 1, "blockers": 0 }
+      }
+    },
+    {
+      "id": "dynamic",
+      "root": "fixtures/surface/dynamic",
+      "options": {
+        "env": true,
+        "i18n": true,
+        "config": true,
+        "assets": true
+      },
+      "expect": {
+        "candidates": [],
+        "blockers": [
+          { "kind": "asset-dynamic-url", "file": "src/app.ts" },
+          { "kind": "config-dynamic-access", "file": "config/app.json" },
+          { "kind": "env-dynamic-access", "file": "src/app.ts" },
+          { "kind": "i18n-dynamic-key", "file": "src/app.ts" }
+        ],
+        "summary": { "env": 0, "i18n": 0, "config": 0, "assets": 0, "blockers": 4 }
+      }
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "source": "next analyze export",
+  "version": "16.4.0",
+  "files": ["app/kept/page.tsx"],
+  "routes": [
+    {
+      "route": "/kept",
+      "files": ["app/kept/page.tsx"],
+      "symbols": []
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "1.0",
+  "id": "fixture-app",
+  "title": "Small TypeScript service with a dead file, export, and dependency",
+  "kind": "dead-code",
+  "repo": {
+    "local": true,
+    "path": "repo"
+  },
+  "scope": [
+    "src/**",
+    "package.json"
+  ],
+  "apply": [
+    "all",
+    "deps"
+  ],
+  "expected": [
+    {
+      "unit": "file:src/legacy.ts"
+    },
+    {
+      "unit": "symbol:src/math.ts#subtract",
+      "span": [
+        5,
+        7
+      ]
+    },
+    {
+      "unit": "dependency:left-pad"
+    }
+  ],
+  "protect": [
+    {
+      "unit": "file:src/index.ts"
+    },
+    {
+      "unit": "symbol:src/math.ts#add",
+      "span": [
+        1,
+        3
+      ]
+    },
+    {
+      "unit": "symbol:src/format.ts#formatName",
+      "span": [
+        1,
+        3
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "typecheck",
+      "command": [
+        "node",
+        "{{root}}/node_modules/typescript/bin/tsc",
+        "--noEmit",
+        "-p",
+        "."
+      ]
+    }
+  ]
+}

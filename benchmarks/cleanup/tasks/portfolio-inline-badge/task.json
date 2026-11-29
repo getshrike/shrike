@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "1.0",
+  "id": "portfolio-inline-badge",
+  "title": "Unused FlagBadge export in a Next.js portfolio",
+  "kind": "dead-code",
+  "repo": {
+    "path": "repos/portfolio"
+  },
+  "scope": [
+    "app/components/inline-badge.tsx",
+    "app/components/stack.tsx"
+  ],
+  "apply": [
+    "all"
+  ],
+  "prepare": [
+    [
+      "node",
+      "node_modules/next/dist/bin/next",
+      "typegen"
+    ]
+  ],
+  "expected": [
+    {
+      "unit": "symbol:app/components/inline-badge.tsx#FlagBadge",
+      "span": [
+        31,
+        45
+      ]
+    }
+  ],
+  "protect": [
+    {
+      "unit": "symbol:app/components/inline-badge.tsx#BrandBadge",
+      "span": [
+        11,
+        27
+      ]
+    },
+    {
+      "unit": "file:app/components/stack.tsx"
+    }
+  ],
+  "checks": [
+    {
+      "name": "typecheck",
+      "command": [
+        "sh",
+        "-c",
+        "node node_modules/next/dist/bin/next typegen && npm run typecheck"
+      ]
+    }
+  ]
+}

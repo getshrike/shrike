@@ -26,9 +26,12 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const skillsRoot = join(root, "skills");
 const distSkillsRoot = join(root, "packages", "cli", "dist", "skills");
 const COMMANDS = new Set([
-  "init", "report", "scan", "deps", "delta", "plan", "clean", "prune", "why",
-  "verify", "receipt", "recover", "proof", "evidence", "install", "ci", "hook",
-  "mcp", "cache", "version",
+  "arch", "badge", "baseline", "cache", "ci", "clean", "coverage", "dashboard",
+  "delta", "deps", "dupes", "evidence", "explain", "flags", "guard", "health",
+  "hook", "init", "install", "lsp", "mcp", "migrate", "mutation", "plan",
+  "plugin-check", "proof", "prune", "receipt", "recover", "report", "scan",
+  "security", "session", "similar", "style", "suppressions", "type-aware",
+  "verify", "version", "viz", "why",
 ]);
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ABSOLUTE_PATHS = [

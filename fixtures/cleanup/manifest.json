@@ -1,0 +1,292 @@
+{
+  "schemaVersion": "1.0",
+  "command": "cleanup",
+  "scenarios": [
+    {
+      "id": "basic",
+      "root": "fixtures/cleanup/basic",
+      "options": {
+        "includeKinds": [],
+        "excludeKinds": [],
+        "requireRemovalAssertion": true,
+        "guardAndGo": true,
+        "duplicates": false,
+        "dependencies": [],
+        "coverage": [],
+        "typeAware": []
+      },
+      "expect": {
+        "candidates": [
+          {
+            "subject": "src/dead.ts",
+            "kind": "unused-file",
+            "action": "delete-file",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/dead.ts#dead",
+            "kind": "unused-export",
+            "action": "delete-symbol",
+            "confidence": "proven"
+          }
+        ],
+        "summary": {
+          "candidates": 2,
+          "actionable": 2,
+          "blocked": 0
+        }
+      }
+    },
+    {
+      "id": "dead-files",
+      "root": "fixtures/dead-files/basic",
+      "options": {
+        "includeKinds": [],
+        "excludeKinds": [],
+        "requireRemovalAssertion": true,
+        "guardAndGo": true,
+        "duplicates": false,
+        "deadTests": true,
+        "deadStories": true,
+        "deadFixtures": true,
+        "dependencies": [],
+        "coverage": [],
+        "typeAware": []
+      },
+      "expect": {
+        "candidates": [
+          {
+            "subject": "src/__fixtures__/dead-sample.ts",
+            "kind": "unused-fixture",
+            "action": "remove-fixture",
+            "confidence": "probable"
+          },
+          {
+            "subject": "src/dead.test.ts",
+            "kind": "dead-test",
+            "action": "remove-test",
+            "confidence": "probable"
+          },
+          {
+            "subject": "src/live.test.ts#testLive",
+            "kind": "unused-export",
+            "action": "delete-symbol",
+            "confidence": "proven"
+          }
+        ],
+        "summary": {
+          "candidates": 3,
+          "actionable": 3,
+          "blocked": 0
+        }
+      }
+    },
+    {
+      "id": "all-dead-clones",
+      "root": "fixtures/cleanup/all-dead-clones",
+      "options": {
+        "includeKinds": [],
+        "excludeKinds": [],
+        "requireRemovalAssertion": true,
+        "guardAndGo": true,
+        "duplicates": true,
+        "dependencies": [],
+        "coverage": [],
+        "typeAware": []
+      },
+      "expect": {
+        "candidates": [
+          {
+            "subject": "src/dead-a.ts",
+            "kind": "unused-file",
+            "action": "delete-file",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/dead-a.ts#deadA",
+            "kind": "unused-export",
+            "action": "delete-symbol",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/dead-b.ts",
+            "kind": "unused-file",
+            "action": "delete-file",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/dead-b.ts#deadB",
+            "kind": "unused-export",
+            "action": "delete-symbol",
+            "confidence": "proven"
+          }
+        ],
+        "summary": {
+          "candidates": 4,
+          "actionable": 4,
+          "blocked": 0
+        }
+      }
+    },
+    {
+      "id": "evidence-records",
+      "root": "fixtures/cleanup/basic",
+      "options": {
+        "includeKinds": [
+          "misplaced-dependency",
+          "stale-flag",
+          "guard-and-go"
+        ],
+        "excludeKinds": [],
+        "requireRemovalAssertion": true,
+        "guardAndGo": true,
+        "duplicates": false,
+        "dependencies": [],
+        "misplacedDependencies": [
+          {
+            "file": "package.json",
+            "package": "fixture",
+            "name": "left-pad",
+            "kind": "dependencies",
+            "targetKind": "devDependencies",
+            "version": "^1.0.0",
+            "reason": "only development evidence references it: src/a.test.ts"
+          }
+        ],
+        "flags": [
+          {
+            "file": "src/flag.ts",
+            "name": "BETA",
+            "state": "off",
+            "dynamic": false,
+            "branch": "then",
+            "line": 4,
+            "lines": 3,
+            "safe": true,
+            "retirement": [
+              "literal-constant"
+            ],
+            "detail": "BETA is a literal constant; the then branch never executes and the live branch is empty"
+          }
+        ],
+        "guards": [
+          {
+            "symbol": "src/guard.ts#kept",
+            "file": "src/guard.ts",
+            "line": 4,
+            "lines": 3,
+            "headGuard": "if (false) { ... }",
+            "baseWitness": [
+              "src/guard.ts#entry",
+              "src/guard.ts#kept"
+            ]
+          }
+        ],
+        "coverage": [],
+        "typeAware": []
+      },
+      "expect": {
+        "candidates": [
+          {
+            "subject": "package.json#left-pad@^1.0.0",
+            "kind": "misplaced-dependency",
+            "action": "move-dependency",
+            "confidence": "probable"
+          },
+          {
+            "subject": "src/flag.ts#BETA@4",
+            "kind": "stale-flag",
+            "action": "remove-flag-branch",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/guard.ts#kept",
+            "kind": "guard-and-go",
+            "action": "remove-guarded-code",
+            "confidence": "proven"
+          }
+        ],
+        "summary": {
+          "candidates": 3,
+          "actionable": 3,
+          "blocked": 0
+        }
+      }
+    },
+    {
+      "id": "routes",
+      "root": "fixtures/routes/basic",
+      "options": {
+        "includeKinds": [
+          "unused-route"
+        ],
+        "excludeKinds": [],
+        "requireRemovalAssertion": true,
+        "guardAndGo": true,
+        "duplicates": false,
+        "routes": true,
+        "builtRoutes": [
+          "/kept"
+        ],
+        "builtRouteFiles": [
+          "app/kept/page.tsx"
+        ],
+        "dependencies": [],
+        "coverage": [],
+        "typeAware": []
+      },
+      "expect": {
+        "candidates": [
+          {
+            "subject": "app/orphan/page.tsx",
+            "kind": "unused-route",
+            "action": "remove-route",
+            "confidence": "blocked"
+          }
+        ],
+        "summary": {
+          "candidates": 1,
+          "actionable": 0,
+          "blocked": 1
+        }
+      }
+    },
+    {
+      "id": "dead-branches",
+      "root": "fixtures/cleanup/dead-branches",
+      "options": {
+        "includeKinds": [
+          "dead-branch"
+        ],
+        "excludeKinds": [],
+        "requireRemovalAssertion": true,
+        "guardAndGo": true,
+        "duplicates": false,
+        "dependencies": [],
+        "coverage": [],
+        "typeAware": []
+      },
+      "expect": {
+        "candidates": [
+          {
+            "subject": "src/index.ts#else@11",
+            "kind": "dead-branch",
+            "action": "remove-branch",
+            "confidence": "proven"
+          },
+          {
+            "subject": "src/index.ts#then@2",
+            "kind": "dead-branch",
+            "action": "remove-branch",
+            "confidence": "proven"
+          }
+        ],
+        "summary": {
+          "candidates": 2,
+          "actionable": 2,
+          "blocked": 0
+        }
+      }
+    }
+  ]
+}

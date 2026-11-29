@@ -12,10 +12,17 @@ const CLI_ENGINE_COMMANDS = new Map([
   ["version", ["version"]],
   ["scan", ["scan"]],
   ["delta", ["delta"]],
+  ["guard", ["guard"]],
   ["plan", ["plan"]],
   ["proof", ["proof"]],
   ["why", ["proof"]],
   ["evidence", ["join-build", "augment-build"]],
+  ["dupes", ["dupes"]],
+  ["health", ["health"]],
+  ["arch", ["arch"]],
+  ["flags", ["flags"]],
+  ["style", ["style"]],
+  ["security", ["security"]],
 ]);
 
 /** Deliberately CLI-local commands (workflow, files, or settings only). */
@@ -33,6 +40,20 @@ const CLI_LOCAL_ALLOWLIST = new Set([
   "hook",
   "mcp",
   "cache",
+  "explain",
+  "baseline",
+  "suppressions",
+  "coverage",
+  "type-aware",
+  "similar",
+  "mutation",
+  "session",
+  "viz",
+  "plugin-check",
+  "migrate",
+  "badge",
+  "dashboard",
+  "lsp",
 ]);
 
 /** MCP tools that read receipts are CLI-local; the rest map to engine reads. */
@@ -40,8 +61,17 @@ const MCP_ENGINE_TOOLS = new Map([
   ["shrike_delta", "delta"],
   ["shrike_plan", "plan"],
   ["shrike_proof", "proof"],
+  ["shrike_cleanup_candidates", "cleanup"],
+  ["shrike_explain_candidate", "cleanup"],
+  ["shrike_verify_deletion", "plan"],
+  ["shrike_duplication_groups", "dupes"],
 ]);
-const MCP_LOCAL_ALLOWLIST = new Set(["shrike_receipt"]);
+const MCP_LOCAL_ALLOWLIST = new Set([
+  "shrike_receipt",
+  "shrike_coverage_status",
+  "shrike_session_cleanup_brief",
+  "shrike_cleanup_budget",
+]);
 
 function switchCases(source) {
   return [...source.matchAll(/case "([a-z-]+)":/g)].map((match) => match[1]);

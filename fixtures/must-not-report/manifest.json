@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 314,
+  "count": 316,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6176,6 +6176,28 @@
         "src/DynamicView.tsx#unusedDynamicNamed",
         "src/LocalLazyView.tsx#unusedLocalLazyNamed",
         "src/LocalDynamicView.tsx#unusedLocalDynamicNamed"
+      ]
+    },
+    {
+      "id": "eval-dynamic-code",
+      "category": "eval",
+      "files": [
+        "package.json",
+        "src",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "src/eval.ts#unusedEval",
+          "reason": "eval can reach any binding in its file"
+        },
+        {
+          "symbol": "src/function.ts#unusedFunction",
+          "reason": "new Function can reach any binding in its file"
+        }
+      ],
+      "mustReport": [
+        "src/static.ts#unusedStatic"
       ]
     }
   ]

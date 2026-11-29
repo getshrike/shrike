@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.0",
+  "command": "arch",
+  "scenarios": [
+    {
+      "id": "cycles",
+      "expect": {
+        "summary.cycles": 1,
+        "summary.violations": 0,
+        "cycles": [
+          [
+            "src/a.ts",
+            "src/b.ts"
+          ]
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "policy",
+      "expect": {
+        "summary.cycles": 0,
+        "summary.violations": 1,
+        "violations": [
+          "unzoned->external:no-node-in-client forbids import node:child_process"
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "zones",
+      "expect": {
+        "summary.cycles": 0,
+        "summary.violations": 1,
+        "violations": [
+          "ui->data:ui may not import data"
+        ],
+        "diagnostics": []
+      }
+    }
+  ]
+}

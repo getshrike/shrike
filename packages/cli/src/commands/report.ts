@@ -1,16 +1,17 @@
 import { booleanFlag, hasFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
+import { analysisSelection } from "../cleanup.ts";
 import { engineConfig, loadConfig } from "../config.ts";
 import { analyzeDependencies } from "../dependencies.ts";
 import { summarizeDiagnostics } from "../diagnostics.ts";
 import { headCommit, isDirty } from "../git.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { requestEngine } from "../engine.ts";
-import { writeHuman, writeJson, writeStderr } from "../output.ts";
+import { writeHuman, writeJson, writeRawJson, writeStderr } from "../output.ts";
 import { analyze, analyzePair } from "../session.ts";
 import { buildBranchReport, buildCurrentReport, reportExitCode } from "../report/build.ts";
 import { colorEnabled, renderReport, resolveWidth } from "../report/render.ts";
 import { loadTuiModule } from "../tui/load.ts";
-import type { Plan } from "../cli-types.ts";
+import type { GuardReport, Plan } from "../cli-types.ts";
 import type { CleanupReport } from "../report/types.ts";
 
 const REPORT_FLAGS = [
@@ -21,8 +22,78 @@ const REPORT_FLAGS = [
   "no-tui",
   "width",
   "allow-dirty",
+  "cleanup",
+  "with",
+  "tests",
+  "routes",
+  "build",
+  "baseline",
+  "format",
   "help",
 ];
+
+const REPORT_FORMATS = ["human", "json", "sarif", "codeclimate", "gitlab", "github"] as const;
+type ReportFormat = (typeof REPORT_FORMATS)[number];
+
+function reportFormat(args: ParsedArgs): ReportFormat {
+  const explicit = stringFlag(args, "format");
+  const value = explicit ?? (booleanFlag(args, "json") ? "json" : "human");
+  if (!REPORT_FORMATS.includes(value as ReportFormat)) {
+    throw new UsageError(
+      `invalid --format value: ${value}; expected ${REPORT_FORMATS.join(", ")}`,
+    );
+  }
+  if (explicit !== undefined && explicit !== "json" && booleanFlag(args, "json")) {
+    throw new UsageError(`--json cannot be combined with --format ${explicit}`);
+  }
+  return value as ReportFormat;
+}
+
+interface CleanupForReport {
+  candidates: import("@shrike/protocol").CleanupCandidate[];
+  projection: import("@shrike/protocol").CleanupProjection;
+  suppressions?: { total: number; matched: number; stale: number; missingReason: number };
+  hiddenSubjects: Set<string>;
+}
+
+async function cleanupForReport(
+  root: string,
+  snapshot: Awaited<ReturnType<typeof analyze>>,
+  config: Awaited<ReturnType<typeof loadConfig>>,
+  withValue: string | undefined,
+  buildPath?: string,
+  guards: import("../cleanup.ts").GuardCandidate[] = [],
+): Promise<CleanupForReport> {
+  const { projectCleanupForRoot } = await import("../cleanup.ts");
+  const { projection, suppressions, hiddenSubjects } = await projectCleanupForRoot(
+    root,
+    snapshot,
+    config,
+    withValue,
+    buildPath,
+    guards,
+  );
+  return {
+    candidates: projection.candidates,
+    projection,
+    suppressions,
+    hiddenSubjects: new Set(hiddenSubjects),
+  };
+}
+
+async function applyBaselineFlag(
+  root: string,
+  report: CleanupReport,
+  config: Awaited<ReturnType<typeof loadConfig>>,
+  explicit: string | undefined,
+): Promise<CleanupReport> {
+  const baselinePath = explicit ?? config.suppressions.baseline ?? undefined;
+  if (!baselinePath) return report;
+  const { resolveInside } = await import("../recovery.ts");
+  const { loadCleanupBaseline, applyBaselineToReport } = await import("../cleanup-baseline.ts");
+  const absolute = resolveInside(root, baselinePath);
+  return applyBaselineToReport(report, loadCleanupBaseline(absolute), baselinePath);
+}
 
 function parseWidth(args: ParsedArgs): number | undefined {
   const raw = stringFlag(args, "width");
@@ -50,30 +121,51 @@ export async function buildCleanupReport(
   if (booleanFlag(args, "verbose") && booleanFlag(args, "quiet")) {
     throw new UsageError("--verbose and --quiet cannot be used together");
   }
-  if (booleanFlag(args, "quiet")) {
-    // Parsed here so both report modes agree on whether quiet is valid.
-    void booleanFlag(args, "quiet");
-  }
   const base = stringFlag(args, "base");
   if (base !== undefined && base.length === 0) {
     throw new UsageError("--base requires a non-empty ref");
   }
+  const analysis = analysisSelection(args);
+  const cleanupRequested = booleanFlag(args, "cleanup") || analysis !== undefined;
   if (base === undefined) {
     const config = await loadConfig(root);
     const snapshot = await analyze(root, config);
     const dependencies = analyzeDependencies(root, snapshot, config.ignoreDependencies);
     const diagnostics = summarizeDiagnostics(snapshot.diagnostics ?? []);
-    return buildCurrentReport({
+    let report = buildCurrentReport({
       snapshot,
       headCommit: headCommit(root),
       dirty: isDirty(root),
       dependencies,
       diagnostics,
     });
+    if (cleanupRequested) {
+      const { cleanupReportFields } = await import("../cleanup.ts");
+      const { filterReportBySubjects } = await import("../cleanup-baseline.ts");
+      const cleanup = await cleanupForReport(
+        root,
+        snapshot,
+        config,
+        analysis,
+        stringFlag(args, "build"),
+      );
+      Object.assign(report, cleanupReportFields({
+        ...cleanup.projection,
+        candidates: cleanup.candidates,
+      }));
+      if (cleanup.suppressions) report.suppressions = cleanup.suppressions;
+      if (cleanup.hiddenSubjects.size > 0) {
+        report = filterReportBySubjects(report, cleanup.hiddenSubjects);
+      }
+      report = await applyBaselineFlag(root, report, config, stringFlag(args, "baseline"));
+    }
+    return report;
   }
 
   const pair = await analyzePair(root, args, {
-    extraFlags: ["verbose", "quiet", "no-tui", "width"],
+    extraFlags: [
+      "verbose", "quiet", "no-tui", "width", "cleanup", "with", "tests", "routes", "build",
+    ],
   });
   try {
     const config = await loadConfig(root);
@@ -84,7 +176,7 @@ export async function buildCleanupReport(
     });
     const dependencies = analyzeDependencies(root, pair.head, config.ignoreDependencies);
     const diagnostics = summarizeDiagnostics(pair.head.diagnostics ?? []);
-    return buildBranchReport({
+    let report = buildBranchReport({
       head: pair.head,
       delta: pair.delta,
       plan,
@@ -95,6 +187,34 @@ export async function buildCleanupReport(
       dependencies,
       diagnostics,
     });
+    if (cleanupRequested) {
+      const { cleanupReportFields, guardCandidates } = await import("../cleanup.ts");
+      const { filterReportBySubjects } = await import("../cleanup-baseline.ts");
+      const guard = await requestEngine<GuardReport>("guard", {
+        baseRoot: pair.baseDirectory,
+        headRoot: root,
+        baseSnapshot: pair.base,
+        headSnapshot: pair.head,
+      });
+      const cleanup = await cleanupForReport(
+        root,
+        pair.head,
+        config,
+        analysis,
+        stringFlag(args, "build"),
+        guardCandidates(guard.findings),
+      );
+      Object.assign(report, cleanupReportFields({
+        ...cleanup.projection,
+        candidates: cleanup.candidates,
+      }));
+      if (cleanup.suppressions) report.suppressions = cleanup.suppressions;
+      if (cleanup.hiddenSubjects.size > 0) {
+        report = filterReportBySubjects(report, cleanup.hiddenSubjects);
+      }
+      report = await applyBaselineFlag(root, report, config, stringFlag(args, "baseline"));
+    }
+    return report;
   } finally {
     pair.cleanup();
   }
@@ -111,19 +231,34 @@ export async function reportCommand(
   options: ReportCommandOptions = {},
 ): Promise<number> {
   const width = parseWidth(args);
+  const format = reportFormat(args);
+  // Machine reporters need the unified candidates, not only the grouped
+  // summary. Asking for a reporter is the same request as --cleanup.
+  if (format !== "human" && format !== "json") args.values.set("cleanup", true);
   const report = await buildCleanupReport(root, args);
-  if (booleanFlag(args, "json")) {
-    writeJson(report);
+  if (format !== "human") {
+    if (format === "json") {
+      writeJson(report);
+    } else {
+      const { renderReportFormat } = await import("@shrike/reporters");
+      writeRawJson(renderReportFormat(report, format));
+    }
     return reportExitCode(report);
   }
 
   const resolvedWidth = resolveWidth(width, process.stdout.columns, process.env.COLUMNS);
   const color = colorEnabled(Boolean(process.stdout.isTTY), process.env, false);
+  // Context cost only affects the opt-in candidate section. Loading the config
+  // here keeps the default report path free of an extra config evaluation.
+  const contextCost = (report.candidates?.length ?? 0) > 0
+    ? (await loadConfig(root)).cleanup.contextCost
+    : false;
   const renderOptions = {
     width: resolvedWidth,
     color,
     quiet: booleanFlag(args, "quiet"),
     verbose: booleanFlag(args, "verbose"),
+    contextCost,
   };
   if (options.interactive === true && !booleanFlag(args, "no-tui")) {
     const tui = await loadTuiModule();

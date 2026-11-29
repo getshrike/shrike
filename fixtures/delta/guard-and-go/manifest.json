@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "1.0",
+  "id": "guard-and-go",
+  "dirty": false,
+  "config": {},
+  "expected": {
+    "newlyDead": [
+      "lib/format.ts#oldPath"
+    ],
+    "guard": [
+      "lib/format.ts#oldPath"
+    ]
+  },
+  "notes": "The dead declaration is retained behind an if (false) guard."
+}

@@ -13,7 +13,7 @@ import { analyze, attachBuildEvidence } from "./session.ts";
 import { isEligibleFile } from "./eligibility.ts";
 import { groupDirectory } from "./report/groups.ts";
 import { intervalLength, mergeIntervals, type Interval } from "./report/metrics.ts";
-import type { ParsedArgs } from "./args.ts";
+import { stringFlag, type ParsedArgs } from "./args.ts";
 import type { BuildEvidenceInfo, Plan, Snapshot, SymbolRecord } from "./cli-types.ts";
 
 const DELTA_KINDS = new Set([
@@ -77,10 +77,14 @@ export function buildCurrentDelta(
   snapshot: Snapshot,
   head: string,
   dirty: boolean,
+  changedFiles?: ReadonlySet<string>,
 ): CurrentDelta {
   const byKey = new Map(snapshot.symbols.map((symbol) => [symbol.key, symbol]));
   const eligible = new Map(
-    snapshot.files.filter((file) => isEligibleFile(file)).map((file) => [file.path, file]),
+    snapshot.files
+      .filter((file) => isEligibleFile(file))
+      .filter((file) => !changedFiles || changedFiles.has(file.path))
+      .map((file) => [file.path, file]),
   );
   const newlyDead: DeltaItem[] = [];
   const representedFiles = new Set<string>();
@@ -157,12 +161,17 @@ function directoryOf(path: string): string {
   return groupDirectory(path);
 }
 
-export function recountCurrentPlan(plan: Plan, snapshot: Snapshot): Plan {
+export function recountCurrentPlan(
+  plan: Plan,
+  snapshot: Snapshot,
+  changedFiles?: ReadonlySet<string>,
+): Plan {
   const result = structuredClone(plan);
   const files = new Map(snapshot.files.map((file) => [file.path, file]));
   const symbols = new Map(snapshot.symbols.map((symbol) => [symbol.key, symbol]));
   const unused = new Set(
     snapshot.unusedFiles.filter((path) => {
+      if (changedFiles && !changedFiles.has(path)) return false;
       const file = files.get(path);
       return file !== undefined && isEligibleFile(file);
     }),
@@ -250,6 +259,8 @@ export async function buildCurrentPlan(
   root: string,
   config: ShrikeConfig,
   args?: ParsedArgs,
+  changedFiles?: ReadonlySet<string>,
+  withValue?: string,
 ): Promise<{
   plan: Plan;
   snapshot: Snapshot;
@@ -259,14 +270,30 @@ export async function buildCurrentPlan(
   delta: CurrentDelta;
 }> {
   const snapshot = await analyze(root, config);
+  if (withValue !== undefined) {
+    const { projectCleanupForRoot, gateCleanupInputs, applyWholeFileCandidates } =
+      await import("./cleanup.ts");
+    const { projection } = await projectCleanupForRoot(
+      root,
+      snapshot,
+      config,
+      withValue,
+      args ? stringFlag(args, "build") : undefined,
+    );
+    gateCleanupInputs(snapshot, projection);
+    applyWholeFileCandidates(snapshot, projection);
+  }
   const head = headCommit(root);
   const dirty = isDirty(root);
   const build = args ? await attachBuildEvidence(root, snapshot, args, config) : null;
-  const delta = buildCurrentDelta(snapshot, head, dirty);
+  const delta = buildCurrentDelta(snapshot, head, dirty, changedFiles);
   const plan = await requestEngine<Plan>("plan", {
     snapshot,
     delta,
     config: engineConfig(config),
   });
-  return { plan: recountCurrentPlan(plan, snapshot), snapshot, head, dirty, build, delta };
+  return {
+    plan: recountCurrentPlan(plan, snapshot, changedFiles),
+    snapshot, head, dirty, build, delta,
+  };
 }

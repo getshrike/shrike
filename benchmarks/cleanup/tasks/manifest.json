@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "1.0",
+  "tasks": [
+    "fixture-app",
+    "fixture-duplicates",
+    "portfolio-inline-badge",
+    "next-portfolio-ui",
+    "preact-demo-store"
+  ]
+}

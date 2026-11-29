@@ -1,3 +1,4 @@
+import { relative } from "node:path";
 import { join } from "node:path";
 
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
@@ -14,7 +15,7 @@ import { analyzePair, toReceiptBuild } from "../session.ts";
 import { readStoredPlan } from "../plan-store.ts";
 import { loadOrCaptureBaseline } from "../baseline.ts";
 import {
-  blockingChecks, makeReceipt, parseTier, rejectionsFor, type BatchLike,
+  blockingChecks, compareChecks, makeReceipt, parseTier, rejectionsFor, type BatchLike,
 } from "../receipts.ts";
 import { applySymbols, writePatch } from "../apply.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
@@ -106,18 +107,8 @@ export async function verifyCommand(root: string, args: ParsedArgs): Promise<num
         checks,
         config,
       );
-      const compare = async (): Promise<ComparedCheck[]> => {
-        const after = await runChecks(checks, { cwd: workingRoot });
-        return after.map((result: CheckResult) => {
-          const base = baseline.checks.find((check) => check.name === result.name);
-          return {
-            ...result,
-            baselineStatus: base?.status ?? "missing",
-            baselineSignature: base?.signature ?? null,
-            classification: classifyCheck(result, base),
-          };
-        });
-      };
+      const compare = async (): Promise<ComparedCheck[]> =>
+        compareChecks(await runChecks(checks, { cwd: workingRoot }), baseline);
       const receiptBuild = toReceiptBuild(pair.build);
       const make = (
         batch: BatchLike,
@@ -161,7 +152,7 @@ export async function verifyCommand(root: string, args: ParsedArgs): Promise<num
         }
       }
       if (booleanFlag(args, "json")) {
-        writeJson({ plan: artifact.plan, outcome, receipts });
+        writeJson({ plan: artifact.plan, outcome, receipts: receipts.map((path) => relative(root, path)).sort() });
       } else {
         writeHuman(`Shrike: re-verification ${outcome}; ${formatCount(receipts.length, "receipt")}.`);
       }

@@ -1,0 +1,5 @@
+{
+  "pairs": [["src/a.ts", "src/b.ts"]],
+  "shrikeOnly": [],
+  "jscpdOnly": []
+}
