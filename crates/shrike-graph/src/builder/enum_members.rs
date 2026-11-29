@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
 use shrike_core::Diagnostic;
-use shrike_core::ids::symbol_key;
+use shrike_core::symbol_key;
 use shrike_syntax::{DynamicSpecifier, MemberAccess, ModuleRefs, ParseStatus};
 
 use super::Builder;
@@ -92,11 +92,13 @@ impl<'a> Builder<'a> {
                 .reduce(BTreeMap::new, merge_enum_usage)
         });
 
+        let opaque_files = self.file_scope_opaque_files();
         timed!(timing, "enum_report", {
             for summary in summaries.iter() {
                 if summary.parse_status != ParseStatus::Ok
                     || summary.module_kind == "dts"
                     || summary.enums.is_empty()
+                    || opaque_files.contains(&summary.path)
                     || self
                         .file_generated
                         .get(&summary.path)
@@ -425,7 +427,8 @@ fn push_unused_enum_member(
             ),
         )
         .in_file(path)
-        .at(member.span),
+        .at(member.span)
+        .removing(member.span),
     );
 }
 
@@ -529,6 +532,42 @@ mod tests {
         assert!(findings[0].message.contains("`Status`"));
         assert!(findings[0].message.contains("`Inactive`"));
         assert_eq!(findings[0].span.map(|span| span.line), Some(1));
+    }
+
+    #[test]
+    fn eval_blocks_enum_member_diagnostics_in_its_file_only() {
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            (
+                "src/eval.ts",
+                "export enum Dynamic { Used = \"used\", Dead = \"dead\" }\n\
+                 export function run() { return eval(\"1\"); }\n",
+            ),
+            (
+                "src/plain.ts",
+                "export enum Plain { Used = \"used\", Dead = \"dead\" }\n",
+            ),
+            (
+                "src/index.ts",
+                "import { Dynamic } from \"./eval\";\n\
+                 import { Plain } from \"./plain\";\n\
+                 export const current = [Dynamic.Used, Plain.Used];\n",
+            ),
+        ]);
+        let findings = enum_diagnostics(&snapshot);
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.message.contains("`Dynamic`")),
+            "eval blocks enum member diagnostics in its file: {findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains("`Plain`")
+                    && finding.message.contains("`Dead`")),
+            "a sibling file without dynamic code still reports: {findings:?}"
+        );
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
 use shrike_core::Diagnostic;
-use shrike_core::ids::{module_symbol_key, symbol_key};
+use shrike_core::{module_symbol_key, symbol_key};
 use shrike_syntax::ParseStatus;
 
 use super::Builder;

@@ -10,6 +10,12 @@ default-members = [
   "crates/shrike-delta",
   "crates/shrike-plan",
   "crates/shrike-evidence",
+  "crates/shrike-clones",
+  "crates/shrike-health",
+  "crates/shrike-arch",
+  "crates/shrike-flags",
+  "crates/shrike-css",
+  "crates/shrike-security",
   "crates/shrike-engine",
 ]
 
@@ -20,14 +26,20 @@ license = "MIT"
 rust-version = "1.85"
 
 [workspace.dependencies]
-shrike-core = { version = "1.0.1", path = "crates/shrike-core" }
-shrike-protocol = { version = "1.0.1", path = "crates/shrike-protocol" }
-shrike-syntax = { version = "1.0.1", path = "crates/shrike-syntax" }
-shrike-resolve = { version = "1.0.1", path = "crates/shrike-resolve" }
-shrike-graph = { version = "1.0.1", path = "crates/shrike-graph" }
-shrike-delta = { version = "1.0.1", path = "crates/shrike-delta" }
-shrike-plan = { version = "1.0.1", path = "crates/shrike-plan" }
-shrike-evidence = { version = "1.0.1", path = "crates/shrike-evidence" }
+shrike-core = { workspace = true, path = "crates/shrike-core" }
+shrike-protocol = { workspace = true, path = "crates/shrike-protocol" }
+shrike-syntax = { workspace = true, path = "crates/shrike-syntax" }
+shrike-resolve = { workspace = true, path = "crates/shrike-resolve" }
+shrike-graph = { workspace = true, path = "crates/shrike-graph" }
+shrike-delta = { workspace = true, path = "crates/shrike-delta" }
+shrike-plan = { workspace = true, path = "crates/shrike-plan" }
+shrike-evidence = { workspace = true, path = "crates/shrike-evidence" }
+shrike-clones = { workspace = true, path = "crates/shrike-clones" }
+shrike-health = { workspace = true, path = "crates/shrike-health" }
+shrike-arch = { workspace = true, path = "crates/shrike-arch" }
+shrike-flags = { workspace = true, path = "crates/shrike-flags" }
+shrike-css = { workspace = true, path = "crates/shrike-css" }
+shrike-security = { workspace = true, path = "crates/shrike-security" }
 
 oxc_allocator = "0.90.0"
 oxc_ast = "0.90.0"

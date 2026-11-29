@@ -33,6 +33,7 @@ fn snapshot() -> GraphSnapshot {
                 package: None,
                 public_api: false,
                 lines: 1,
+                dead_branches: Vec::new(),
             },
             FileRecord {
                 path: "lib/format.ts".into(),
@@ -43,6 +44,7 @@ fn snapshot() -> GraphSnapshot {
                 package: None,
                 public_api: false,
                 lines: 1,
+                dead_branches: Vec::new(),
             },
         ],
         symbols: vec![SymbolRecord {

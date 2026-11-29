@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 
 use rayon::prelude::*;
 use shrike_core::Span;
-use shrike_core::ids::{module_symbol_key, symbol_key};
+use shrike_core::{module_symbol_key, symbol_key};
 use shrike_syntax::{FileSummary, MemberAccess, ParseStatus};
 
 use super::Builder;
+use crate::builder::support::edge;
 use crate::types::{EdgeRecord, UnknownRecord};
-use crate::util::edge;
 
 impl<'a> Builder<'a> {
     pub(super) fn build_edges(&mut self) {

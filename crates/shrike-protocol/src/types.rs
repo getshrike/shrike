@@ -3,6 +3,11 @@ use serde_json::Value;
 use shrike_core::PROTOCOL_VERSION;
 
 /// Commands implemented by the engine.
+///
+/// Analyses whose inputs are JavaScript-ecosystem formats (coverage,
+/// type-aware, similar, mutation) stay host-side: the engine receives only
+/// normalized symbol evidence through the cleanup request. `guard` is an
+/// engine command because it compares two snapshots.
 pub const COMMANDS: &[&str] = &[
     "ping",
     "version",
@@ -13,6 +18,14 @@ pub const COMMANDS: &[&str] = &[
     "proof",
     "join-build",
     "augment-build",
+    "cleanup",
+    "dupes",
+    "health",
+    "arch",
+    "flags",
+    "style",
+    "security",
+    "guard",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -21,7 +34,6 @@ pub struct Request {
     pub protocol_version: String,
     pub id: String,
     pub command: String,
-    #[serde(default)]
     pub payload: Value,
 }
 

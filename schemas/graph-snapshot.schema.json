@@ -281,6 +281,10 @@
         "span": {
           "$ref": "#/$defs/span"
         },
+        "removalSpan": {
+          "$ref": "#/$defs/span",
+          "description": "Exact span a verified member-removal action may delete. Present only when the diagnostic is safe to promote."
+        },
         "details": {
           "type": "object"
         }
@@ -359,6 +363,31 @@
           "type": "integer",
           "minimum": 0,
           "description": "Line count."
+        },
+        "deadBranches": {
+          "type": "array",
+          "description": "Branches a boolean literal makes unreachable, sorted by span. Absent when the file has none.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["test", "branch", "span", "removalSpan"],
+            "properties": {
+              "test": {
+                "type": "string",
+                "enum": ["true", "false"]
+              },
+              "branch": {
+                "type": "string",
+                "enum": ["then", "else"]
+              },
+              "span": {
+                "$ref": "#/$defs/span"
+              },
+              "removalSpan": {
+                "$ref": "#/$defs/span"
+              }
+            }
+          }
         }
       }
     },

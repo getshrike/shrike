@@ -19,6 +19,7 @@ fn verdicts_distinguish_client_server_absent_and_unknown() {
         package: None,
         public_api: false,
         lines: 1,
+        dead_branches: Vec::new(),
     });
     snapshot.symbols.push(SymbolRecord {
         key: "lib/server.ts#action".into(),

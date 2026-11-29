@@ -4,7 +4,7 @@
   "title": "Shrike engine protocol envelope",
   "description": "A single line of the versioned, line-delimited JSON contract between the Shrike TypeScript host and the Rust engine. A line is either a request or a response. One request per line, one response per line; a malformed or partial response is a protocol error and fails closed.",
   "type": "object",
-  "$comment": "protocolVersion is independent of toolVersion. A breaking change bumps protocolVersion and invalidates cached plans. The canonical command set is ping, version, analyze, scan, delta, plan, proof, join-build, augment-build.",
+  "$comment": "protocolVersion is independent of toolVersion. A breaking change bumps protocolVersion and invalidates cached plans. The canonical command set is ping, version, analyze, scan, delta, plan, proof, join-build, augment-build, cleanup.",
   "oneOf": [
     {
       "$ref": "#/$defs/request"
@@ -197,6 +197,10 @@
         "config": {
           "$ref": "config.schema.json"
         },
+        "options": {
+          "type": "object",
+          "description": "Analysis-specific options for dupes, health, arch, flags, style, and cleanup."
+        },
         "include": {
           "type": "array",
           "items": {
@@ -248,6 +252,16 @@
             "text",
             "markdown"
           ]
+        },
+        "baseRoot": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Checkout directory for the base snapshot (guard)."
+        },
+        "headRoot": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Checkout directory for the head snapshot (guard)."
         }
       }
     },
@@ -278,7 +292,15 @@
             "plan",
             "proof",
             "join-build",
-            "augment-build"
+            "augment-build",
+            "cleanup",
+            "dupes",
+            "health",
+            "arch",
+            "flags",
+            "style",
+            "security",
+            "guard"
           ]
         },
         "payload": {
@@ -417,6 +439,58 @@
                 "required": [
                   "snapshot",
                   "build"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "enum": [
+                  "dupes",
+                  "health",
+                  "arch",
+                  "flags",
+                  "style",
+                  "security"
+                ]
+              }
+            },
+            "required": [
+              "command"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "required": [
+                  "root"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "guard"
+              }
+            },
+            "required": [
+              "command"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "required": [
+                  "baseRoot",
+                  "headRoot",
+                  "baseSnapshot",
+                  "headSnapshot"
                 ]
               }
             }

@@ -1,0 +1,268 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shrike.dev/schemas/styling.schema.json",
+  "title": "Shrike styling report",
+  "description": "CSS and styling reference findings from the opt-in `style` analysis. Only CSS Modules and scoped styles can be deletion candidates; global CSS is advisory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "graphHash", "unusedClasses", "unusedKeyframes", "unusedFontFaces", "unusedTokens", "duplicateBlocks", "brokenReferences", "summary", "diagnostics"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.2"
+    },
+    "graphHash": {
+      "$ref": "#/$defs/hash"
+    },
+    "unusedClasses": {
+      "type": "array",
+      "description": "Ordered by file, span start, then class name.",
+      "items": {
+        "$ref": "#/$defs/unusedClass"
+      }
+    },
+    "unusedKeyframes": {
+      "type": "array",
+      "description": "Ordered by file, span start, then name.",
+      "items": {
+        "$ref": "#/$defs/unusedCssItem"
+      }
+    },
+    "unusedFontFaces": {
+      "type": "array",
+      "description": "Ordered by file, span start, then name.",
+      "items": {
+        "$ref": "#/$defs/unusedCssItem"
+      }
+    },
+    "unusedTokens": {
+      "type": "array",
+      "description": "Ordered by file, span start, then name.",
+      "items": {
+        "$ref": "#/$defs/unusedCssItem"
+      }
+    },
+    "duplicateBlocks": {
+      "type": "array",
+      "description": "Ordered by fingerprint.",
+      "items": {
+        "$ref": "#/$defs/duplicateBlock"
+      }
+    },
+    "brokenReferences": {
+      "type": "array",
+      "description": "Ordered by file, span start, then name.",
+      "items": {
+        "$ref": "#/$defs/brokenReference"
+      }
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^(sha256|blake3):[0-9a-f]{64}$"
+    },
+    "filePath": {
+      "type": "string",
+      "pattern": "^[^#]*$"
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "line", "column"],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "unusedClass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "file", "span", "deletable", "reason"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "removalSpan": {
+          "$ref": "#/$defs/span",
+          "description": "Whole-rule span. Present only when every class in the selector is unused and the selector contains no type, id, attribute, or functional pseudo selector."
+        },
+        "deletable": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["unreferenced-class", "global-css", "global-css-advisory", "dynamic-class-name"]
+        }
+      }
+    },
+    "unusedCssItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "file", "span", "deletable", "reason"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "removalSpan": {
+          "$ref": "#/$defs/span",
+          "description": "Whole at-rule or whole declaration-line span. Present only when the definition can be removed as a unit."
+        },
+        "deletable": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["unreferenced-keyframes", "unreferenced-font-face", "unreferenced-custom-property", "global-css", "global-css-advisory", "dynamic-usage"]
+        }
+      }
+    },
+    "duplicateBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fingerprint", "selectors", "files", "lines"],
+      "properties": {
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^css:[0-9a-f]{16}$"
+        },
+        "selectors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/filePath"
+          }
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "brokenReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "file", "span", "detail"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["class", "keyframes", "custom-property"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["classes", "unused", "duplicates", "brokenReferences", "unusedKeyframes", "unusedFontFaces", "unusedTokens"],
+      "properties": {
+        "classes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unused": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "brokenReferences": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unusedKeyframes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unusedFontFaces": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unusedTokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

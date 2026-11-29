@@ -43,6 +43,15 @@ pub(crate) struct DeltaPayload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct GuardPayload {
+    pub(crate) base_root: String,
+    pub(crate) head_root: String,
+    pub(crate) base_snapshot: shrike_graph::GraphSnapshot,
+    pub(crate) head_snapshot: shrike_graph::GraphSnapshot,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct PlanPayload {
     pub(crate) snapshot: shrike_graph::GraphSnapshot,
     pub(crate) delta: shrike_delta::DeltaReport,
@@ -62,4 +71,91 @@ pub(crate) struct ProofPayload {
 pub(crate) struct BuildPayload {
     pub(crate) snapshot: shrike_graph::GraphSnapshot,
     pub(crate) build: shrike_evidence::BuildEvidence,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CleanupPayload {
+    pub(crate) snapshot: shrike_graph::GraphSnapshot,
+    #[serde(default)]
+    pub(crate) options: crate::cleanup::CleanupOptions,
+    /// Required only when `options.duplicates` is true; the engine then runs
+    /// the opt-in clone analysis against the repository.
+    #[serde(default)]
+    pub(crate) root: Option<String>,
+    #[serde(default)]
+    pub(crate) config: EngineConfig,
+    #[serde(default)]
+    pub(crate) cache_dir: Option<String>,
+}
+
+/// Payload shared by opt-in analyses that read source from the repository.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DupesPayload {
+    pub(crate) root: String,
+    #[serde(default)]
+    pub(crate) config: EngineConfig,
+    #[serde(default)]
+    pub(crate) cache_dir: Option<String>,
+    #[serde(default)]
+    pub(crate) options: shrike_clones::DuplicationOptions,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HealthPayload {
+    pub(crate) root: String,
+    #[serde(default)]
+    pub(crate) config: EngineConfig,
+    #[serde(default)]
+    pub(crate) cache_dir: Option<String>,
+    #[serde(default)]
+    pub(crate) options: shrike_health::HealthOptions,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ArchPayload {
+    pub(crate) root: String,
+    #[serde(default)]
+    pub(crate) config: EngineConfig,
+    #[serde(default)]
+    pub(crate) cache_dir: Option<String>,
+    #[serde(default)]
+    pub(crate) options: shrike_arch::ArchOptions,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FlagsPayload {
+    pub(crate) root: String,
+    #[serde(default)]
+    pub(crate) config: EngineConfig,
+    #[serde(default)]
+    pub(crate) cache_dir: Option<String>,
+    #[serde(default)]
+    pub(crate) options: shrike_flags::FlagsOptions,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StylePayload {
+    pub(crate) root: String,
+    #[serde(default)]
+    pub(crate) config: EngineConfig,
+    #[serde(default)]
+    pub(crate) cache_dir: Option<String>,
+    #[serde(default)]
+    pub(crate) options: shrike_css::StyleOptions,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SecurityPayload {
+    pub(crate) root: String,
+    #[serde(default)]
+    pub(crate) config: EngineConfig,
+    #[serde(default)]
+    pub(crate) cache_dir: Option<String>,
 }

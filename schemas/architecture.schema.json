@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shrike.dev/schemas/architecture.schema.json",
+  "title": "Shrike architecture report",
+  "description": "Cycles from the graph SCC pass and zone-boundary policy violations from the opt-in `arch` analysis.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "graphHash", "cycles", "violations", "summary", "diagnostics"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "graphHash": {
+      "$ref": "#/$defs/hash"
+    },
+    "cycles": {
+      "type": "array",
+      "description": "Ordered by descending size, then first file, then id.",
+      "items": {
+        "$ref": "#/$defs/cycle"
+      }
+    },
+    "violations": {
+      "type": "array",
+      "description": "Ordered by source file, target file, rule, then source symbol.",
+      "items": {
+        "$ref": "#/$defs/violation"
+      }
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^(sha256|blake3):[0-9a-f]{64}$"
+    },
+    "filePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^#]+$"
+    },
+    "symbolKey": {
+      "type": "string",
+      "pattern": "^[^#]+#[^#]+$"
+    },
+    "cycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "size", "files", "packages", "symbols", "path"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cyc:[0-9a-f]{16}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/filePath"
+          },
+          "uniqueItems": true
+        },
+        "packages": {
+          "type": "array",
+          "description": "Distinct workspace package names that own the cycle files, sorted. Empty when the files are outside a workspace package.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/symbolKey"
+          },
+          "uniqueItems": true
+        },
+        "path": {
+          "type": "array",
+          "description": "Shortest closed symbol walk through the cycle; starts and ends at the same symbol.",
+          "items": {
+            "$ref": "#/$defs/symbolKey"
+          },
+          "minItems": 2
+        }
+      }
+    },
+    "violation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "target", "sourceFile", "targetFile", "sourceZone", "targetZone", "rule"],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/symbolKey"
+        },
+        "target": {
+          "$ref": "#/$defs/symbolKey"
+        },
+        "sourceFile": {
+          "$ref": "#/$defs/filePath"
+        },
+        "targetFile": {
+          "$ref": "#/$defs/filePath"
+        },
+        "sourceZone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targetZone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cycles", "violations"],
+      "properties": {
+        "cycles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "violations": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

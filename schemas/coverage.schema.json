@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shrike.dev/schemas/coverage.schema.json",
+  "title": "Shrike coverage report",
+  "description": "Runtime or test coverage joined to Shrike symbols. Coverage is positive evidence of liveness, never deletion authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "inputHash",
+    "format",
+    "records",
+    "advisories",
+    "files",
+    "summary"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.1"
+    },
+    "inputHash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "format": {
+      "type": "string",
+      "enum": ["istanbul", "v8", "normalized", "mixed"]
+    },
+    "records": {
+      "type": "array",
+      "description": "Ordered by symbol key.",
+      "items": {
+        "$ref": "#/$defs/record"
+      }
+    },
+    "advisories": {
+      "type": "array",
+      "description": "Live symbols with no observed execution. Advisory only; coverage never creates a candidate.",
+      "items": {
+        "$ref": "#/$defs/advisory"
+      }
+    },
+    "files": {
+      "type": "array",
+      "description": "Ordered by file path.",
+      "items": {
+        "$ref": "#/$defs/file"
+      }
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    }
+  },
+  "$defs": {
+    "status": {
+      "type": "string",
+      "enum": ["covered", "uncovered", "partial", "unknown"]
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "file", "status"],
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "pattern": "^[^#]+#[^#]+$"
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        }
+      }
+    },
+    "advisory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "symbol", "file"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "const": "cold-code"
+        },
+        "symbol": {
+          "type": "string",
+          "pattern": "^[^#]+#[^#]+$"
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "status", "symbols", "covered"],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "symbols": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "covered": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "symbols", "covered", "uncovered", "partial", "unknown"],
+      "properties": {
+        "files": { "type": "integer", "minimum": 0 },
+        "symbols": { "type": "integer", "minimum": 0 },
+        "covered": { "type": "integer", "minimum": 0 },
+        "uncovered": { "type": "integer", "minimum": 0 },
+        "partial": { "type": "integer", "minimum": 0 },
+        "unknown": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

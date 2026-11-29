@@ -5,6 +5,12 @@
  * are surfaced through an explicit `extensions` record where genuinely needed.
  */
 
+/** Engine/host wire protocol version. Mirrors `shrike_core::PROTOCOL_VERSION`. */
+export const PROTOCOL_VERSION = "1.0";
+
+/** Product version reported by the engine, host, and receipts. */
+export const SHRIKE_VERSION = "1.1.0";
+
 export interface Span {
   start: number;
   end: number;
@@ -19,7 +25,15 @@ export interface Diagnostic {
   message: string;
   file?: string;
   span?: Span;
+  removalSpan?: Span;
   details?: string[];
+}
+
+export interface DeadBranchRecord {
+  test: "true" | "false";
+  branch: "then" | "else";
+  span: Span;
+  removalSpan: Span;
 }
 
 export interface FileRecord {
@@ -31,6 +45,7 @@ export interface FileRecord {
   package?: string | null;
   publicApi: boolean;
   lines: number;
+  deadBranches?: DeadBranchRecord[];
 }
 
 export interface SymbolRecord {
@@ -187,6 +202,102 @@ export interface ScanResult {
   diagnostics?: Diagnostic[];
 }
 
+export type CleanupKind =
+  | "unused-export"
+  | "unused-file"
+  | "unused-dependency"
+  | "misplaced-dependency"
+  | "unused-member"
+  | "unused-css"
+  | "unused-asset"
+  | "unused-i18n-key"
+  | "unused-env-var"
+  | "unused-config-key"
+  | "unused-route"
+  | "dead-test"
+  | "unused-story"
+  | "unused-fixture"
+  | "stale-flag"
+  | "dead-branch"
+  | "guard-and-go"
+  | "duplicate-code"
+  | "public-api-reduction";
+
+export type CleanupConfidence = "proven" | "strong" | "probable" | "blocked";
+export type EvidenceStatus = "supports" | "contradicts" | "unknown";
+
+export interface CleanupEvidence {
+  kind: string;
+  status: EvidenceStatus;
+  source: string;
+  coverage: "complete" | "partial" | "unavailable";
+  detail: string;
+}
+
+export interface EvidenceGap {
+  kind: string;
+  reason: string;
+  remediation: string;
+}
+
+export interface CleanupImpact {
+  lines: number;
+  bytes: number;
+  symbols: number;
+  files: number;
+  dependencies: number;
+  contextTokens: number;
+  bundleBytes?: number;
+  routes: number;
+}
+
+export interface CleanupRisk {
+  publicApi: boolean;
+  runtimeHot: boolean;
+  testCoverage: "covered" | "uncovered" | "unknown";
+  churn?: number;
+  dynamic: boolean;
+}
+
+export interface VerificationPlan {
+  checks: string[];
+  tests: string[];
+  removalAssertion: boolean;
+  requireEvidence: string[];
+  bisect: boolean;
+}
+
+export interface CleanupCandidate {
+  id: string;
+  kind: CleanupKind;
+  subject: string;
+  confidence: CleanupConfidence;
+  evidence: CleanupEvidence[];
+  gaps: EvidenceGap[];
+  action: string;
+  impact: CleanupImpact;
+  risk: CleanupRisk;
+  verification: VerificationPlan;
+}
+
+export interface CleanupProjection {
+  schemaVersion: "1.0";
+  graphHash: string;
+  candidates: CleanupCandidate[];
+  summary: {
+    candidates: number;
+    actionable: number;
+    blocked: number;
+    lines: number;
+    contextTokens: number;
+    byKind: Record<string, number>;
+    byConfidence: Record<string, number>;
+    byAction: Record<string, number>;
+  };
+  evidenceSummary: { kind: string; count: number }[];
+  diagnostics: Diagnostic[];
+}
+
 export type EngineCommand =
   | "ping"
   | "version"
@@ -196,7 +307,15 @@ export type EngineCommand =
   | "plan"
   | "proof"
   | "join-build"
-  | "augment-build";
+  | "augment-build"
+  | "cleanup"
+  | "dupes"
+  | "health"
+  | "arch"
+  | "flags"
+  | "style"
+  | "security"
+  | "guard";
 
 /** Mirror of `shrike_protocol::COMMANDS`. Keep in sync with the Rust constant
  * and the `command` enum in `schemas/protocol.schema.json`; the command
@@ -211,6 +330,14 @@ export const ENGINE_COMMANDS = [
   "proof",
   "join-build",
   "augment-build",
+  "cleanup",
+  "dupes",
+  "health",
+  "arch",
+  "flags",
+  "style",
+  "security",
+  "guard",
 ] as const satisfies readonly EngineCommand[];
 
 export interface EngineRequest<T = unknown> {
@@ -233,4 +360,177 @@ export type EngineResponse<T = unknown> =
 /** Named extension slot for forward-compatible fields, not an index signature. */
 export interface Extensible {
   extensions?: Record<string, unknown>;
+}
+
+// Typed views of the opt-in engine analysis artifacts. Each mirrors the
+// matching JSON Schema in `schemas/`; command modules import these instead of
+// declaring local copies that can drift from the contract.
+
+export interface DuplicationReport {
+  schemaVersion: string;
+  graphHash: string;
+  options: {
+    mode: string;
+    near: boolean;
+    minLines: number;
+    minTokens: number;
+    maxGroups: number;
+  };
+  summary: {
+    files: number;
+    tokens: number;
+    lines: number;
+    groups: number;
+    instances: number;
+    duplicatedLines: number;
+    duplicatedBasisPoints: number;
+  };
+  cloneGroups: Array<{
+    id: string;
+    lines: number;
+    tokens: number;
+    family: string;
+    instances: Array<{ file: string; startLine: number; endLine: number }>;
+  }>;
+  diagnostics: Array<{ code: string; message: string; file?: string }>;
+}
+
+export interface HealthReport {
+  schemaVersion: string;
+  graphHash: string;
+  functions: Array<{
+    symbol: string;
+    file: string;
+    cyclomatic: number;
+    cognitive: number;
+    lines: number;
+    params: number;
+    nesting: number;
+    crapBasisPoints?: number;
+    startLine: number;
+    endLine: number;
+  }>;
+  files: Array<{
+    path: string;
+    functions: number;
+    lines: number;
+    maxCyclomatic: number;
+    maxCognitive: number;
+  }>;
+  hotspots: Array<{
+    symbol: string;
+    file: string;
+    cyclomatic: number;
+    churn: number;
+    score: number;
+  }>;
+  summary: {
+    functions: number;
+    files: number;
+    highComplexity: number;
+    highCrap: number;
+  };
+}
+
+export interface ArchitectureReport {
+  schemaVersion: string;
+  graphHash: string;
+  cycles: Array<{ id: string; size: number; files: string[]; packages: string[]; path: string[] }>;
+  violations: Array<{
+    sourceFile: string;
+    targetFile: string;
+    sourceZone: string;
+    targetZone: string;
+    rule: string;
+  }>;
+  summary: { cycles: number; violations: number };
+  diagnostics: Array<{ code: string; message: string; file?: string }>;
+}
+
+export interface FlagsReport {
+  schemaVersion: string;
+  graphHash: string;
+  flags: Array<{
+    name: string;
+    provider: string;
+    state: string;
+    dynamic: boolean;
+    retirement: string[];
+    readSites: Array<{ file: string; span: { line: number } }>;
+    ageDays?: number | null;
+    branches?: Array<{
+      file: string;
+      span: { start: number; end: number; line: number; endLine?: number };
+      dead: "then" | "else";
+      removalSpan?: { start: number; end: number; line: number; endLine?: number };
+    }>;
+  }>;
+  summary: { flags: number; retirable: number; dynamicFiles: number };
+  diagnostics: Array<{ code: string; message: string; file?: string }>;
+}
+
+export interface StyleItem {
+  name: string;
+  file: string;
+  deletable: boolean;
+  reason: string;
+  span: { line: number };
+  removalSpan?: { start: number; end: number; line: number; endLine?: number };
+}
+
+export interface StyleReport {
+  schemaVersion: string;
+  graphHash: string;
+  unusedClasses: StyleItem[];
+  unusedKeyframes: StyleItem[];
+  unusedFontFaces: StyleItem[];
+  unusedTokens: StyleItem[];
+  duplicateBlocks: Array<{ fingerprint: string; selectors: string[]; files: string[]; lines: number }>;
+  brokenReferences: Array<{ kind: string; name: string; file: string; detail: string }>;
+  summary: {
+    classes: number;
+    unused: number;
+    duplicates: number;
+    brokenReferences: number;
+    unusedKeyframes: number;
+    unusedFontFaces: number;
+    unusedTokens: number;
+  };
+  diagnostics: Array<{ code: string; message: string; file?: string }>;
+}
+
+/** Guard-and-Go finding from the base/head delta. */
+export interface GuardFinding {
+  code: string;
+  severity: string;
+  file: string;
+  span: { line: number; column?: number };
+  details: {
+    symbol: string;
+    baseWitness: string[];
+    headGuard: string;
+    retainedLines: number;
+  };
+}
+
+export interface GuardReport {
+  schemaVersion: string;
+  findings: GuardFinding[];
+  summary: { findings: number; suppressed: number };
+}
+
+export interface SecurityReport {
+  schemaVersion: string;
+  graphHash: string;
+  candidates: Array<{
+    source: string;
+    sink: string;
+    sanitized: boolean;
+    confidence: string;
+    file: string;
+    span: { line: number };
+  }>;
+  blindSpots: Array<{ kind: string; reason: string; file: string; span: { line: number } }>;
+  summary: { candidates: number; sanitized: number; blindSpots: number };
+  diagnostics: Array<{ code: string; message: string; file?: string }>;
 }

@@ -239,6 +239,7 @@ pub(super) fn parse(
         dynamic: Vec::new(),
         client_only_dynamic_specifiers: Vec::new(),
         unknown: Vec::new(),
+        dead_branches: Vec::new(),
         generated,
         diagnostics: Vec::new(),
     };

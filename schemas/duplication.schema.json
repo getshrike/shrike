@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shrike.dev/schemas/duplication.schema.json",
+  "title": "Shrike duplication report",
+  "description": "Token-based clone groups produced by the opt-in `dupes` analysis. Duplication is merge evidence, never deletion authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "graphHash", "options", "summary", "cloneGroups", "diagnostics"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "graphHash": {
+      "$ref": "#/$defs/hash"
+    },
+    "options": {
+      "$ref": "#/$defs/options"
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "cloneGroups": {
+      "type": "array",
+      "description": "Ordered by descending line count, descending instance count, then id.",
+      "items": {
+        "$ref": "#/$defs/cloneGroup"
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^(sha256|blake3):[0-9a-f]{64}$"
+    },
+    "filePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^#]+$"
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "near", "minLines", "minTokens", "maxGroups"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["strict", "mild", "weak"]
+        },
+        "near": {
+          "type": "boolean"
+        },
+        "minLines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minTokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxGroups": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "tokens", "lines", "groups", "instances", "duplicatedLines", "duplicatedBasisPoints"],
+      "properties": {
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "groups": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "instances": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicatedLines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicatedBasisPoints": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      }
+    },
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "startLine", "endLine", "start", "end"],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "cloneGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "lines", "tokens", "instances", "family"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^dup:[0-9a-f]{16}$"
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "instances": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/instance"
+          }
+        },
+        "family": {
+          "type": "string",
+          "pattern": "^fam:[0-9a-f]{16}$"
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        }
+      }
+    }
+  }
+}

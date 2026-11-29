@@ -3,9 +3,14 @@ use std::collections::{BTreeSet, HashMap};
 use serde_json::{Value, json};
 use shrike_core::{Diagnostic, PROTOCOL_VERSION, ShrikeError, ShrikeResult, TOOL_VERSION};
 use shrike_protocol::Request;
+use shrike_syntax::ParseStatus;
 
 use crate::analyze::{Analyzed, analyze_payload};
-use crate::payloads::{AnalyzePayload, BuildPayload, DeltaPayload, PlanPayload, ProofPayload};
+use crate::payloads::{
+    AnalyzePayload, ArchPayload, BuildPayload, CleanupPayload, DeltaPayload, DupesPayload,
+    FlagsPayload, GuardPayload, HealthPayload, PlanPayload, ProofPayload, SecurityPayload,
+    StylePayload,
+};
 
 /// A command result that can be serialized straight into the response.
 ///
@@ -13,6 +18,7 @@ use crate::payloads::{AnalyzePayload, BuildPayload, DeltaPayload, PlanPayload, P
 /// materializing a `serde_json::Value` tree: a repository-sized snapshot is
 /// tens of megabytes, and the extra tree allocation and second serialization
 /// dominated the protocol path.
+#[derive(Debug)]
 pub enum DispatchResult {
     Analyze(AnalyzeResult),
     Scan(ScanResult),
@@ -86,6 +92,9 @@ fn write_snapshot_result<W: std::io::Write>(
 #[serde(rename_all = "camelCase")]
 struct DependencyInput<'a> {
     files: Vec<&'a str>,
+    generated_files: Vec<&'a str>,
+    unparsed_files: Vec<&'a str>,
+    unknowns: Vec<DependencyUnknown<'a>>,
     modules: Vec<DependencyModule<'a>>,
     entries: Vec<DependencyEntry<'a>>,
     module_keys: Vec<&'a str>,
@@ -93,6 +102,14 @@ struct DependencyInput<'a> {
     diagnostics: &'a [Diagnostic],
     candidate_count: usize,
     unused_file_count: usize,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DependencyUnknown<'a> {
+    file: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    package: Option<&'a str>,
 }
 
 #[derive(serde::Serialize)]
@@ -137,6 +154,26 @@ impl<'a> From<&'a shrike_graph::GraphSnapshot> for DependencyInput<'a> {
                 .iter()
                 .map(|file| file.path.as_str())
                 .collect(),
+            generated_files: snapshot
+                .files
+                .iter()
+                .filter(|file| file.generated)
+                .map(|file| file.path.as_str())
+                .collect(),
+            unparsed_files: snapshot
+                .files
+                .iter()
+                .filter(|file| file.parse_status == ParseStatus::Error)
+                .map(|file| file.path.as_str())
+                .collect(),
+            unknowns: snapshot
+                .unknowns
+                .iter()
+                .map(|unknown| DependencyUnknown {
+                    file: unknown.file.as_str(),
+                    package: unknown.package.as_deref(),
+                })
+                .collect(),
             modules: snapshot
                 .modules
                 .iter()
@@ -164,16 +201,18 @@ impl<'a> From<&'a shrike_graph::GraphSnapshot> for DependencyInput<'a> {
     }
 }
 
+#[derive(Debug)]
 pub struct AnalyzeResult {
     analyzed: Analyzed,
 }
 
+#[derive(Debug)]
 pub struct ScanResult {
     analyzed: Analyzed,
     candidates: Vec<CandidateView>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CandidateView {
     symbol: String,
@@ -181,6 +220,20 @@ struct CandidateView {
     kind: String,
     lines: u32,
     reason: &'static str,
+}
+
+fn source_map(
+    root: &str,
+    snapshot: &shrike_graph::GraphSnapshot,
+) -> std::collections::BTreeMap<String, String> {
+    crate::inputs::load(
+        std::path::Path::new(root),
+        snapshot,
+        &["ts", "tsx", "js", "jsx", "mjs", "cjs"],
+    )
+    .into_iter()
+    .map(|source| (source.path, source.source))
+    .collect()
 }
 
 pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
@@ -236,6 +289,18 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
             );
             Ok(DispatchResult::Json(serde_json::to_value(report)?))
         }
+        "guard" => {
+            let payload: GuardPayload = parse(&request.payload)?;
+            let base_sources = source_map(&payload.base_root, &payload.base_snapshot);
+            let head_sources = source_map(&payload.head_root, &payload.head_snapshot);
+            let report = shrike_delta::detect_guard_and_go(
+                &payload.base_snapshot,
+                &payload.head_snapshot,
+                &base_sources,
+                &head_sources,
+            );
+            Ok(DispatchResult::Json(serde_json::to_value(report)?))
+        }
         "plan" => {
             let payload: PlanPayload = parse(&request.payload)?;
             let plan = shrike_plan::build_plan(&payload.snapshot, &payload.delta, &payload.config);
@@ -275,6 +340,91 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                 json!({"snapshot": snapshot, "join": join}),
             ))
         }
+        "cleanup" => {
+            let payload: CleanupPayload = parse(&request.payload)?;
+            let projection = if payload.options.duplicates {
+                let root = payload.root.as_deref().ok_or_else(|| {
+                    ShrikeError::Protocol(
+                        "cleanup with duplicates requires the repository root".to_string(),
+                    )
+                })?;
+                let report = crate::optin::dupes(
+                    root,
+                    payload.config,
+                    payload.cache_dir,
+                    &shrike_clones::DuplicationOptions::default(),
+                )?;
+                crate::cleanup::project_with_duplicates(
+                    &payload.snapshot,
+                    &payload.options,
+                    &report,
+                )
+            } else {
+                crate::cleanup::project(&payload.snapshot, &payload.options)
+            };
+            Ok(DispatchResult::Json(serde_json::to_value(projection)?))
+        }
+        "dupes" => {
+            let payload: DupesPayload = parse(&request.payload)?;
+            Ok(DispatchResult::Json(serde_json::to_value(
+                crate::optin::dupes(
+                    &payload.root,
+                    payload.config,
+                    payload.cache_dir,
+                    &payload.options,
+                )?,
+            )?))
+        }
+        "health" => {
+            let payload: HealthPayload = parse(&request.payload)?;
+            Ok(DispatchResult::Json(serde_json::to_value(
+                crate::optin::health(
+                    &payload.root,
+                    payload.config,
+                    payload.cache_dir,
+                    &payload.options,
+                )?,
+            )?))
+        }
+        "arch" => {
+            let payload: ArchPayload = parse(&request.payload)?;
+            Ok(DispatchResult::Json(serde_json::to_value(
+                crate::optin::arch(
+                    &payload.root,
+                    payload.config,
+                    payload.cache_dir,
+                    &payload.options,
+                )?,
+            )?))
+        }
+        "flags" => {
+            let payload: FlagsPayload = parse(&request.payload)?;
+            Ok(DispatchResult::Json(serde_json::to_value(
+                crate::optin::flags(
+                    &payload.root,
+                    payload.config,
+                    payload.cache_dir,
+                    &payload.options,
+                )?,
+            )?))
+        }
+        "style" => {
+            let payload: StylePayload = parse(&request.payload)?;
+            Ok(DispatchResult::Json(serde_json::to_value(
+                crate::optin::style(
+                    &payload.root,
+                    payload.config,
+                    payload.cache_dir,
+                    &payload.options,
+                )?,
+            )?))
+        }
+        "security" => {
+            let payload: SecurityPayload = parse(&request.payload)?;
+            Ok(DispatchResult::Json(serde_json::to_value(
+                crate::optin::security(&payload.root, payload.config, payload.cache_dir)?,
+            )?))
+        }
         other => Err(ShrikeError::UnknownCommand(other.to_string())),
     }
 }
@@ -305,6 +455,14 @@ mod command_contract_tests {
         "proof",
         "join-build",
         "augment-build",
+        "cleanup",
+        "dupes",
+        "health",
+        "arch",
+        "flags",
+        "style",
+        "security",
+        "guard",
     ];
 
     fn request(command: &str) -> Request {
