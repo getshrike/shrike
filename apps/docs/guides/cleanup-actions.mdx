@@ -21,7 +21,7 @@ Cleanup actions extend `shrike clean` beyond unused exports and files. Each acti
 - **One action per invocation.** Each action has its own evidence, verifier path, and receipt. Passing two action flags exits `2`.
 - **Always in a worktree.** `--in-place` is not supported.
 - **Exact spans only.** A candidate without an exact removal span stays advisory and is skipped. Shrike never guesses an edit.
-- **Same exit codes.** `0` verified or nothing to do, `1` when `--dry-run` found removals, `2` usage, `3` verification failed and changes were reverted, `4` could not run, `5` revert failed.
+- **Exit codes.** `0` verified or nothing to do, `1` when `--dry-run` found removals or verification rejected the change and Shrike reverted it, `2` usage, `4` could not run. Unlike `clean --base` and `clean --all`, a rejected action returns `1`, not `3`. See [Exit codes](/reference/exit-codes).
 
 ```bash
 npx shrike clean --members --dry-run
