@@ -45,7 +45,7 @@ test("surface candidates are opt-in and report-only in the projection", { skip: 
     EXPECTED.map((candidate) => ({ ...candidate, confidence: "blocked" })),
   );
 
-  const plan = run(["plan", "--with", "surface", "--allow-dirty", "--json"]);
+  const plan = run(["plan", "--base", "HEAD", "--with", "surface", "--allow-dirty", "--json"]);
   assert.equal(plan.status, 1, plan.stderr);
   const planned = JSON.parse(plan.stdout);
   assert.equal(planned.totals.batches, 0);
