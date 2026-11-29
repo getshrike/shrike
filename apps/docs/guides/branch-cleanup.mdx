@@ -152,7 +152,7 @@ It restores only the files in the snapshot and rejects absolute or traversal pat
 ## Limits and safety
 
 - Only items the engine proves orphaned by this branch are candidates. Protected items, unknown edges, generated files, and public API stay protected.
-- Dependencies are advisory. This command never edits `package.json` for dependency findings.
+- Dependencies are advisory. This command never edits `package.json` for dependency findings; [`clean --deps`](/guides/cleanup-actions#dependencies) is a separate current-state action.
 - A build graph can add liveness evidence but can never authorize a deletion.
 - Shrike does not commit to `main` and does not open a PR unless you pass `--pr`.
 

@@ -35,7 +35,9 @@
         "group": "Core workflow",
         "pages": [
           "guides/verified-pruning",
-          "guides/branch-cleanup"
+          "guides/branch-cleanup",
+          "guides/cleanup-actions",
+          "guides/analyses"
         ]
       },
       {

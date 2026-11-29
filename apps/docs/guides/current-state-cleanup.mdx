@@ -115,7 +115,7 @@ Do not hand-edit the worktree. `recover` restores only the files listed in the s
 ## Limits and safety
 
 - Protected items — entries, public API, generated files, unparsed files, unknown or probable edges, test entries, workspace boundaries, blast-radius caps, and policy protections — are reported and not deleted.
-- Dependencies are advisory. `clean --all` never edits `package.json` to remove a dependency.
+- Dependencies are advisory. `clean --all` never edits `package.json` to remove a dependency; use [`clean --deps`](/guides/cleanup-actions#dependencies) for that.
 - A build graph can add liveness evidence but can never authorize a deletion.
 - The command cannot prove that code is unused in production; it proves that the configured checks still pass after removal relative to the baseline.
 - The default worktree is temporary. If you want to inspect changes before they are committed elsewhere, use `--dry-run` and review the plan, or run the cleanup on a dedicated branch.

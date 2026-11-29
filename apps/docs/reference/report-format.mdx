@@ -5,13 +5,13 @@ description: "The cleanup-report JSON contract: scope, summary fields, groups, i
 
 `shrike report --json` prints one object described by [`schemas/cleanup-report.schema.json`](https://github.com/getshrike/shrike/blob/main/schemas/cleanup-report.schema.json). The report is a deterministic projection of engine facts: it groups, counts, and explains; it never adds a deletion candidate.
 
-The schema version is `"1.0"` and the top-level object is closed (`additionalProperties: false`). Consumers should branch on `mode`, ignore unknown future schema versions explicitly, and treat every string as data.
+Shrike writes schema version `"1.1"`; the schema also accepts `"1.0"`. The top-level object is closed (`additionalProperties: false`). Consumers should branch on `mode`, ignore unknown future schema versions explicitly, and treat every string as data.
 
 ## Top-level fields
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schemaVersion` | `"1.0"` | Report schema version. |
+| `schemaVersion` | `"1.1"` | Report schema version. |
 | `mode` | `"current"` or `"branch"` | Current-tree report or branch orphan report. |
 | `base` | object or `null` | Base ref, commit, and optional graph hash. `null` in current mode. |
 | `head` | object | Head commit, dirty flag, and optional graph hash. |
@@ -21,6 +21,10 @@ The schema version is `"1.0"` and the top-level object is closed (`additionalPro
 | `protected` | array | Items protected from deletion, with a reason. |
 | `dependencies` | array | Advisory dependency findings. |
 | `diagnostics` | object | Diagnostic totals and grouped diagnostics. |
+| `candidates` | array, optional | Unified cleanup candidates, added by `--cleanup` or `--with`. See [Analyses and candidates](/guides/analyses#cleanup-candidates). |
+| `evidenceSummary`, `gaps`, `actions` | arrays, optional | Counts of evidence kinds, the evidence gaps, and counts of cleanup actions across candidates. |
+| `baseline` | object, optional | `{ path, hidden }` when a baseline was applied; `hidden` counts the candidates it hid. |
+| `suppressions` | object, optional | `{ total, matched, stale, missingReason }` suppression comment counts. |
 
 `base.ref` is the ref you passed when it is known, otherwise `null`; `base.commit` and `head.commit` are full commit IDs. `graphHash` is present when the engine returned one. Paths are repository-relative POSIX strings. Symbol keys are `path#Name`.
 
@@ -77,7 +81,7 @@ Protected rows have `path`, an optional `symbol`, a `reason`, and an optional `d
 
 ## `dependencies[]`
 
-Each row has `package`, `directory`, `name`, `kind` (`unused`, `unlisted`, or `transitive`), and `"advisory": true`. Dependencies are reported separately and are advisory. Shrike never removes or edits a dependency in this report or in `clean`.
+Each row has `package`, `directory`, `name`, `kind` (`unused`, `unlisted`, or `transitive`), and `"advisory": true`. Dependencies are reported separately and are advisory. The report and `clean` never edit a dependency; only the explicit [`clean --deps` and `clean --move-deps`](/guides/cleanup-actions#dependencies) actions do.
 
 ## `diagnostics`
 
@@ -97,7 +101,7 @@ This is a complete, schema-valid current report with one group:
 
 ```json
 {
-  "schemaVersion": "1.0",
+  "schemaVersion": "1.1",
   "mode": "current",
   "base": null,
   "head": {

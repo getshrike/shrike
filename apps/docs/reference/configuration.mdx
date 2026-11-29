@@ -41,7 +41,7 @@ A `shrike.config.json` file with `{}` is also valid.
 
 | Field | Default | Purpose |
 | --- | --- | --- |
-| `schemaVersion` | `"1.0"` | Configuration schema version. |
+| `schemaVersion` | `"1.1"` | Configuration schema version. `"1.0"` is still accepted. |
 | `include` | `["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.mdx", "**/*.svelte", "**/*.vue", "**/*.astro", "**/index.html"]` | Glob set to inventory. |
 | `ignore` | `["node_modules/**", ".git/**", ".next/**", ".shrike/**", "dist/**", "build/**", "out/**", "coverage/**", ".turbo/**", ".vercel/**", "*.min.js", "*.generated.*"]` | Glob set skipped during inventory; wins over `include`. |
 | `tsconfig` | `"tsconfig.json"` | tsconfig used for paths and `baseUrl`. `null` disables it. |
@@ -60,6 +60,9 @@ A `shrike.config.json` file with `{}` is also valid.
 | `pr` | see below | Pull-request options. |
 | `verification` | see below | Verifier options. |
 | `build` | see below | Optional Next.js build-graph evidence. |
+| `analysis` | see [below](#analysis) | Opt-in analyses. Every block is disabled by default. |
+| `cleanup` | see below | Unified cleanup candidate policy. |
+| `suppressions` | see below | Suppression comment and baseline policy. |
 
 ### Nested defaults
 
@@ -70,8 +73,42 @@ A `shrike.config.json` file with `{}` is also valid.
 | `verification` | `mode: "worktree"`, `allowDirty: false`, `tier: "standard"`, `baselinePath: ".shrike/baseline.json"`. |
 | `build` | `evidence: false`, `snapshot: ".next/analyze.jsonl"`, `requireEvidence: false`. |
 | `checks[]` | Required: `name` (`^[a-z][a-z0-9-]*$`) and `command`. Optional: `timeoutMs: 600000`, `required: true`, `reruns: 0`, `tier: "standard"`, `cwd: "."`. |
+| `cleanup` | `includeKinds: []`, `excludeKinds: []`, `confidenceThreshold: "strong"` (`proven`, `strong`, or `probable`), `requireRemovalAssertion: false`, `guardAndGo: true`, `sessionCleanup: false`, `contextCost: true`. |
+| `suppressions` | `enabled: true`, `requireReason: true`, `baseline: null`. |
 
 `verification.tier` selects the check set: `fast` is typecheck plus lint, `standard` adds test, and `full` adds build. `mode: "worktree"` applies edits in a branch worktree; `in-place` requires a clean tree unless `allowDirty` is set.
+
+`cleanup.sessionCleanup: true` makes the post-agent hook suggest `shrike clean --session --base <base>` as its next command. `suppressions.baseline` is the default path for `shrike baseline`. See [Analyses and candidates](/guides/analyses) for how candidates, baselines, and suppressions work.
+
+### `analysis`
+
+Every analysis block is off by default and never runs on the default `scan` or `report` path.
+
+| Block | Fields and defaults |
+| --- | --- |
+| `duplication` | `enabled: false`, `mode: "mild"` (`strict`, `mild`, or `weak`), `near: false`, `minLines: 5`, `minTokens: 50`, `maxGroups: 1000`. |
+| `health` | `enabled: false`, `complexityThreshold: 20`, `crapThreshold: 30`, `hotspots: false`. |
+| `architecture` | `enabled: false`, `preset: null` (`layered`, `hexagonal`, `feature-sliced`, or `deep-modules`), `zones: []`, `policies: []`. |
+| `styling` | `enabled: false`, `scope: "module"` (`module` or `global`). |
+| `flags` | `enabled: false`, `providers: []`, `maxAgeDays: null`. |
+| `coverage` | `runtime: null`, `tests: null`. |
+| `typeAware` | `enabled: false`, `tsconfig: null`, `timeoutMs: 60000`. |
+
+Each `architecture.zones[]` entry requires `name`, `include`, `allow`, and `deny` glob lists. Each `architecture.policies[]` entry requires `name`, `include`, and `denyImports`.
+
+Shrike merges each block you set over its defaults, so you only list the fields you change. In `shrike.config.json`:
+
+```json
+{
+  "analysis": {
+    "architecture": {
+      "enabled": true,
+      "zones": [{ "name": "ui", "include": ["src/ui/**"], "allow": ["src/lib/**"], "deny": ["src/server/**"] }],
+      "policies": [{ "name": "no-fs-in-ui", "include": ["src/ui/**"], "denyImports": ["fs"] }]
+    }
+  }
+}
+```
 
 ## How the config is loaded
 

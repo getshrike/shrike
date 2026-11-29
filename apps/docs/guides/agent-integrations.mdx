@@ -104,7 +104,7 @@ The installer exits `4` if any action fails. A skipped file with local edits is 
 
 ## Post-agent hook
 
-The hook computes the orphan delta, runs the configured fast checks against a stored baseline when one is available, and writes a bounded `CleanupBrief` to `.shrike/brief.json`. It never applies a deletion, commits, or changes project source. Installing it edits the client's configuration file; running it writes the brief and the CLI's normal cache snapshots.
+The hook computes the orphan delta, adds Guard-and-Go findings when budget remains, runs the configured fast checks against a stored baseline when one is available, and writes a bounded `CleanupBrief` to `.shrike/brief.json`. It never applies a deletion, commits, or changes project source. Installing it edits the client's configuration file; running it writes the brief and the CLI's normal cache snapshots.
 
 `shrike install` installs the hook for selected `claude`, `cursor`, and `opencode` targets unless you pass `--no-hook`. To install only one hook directly:
 
@@ -143,9 +143,12 @@ Use `npx getshrike hook uninstall --claude|--cursor|--opencode` to remove only S
 ### Budget and output
 
 - 60-second total budget, 40 seconds for fast checks, and a 55-second cap on the delta child process.
+- A Guard-and-Go pass that would overrun the budget is skipped.
 - On timeout the hook degrades to delta-only and exits `0`; a failed check never blocks the agent.
 - The brief is capped at 20 items and 32 KB and treats repository-derived strings as untrusted data.
-- The human summary ends with `Next: shrike plan --base <base>`.
+- The human summary ends with `Next: shrike plan --base <base>`. When `cleanup.sessionCleanup` is `true` in the [configuration](/reference/configuration), it ends with `Next: shrike clean --session --base <base>` instead.
+
+For a brief on demand, run `npx getshrike session brief --base <ref>`. It reports the delta, Guard-and-Go findings, new duplicates, and unused dependencies. To act on it, [`clean --session`](/guides/cleanup-actions#session-cleanup) runs verified cleanup limited to the files the session changed.
 
 <Note>
   The hook does not capture a baseline itself. The baseline is captured by `clean` or `prune`; when a stored baseline is present, the hook uses it to explain pre-existing failures.
@@ -157,7 +160,7 @@ Use `npx getshrike hook uninstall --claude|--cursor|--opencode` to remove only S
 npx getshrike mcp serve
 ```
 
-The server speaks JSON-RPC over stdio, with one request per line. It offers four read-only tools:
+The server speaks JSON-RPC over stdio, with one request per line. It offers these read-only tools:
 
 | Tool | Arguments | What it returns |
 | --- | --- | --- |
@@ -165,8 +168,15 @@ The server speaks JSON-RPC over stdio, with one request per line. It offers four
 | `shrike_plan` | `base` (optional) | Deletion batches and blast radius. |
 | `shrike_proof` | `symbol` (required, `path#Name`) | Witness path or proof trace for a symbol. |
 | `shrike_receipt` | `id` (optional) | A receipt, or the receipt list. |
+| `shrike_cleanup_candidates` | `kind`, `confidence`, `limit` (all optional; `limit` 1 to 1000) | Filtered, capped cleanup candidates with impact and confidence. |
+| `shrike_explain_candidate` | `candidate` (required) | Evidence, gaps, and verification plan for one candidate. |
+| `shrike_verify_deletion` | `base` (optional) | A deletion plan and the CLI command that verifies it. Never applies the deletion. |
+| `shrike_duplication_groups` | `limit` (optional, 1 to 1000) | Clone groups and duplicated percentage. |
+| `shrike_coverage_status` | `path` (required), `mode` (`runtime` or `tests`, optional) | Per-candidate coverage joined to snapshot symbols. |
+| `shrike_session_cleanup_brief` | `base` (required) | Bounded post-agent cleanup brief for a session base. |
+| `shrike_cleanup_budget` | None | Current dead weight, duplication, and unused dependency budget. |
 
-No tool applies deletions or runs project checks. Tools may write engine cache snapshots, and `shrike_plan` stores plan artifacts under `.shrike/`. No tool reads `.env`. Output is truncated at 256 KB with a marker, and `base`, `symbol`, and `id` arguments are validated before use. The server still needs the native engine available to the CLI.
+No tool applies deletions, edits project source, or runs project checks. Tools may write engine cache snapshots, and `shrike_plan` stores plan artifacts under `.shrike/`. No tool reads `.env`. Output is truncated at 256 KB with a marker, and `base`, `symbol`, and `id` arguments are validated before use. The server still needs the native engine available to the CLI.
 
 ## Next
 

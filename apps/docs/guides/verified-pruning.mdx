@@ -55,7 +55,7 @@ npx shrike receipt
 npx shrike receipt rcpt_<id>
 ```
 
-Receipts are content-addressed JSON files under `.shrike/receipts/`. Each one records the base and head commits, plan and batch IDs, build evidence, removed symbols and files, per-check results (status, baseline comparison, classification), the outcome, rejected items, the policy, a content hash, and a recovery reference when applicable. `--json` prints the whole receipt.
+Receipts are content-addressed JSON files under `.shrike/receipts/`. Each one records the base and head commits, plan and batch IDs, build evidence, removed symbols and files, per-check results (status, baseline comparison, classification), the outcome, rejected items, the policy, a content hash, and a recovery reference when applicable. Schema `1.1` receipts also record [deletion coverage](/guides/cleanup-actions#deletion-coverage), evidence, gaps, and removal assertions. `--json` prints the whole receipt; `shrike receipt --summary` aggregates every receipt.
 
 `npx shrike verify --plan <plan-id>` re-runs verification for a saved plan in a fresh worktree and writes new receipts. If the plan was computed on a dirty tree, or HEAD or the merge base no longer matches, verification exits `4` and asks you to re-plan.
 

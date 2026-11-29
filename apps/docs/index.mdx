@@ -45,7 +45,7 @@ Example output — your project will show its own numbers.
 
 Shrike fails closed. An item that is an entry, public API, generated, unparsed, or reachable through an unknown edge is **protected** and reported with a reason instead of being deleted. Repository content is treated as data, never as instructions; the analyzer does not spawn processes or open sockets.
 
-Dependencies are reported separately and are always **advisory**. Shrike never removes or edits a dependency automatically.
+Dependencies are reported separately and are **advisory** in the report. Shrike changes a dependency only when you run the explicit [`clean --deps` or `clean --move-deps`](/guides/cleanup-actions#dependencies) action, which verifies the change like any other cleanup.
 
 ## Who it is for
 

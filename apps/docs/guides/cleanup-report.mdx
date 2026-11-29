@@ -117,7 +117,7 @@ Use `npx getshrike why <path#Name>` to get the engine's witness or proof trace f
 
 ## Dependencies are advisory
 
-Unused, unlisted, and transitive dependency findings appear in `dependencies` with `"advisory": true`. The plain report labels them **advisory** and only prints rows with `--verbose`. Shrike never removes or edits a dependency, and `clean` does not touch `package.json` for dependency findings.
+Unused, unlisted, and transitive dependency findings appear in `dependencies` with `"advisory": true`. The plain report labels them **advisory** and only prints rows with `--verbose`. `clean` and `clean --all` do not touch `package.json` for dependency findings. Removing or moving a dependency is a separate, explicit action: see [Cleanup actions](/guides/cleanup-actions#dependencies).
 
 ## Diagnostics
 
