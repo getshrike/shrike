@@ -59,6 +59,12 @@ pub fn module_symbol_key(file: &str) -> String {
     symbol_key(file, MODULE_SYMBOL_NAME)
 }
 
+/// File portion of a symbol key. Keys without `#` are already file paths.
+#[must_use]
+pub fn file_of_symbol_key(key: &str) -> &str {
+    key.split_once('#').map_or(key, |(file, _)| file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

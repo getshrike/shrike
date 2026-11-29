@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
-use shrike_core::glob::is_included;
+use shrike_core::is_included;
 use shrike_core::{EngineConfig, content_hash};
 use shrike_syntax::{FileSummary, parse_source};
 
@@ -37,6 +37,7 @@ const APP_ROUTE_STEMS: &[&str] = &[
 ];
 
 /// Analyze source files from disk. Used by the engine and tests.
+#[must_use]
 pub fn analyze_paths(root: &Path, config: &EngineConfig, paths: &[String]) -> GraphSnapshot {
     let summaries: Vec<FileSummary> = paths
         .iter()
@@ -145,7 +146,7 @@ impl<'a> PathFilter<'a> {
             return self
                 .ignore_patterns
                 .iter()
-                .any(|pattern| shrike_core::glob::glob_match(pattern, path));
+                .any(|pattern| shrike_core::glob_match(pattern, path));
         }
         self.ignore.is_match(path)
     }
@@ -172,6 +173,7 @@ impl<'a> PathFilter<'a> {
 /// so the walker reads the repository's own ignore rules instead of guessing
 /// every possible output name. Untracked source files that are not ignored are
 /// still scanned.
+#[must_use]
 pub fn discover(root: &Path, config: &EngineConfig) -> Discovery {
     const OUTPUT_DIRECTORIES: &[&str] = &[
         "node_modules",
@@ -398,7 +400,7 @@ mod tests {
                     filter.ignored(path),
                     ignore
                         .iter()
-                        .any(|pattern| shrike_core::glob::glob_match(pattern, path)),
+                        .any(|pattern| shrike_core::glob_match(pattern, path)),
                     "ignored mismatch: include={include:?} ignore={ignore:?} path={path:?}"
                 );
                 assert_eq!(

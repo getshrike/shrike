@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shrike.dev/schemas/health.schema.json",
+  "title": "Shrike health report",
+  "description": "Complexity and CRAP metrics from the opt-in `health` analysis. Health is a refactoring signal, never a deletion candidate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "graphHash", "functions", "files", "hotspots", "summary"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "graphHash": {
+      "$ref": "#/$defs/hash"
+    },
+    "functions": {
+      "type": "array",
+      "description": "Ordered by descending cyclomatic complexity, then symbol, then start line.",
+      "items": {
+        "$ref": "#/$defs/functionHealth"
+      }
+    },
+    "files": {
+      "type": "array",
+      "description": "Ordered by path.",
+      "items": {
+        "$ref": "#/$defs/fileHealth"
+      }
+    },
+    "hotspots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/hotspot"
+      }
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^(sha256|blake3):[0-9a-f]{64}$"
+    },
+    "filePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^#]+$"
+    },
+    "functionHealth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "file", "cyclomatic", "cognitive", "lines", "params", "nesting", "startLine", "endLine"],
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "cyclomatic": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cognitive": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "params": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nesting": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "crapBasisPoints": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "fileHealth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "functions", "lines", "maxCyclomatic", "maxCognitive"],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/filePath"
+        },
+        "functions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxCyclomatic": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxCognitive": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "hotspot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "file", "cyclomatic", "churn", "score"],
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "cyclomatic": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "churn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "score": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["functions", "files", "highComplexity", "highCrap"],
+      "properties": {
+        "functions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "highComplexity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "highCrap": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

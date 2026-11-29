@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use shrike_core::glob::glob_match;
-use shrike_core::ids::{module_symbol_key, symbol_key};
+use shrike_core::glob_match;
 use shrike_core::{Diagnostic, Span};
+use shrike_core::{module_symbol_key, symbol_key};
 use shrike_syntax::{
     BindingKind, DeclarationKind, DynamicKind, DynamicSpecifier, ExportedConstValue, FileSummary,
     ImportRecord, ParseStatus,
@@ -10,8 +10,8 @@ use shrike_syntax::{
 
 use super::Builder;
 use super::entries::NEXT_APP_ROOT_ONLY_STEMS;
+use crate::builder::support::{declaration_kind, edge};
 use crate::types::{FileRecord, SymbolRecord};
-use crate::util::{declaration_kind, edge};
 
 /// Server-only exports that Next.js rejects from a `"use client"` page or
 /// layout at build time.
@@ -611,6 +611,7 @@ impl<'a> Builder<'a> {
                 package,
                 public_api,
                 lines: summary.line_count,
+                dead_branches: summary.dead_branches.clone(),
             });
             if summary.parse_status != ParseStatus::Ok {
                 diagnostics.extend(summary.diagnostics.clone());

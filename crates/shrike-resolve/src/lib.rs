@@ -7,12 +7,12 @@
 //! classified as external rather than guessed.
 
 mod config;
+mod path;
 mod resolver;
 mod types;
-mod util;
 
 #[cfg(test)]
 mod tests;
 
+pub use crate::path::normalize_path;
 pub use crate::types::{PackageInfo, ResolvedSpecifier, Resolver};
-pub use crate::util::normalize_path;

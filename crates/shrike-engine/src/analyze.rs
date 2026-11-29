@@ -12,6 +12,7 @@ use crate::payloads::{AnalyzePayload, CacheManifest, ManifestEntry};
 /// A built snapshot plus its canonical JSON. The JSON is produced once and
 /// reused for the cache file and the protocol response; serializing a
 /// repository-sized snapshot is expensive enough to matter on every scan.
+#[derive(Debug)]
 pub(crate) struct Analyzed {
     pub(crate) snapshot: shrike_graph::GraphSnapshot,
     pub(crate) snapshot_json: String,

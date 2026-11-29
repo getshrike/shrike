@@ -58,6 +58,68 @@ fn unused_files_require_no_entry_and_no_incoming_import() {
 }
 
 #[test]
+fn dynamic_code_blocks_every_candidate_in_its_file_but_not_siblings() {
+    let snapshot = snapshot(&[
+        (
+            "src/dynamic.test.ts",
+            "import { usedEval } from './eval';\n\
+             import { usedFunction } from './function';\n\
+             import { usedStatic } from './static';\n\
+             test('dynamic code', () => { usedEval(); usedFunction(); usedStatic(); });\n",
+        ),
+        (
+            "src/eval.ts",
+            "export function usedEval() { return 1; }\n\
+             export function unusedEval() { return 2; }\n\
+             export function runEval() { return eval('1'); }\n",
+        ),
+        (
+            "src/function.ts",
+            "export function usedFunction() { return 1; }\n\
+             export function unusedFunction() { return 2; }\n\
+             export function runFunction() { return new Function('return 1'); }\n",
+        ),
+        (
+            "src/static.ts",
+            "export function usedStatic() { return 1; }\n\
+             export function unusedStatic() { return 2; }\n",
+        ),
+    ]);
+    assert!(
+        snapshot
+            .unknowns
+            .iter()
+            .any(|unknown| { unknown.scope == "file" && unknown.file == "src/eval.ts" }),
+        "eval records a file-scope unknown: {:?}",
+        snapshot.unknowns
+    );
+    assert!(
+        snapshot.is_live("src/eval.ts#unusedEval"),
+        "eval can reach every binding in its file: {:?}",
+        snapshot.live
+    );
+    assert!(
+        !snapshot.is_candidate("src/eval.ts#unusedEval"),
+        "{:?}",
+        snapshot.candidates
+    );
+    assert!(
+        snapshot.is_live("src/function.ts#unusedFunction"),
+        "new Function can reach every binding in its file"
+    );
+    assert!(
+        !snapshot.is_candidate("src/function.ts#unusedFunction"),
+        "{:?}",
+        snapshot.candidates
+    );
+    assert!(
+        snapshot.is_candidate("src/static.ts#unusedStatic"),
+        "a sibling file without dynamic code still reports dead code: {:?}",
+        snapshot.candidates
+    );
+}
+
+#[test]
 fn unimported_server_actions_are_candidates_by_default() {
     let snapshot = snapshot(&[
         (

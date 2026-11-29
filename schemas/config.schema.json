@@ -8,9 +8,9 @@
   "properties": {
     "schemaVersion": {
       "type": "string",
-      "const": "1.0",
-      "default": "1.0",
-      "description": "Configuration schema version. Default: \"1.0\"."
+      "enum": ["1.0", "1.1"],
+      "default": "1.1",
+      "description": "Configuration schema version. Default: \"1.1\"."
     },
     "include": {
       "type": "array",
@@ -131,6 +131,18 @@
     "build": {
       "$ref": "#/$defs/build",
       "description": "Optional Next.js build-graph evidence. Defaults: evidence false, snapshot \".next/analyze.jsonl\", requireEvidence false."
+    },
+    "analysis": {
+      "$ref": "#/$defs/analysis",
+      "description": "Opt-in analyses. Every block is disabled by default and never runs on the default scan/report path."
+    },
+    "cleanup": {
+      "$ref": "#/$defs/cleanup",
+      "description": "Unified cleanup candidate policy. Defaults: confidenceThreshold \"strong\", guardAndGo true, sessionCleanup false, contextCost true."
+    },
+    "suppressions": {
+      "$ref": "#/$defs/suppressions",
+      "description": "Suppression and baseline policy. Defaults: enabled true, requireReason true, baseline null."
     }
   },
   "$defs": {
@@ -200,6 +212,151 @@
         "evidence": { "type": "boolean", "default": false, "description": "Consume next analyze export evidence by default. Default: false." },
         "snapshot": { "type": "string", "minLength": 1, "default": ".next/analyze.jsonl", "description": "Path to the JSONL build export. Default: \".next/analyze.jsonl\"." },
         "requireEvidence": { "type": "boolean", "default": false, "description": "Fail closed with exit 4 when evidence is absent, stale, malformed, or unsupported. Default: false." }
+      }
+    },
+    "analysis": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Opt-in analyses. Every block is disabled by default and never runs on the default scan/report path.",
+      "properties": {
+        "duplication": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "mode": { "type": "string", "enum": ["strict", "mild", "weak"], "default": "mild" },
+            "near": { "type": "boolean", "default": false },
+            "minLines": { "type": "integer", "minimum": 1, "default": 5 },
+            "minTokens": { "type": "integer", "minimum": 1, "default": 50 },
+            "maxGroups": { "type": "integer", "minimum": 1, "default": 1000 }
+          }
+        },
+        "health": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "complexityThreshold": { "type": "integer", "minimum": 1, "default": 20 },
+            "crapThreshold": { "type": "integer", "minimum": 1, "default": 30 },
+            "hotspots": { "type": "boolean", "default": false }
+          }
+        },
+        "architecture": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "preset": {
+              "oneOf": [
+                { "type": "string", "enum": ["layered", "hexagonal", "feature-sliced", "deep-modules"] },
+                { "type": "null" }
+              ],
+              "default": null
+            },
+            "zones": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/zoneRule" },
+              "default": []
+            },
+            "policies": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/policyRule" },
+              "default": []
+            }
+          }
+        },
+        "styling": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "scope": { "type": "string", "enum": ["module", "global"], "default": "module" }
+          }
+        },
+        "flags": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "providers": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [] },
+            "maxAgeDays": {
+              "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }],
+              "default": null
+            }
+          }
+        },
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "runtime": {
+              "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
+              "default": null
+            },
+            "tests": {
+              "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
+              "default": null
+            }
+          }
+        },
+        "typeAware": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "tsconfig": {
+              "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
+              "default": null
+            },
+            "timeoutMs": { "type": "integer", "minimum": 1, "default": 60000 }
+          }
+        }
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "includeKinds": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [] },
+        "excludeKinds": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [] },
+        "confidenceThreshold": { "type": "string", "enum": ["proven", "strong", "probable"], "default": "strong" },
+        "requireRemovalAssertion": { "type": "boolean", "default": false },
+        "guardAndGo": { "type": "boolean", "default": true },
+        "sessionCleanup": { "type": "boolean", "default": false },
+        "contextCost": { "type": "boolean", "default": true }
+      }
+    },
+    "suppressions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "requireReason": { "type": "boolean", "default": true },
+        "baseline": {
+          "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
+          "default": null
+        }
+      }
+    },
+    "zoneRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "include", "allow", "deny"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "include": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "allow": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "deny": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "policyRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "include", "denyImports"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "include": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "denyImports": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       }
     }
   },

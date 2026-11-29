@@ -14,7 +14,9 @@ mod classes;
 mod collector;
 mod component_loader;
 mod component_props;
+mod dead_branch;
 mod declarations;
+mod dynamic_code;
 mod enums;
 mod html;
 mod mdx;
@@ -131,6 +133,7 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
                 dynamic: Vec::new(),
                 client_only_dynamic_specifiers: Vec::new(),
                 unknown: Vec::new(),
+                dead_branches: Vec::new(),
                 generated,
                 diagnostics,
             };
@@ -186,6 +189,7 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
             dynamic: Vec::new(),
             client_only_dynamic_specifiers: Vec::new(),
             unknown: Vec::new(),
+            dead_branches: Vec::new(),
             generated,
             diagnostics: vec![Diagnostic::error("parse_error", message).in_file(path)],
         };
@@ -239,12 +243,17 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
         dynamic: Vec::new(),
         client_only_dynamic_specifiers: Vec::new(),
         unknown: Vec::new(),
+        dead_branches: Vec::new(),
         generated,
         diagnostics: Vec::new(),
     };
 
     for statement in &program.body {
         statements::extract_statement(statement, source, &line_index, &mut summary);
+    }
+    summary.dead_branches = dead_branch::detect(&program, source, &line_index);
+    if let Some(record) = dynamic_code::detect(&program, source, &line_index) {
+        summary.unknown.push(record);
     }
     summary.server_action_module = server_actions::is_server_action_module(&program);
     summary.inline_server_action_exports = server_actions::inline_server_action_exports(&program);

@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shrike.dev/schemas/flags.schema.json",
+  "title": "Shrike feature-flag report",
+  "description": "Flag reads and deterministic retirement evidence from the opt-in `flags` analysis. Dynamic access blocks retirement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "graphHash", "flags", "summary", "diagnostics"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.1"
+    },
+    "graphHash": {
+      "$ref": "#/$defs/hash"
+    },
+    "flags": {
+      "type": "array",
+      "description": "Ordered by flag name.",
+      "items": {
+        "$ref": "#/$defs/flag"
+      }
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^(sha256|blake3):[0-9a-f]{64}$"
+    },
+    "filePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^#]+$"
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "line", "column"],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "readSite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "span", "provider"],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "branch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "span", "dead"],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "dead": {
+          "type": "string",
+          "enum": ["then", "else"]
+        },
+        "removalSpan": {
+          "$ref": "#/$defs/span",
+          "description": "Whole-statement span. Present only when the branch that executes is empty, so deleting the if cannot remove live code."
+        }
+      }
+    },
+    "flag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "provider", "state", "readSites", "retirement", "dynamic"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "enum": ["on", "off", "unknown"]
+        },
+        "readSites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/readSite"
+          }
+        },
+        "ageDays": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Host-side `git blame` age at the oldest read site. Absent unless `--flag-age` or `--max-age-days` ran; null when git history is unavailable."
+        },
+        "retirement": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "literal-constant",
+              "single-read-site",
+              "test-only",
+              "defined-never-read",
+              "identical-branches",
+              "empty-branch",
+              "guards-dead-code"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "dynamic": {
+          "type": "boolean"
+        },
+        "branches": {
+          "type": "array",
+          "description": "Literal-constant guards with an exact removable statement. Empty when no safe branch exists.",
+          "items": {
+            "$ref": "#/$defs/branch"
+          }
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["flags", "retirable", "dynamicFiles"],
+      "properties": {
+        "flags": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retirable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dynamicFiles": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

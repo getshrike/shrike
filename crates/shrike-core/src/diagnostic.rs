@@ -22,6 +22,10 @@ pub struct Diagnostic {
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub span: Option<Span>,
+    /// Exact span a verified removal action may delete. Only diagnostics that
+    /// are safe to promote carry it; advisory findings leave it unset.
+    #[serde(rename = "removalSpan", skip_serializing_if = "Option::is_none")]
+    pub removal_span: Option<Span>,
 }
 
 impl Diagnostic {
@@ -33,6 +37,7 @@ impl Diagnostic {
             message: message.into(),
             file: None,
             span: None,
+            removal_span: None,
         }
     }
 
@@ -44,6 +49,7 @@ impl Diagnostic {
             message: message.into(),
             file: None,
             span: None,
+            removal_span: None,
         }
     }
 
@@ -55,6 +61,7 @@ impl Diagnostic {
             message: message.into(),
             file: None,
             span: None,
+            removal_span: None,
         }
     }
 
@@ -67,6 +74,13 @@ impl Diagnostic {
     #[must_use]
     pub fn at(mut self, span: Span) -> Self {
         self.span = Some(span);
+        self
+    }
+
+    /// Mark this diagnostic as safe for the verified member-removal action.
+    #[must_use]
+    pub fn removing(mut self, span: Span) -> Self {
+        self.removal_span = Some(span);
         self
     }
 }

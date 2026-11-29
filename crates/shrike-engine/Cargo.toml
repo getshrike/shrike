@@ -18,6 +18,12 @@ shrike-graph = { workspace = true }
 shrike-delta = { workspace = true }
 shrike-plan = { workspace = true }
 shrike-evidence = { workspace = true }
+shrike-clones = { workspace = true }
+shrike-health = { workspace = true }
+shrike-arch = { workspace = true }
+shrike-flags = { workspace = true }
+shrike-css = { workspace = true }
+shrike-security = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 blake3 = { workspace = true }
