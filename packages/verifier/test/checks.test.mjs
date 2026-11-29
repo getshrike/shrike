@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { detectChecks } from "../src/checks.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { detectChecks, detectPackageManager, detectPackageManagerOrNull } from "../src/checks.ts";
 import { runCheck } from "../src/run.ts";
 
 test("type-check is recognized as the typecheck script", () => {
@@ -70,4 +73,19 @@ test("project checks inherit only the safe environment unless a secret is declar
     if (previous === undefined) delete process.env[key];
     else process.env[key] = previous;
   }
+});
+
+test("package manager detection distinguishes missing from a fallback label", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shrike-manager-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  assert.equal(detectPackageManagerOrNull(root), null);
+  assert.equal(detectPackageManager(root), "pnpm");
+
+  writeFileSync(join(root, "package.json"), JSON.stringify({ packageManager: "yarn@4.5.0" }));
+  assert.equal(detectPackageManagerOrNull(root), "yarn");
+
+  rmSync(join(root, "package.json"));
+  writeFileSync(join(root, "bun.lock"), "");
+  assert.equal(detectPackageManagerOrNull(root), "bun");
 });

@@ -1,9 +1,11 @@
-import type { BriefBlockedItem, BriefDeltaItem, CleanupBrief, CleanupBriefInput } from "../types.ts";
+import type {
+  BriefBlockedItem, BriefDeltaItem, BriefGuardFinding, CleanupBrief, CleanupBriefInput,
+} from "../types.ts";
 import {
   DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS, UNTRUSTED_NOTICE, isRecord, sanitizePath, sanitizeText,
 } from "./sanitize.ts";
 import {
-  byteLength, parseBlockedItem, parseDeltaItem, parseSuggestedBatch,
+  byteLength, parseBlockedItem, parseDeltaItem, parseGuardFinding, parseSuggestedBatch,
 } from "./parse.ts";
 
 /**
@@ -35,6 +37,19 @@ export function buildCleanupBrief(input: CleanupBriefInput): CleanupBrief {
     if (item) blocked.push(item);
   }
 
+  // Guard findings arrive either as the raw `guard` report or as its findings
+  // array, so a caller can pass whichever it has without reshaping the data.
+  const rawGuards = Array.isArray(input.guards)
+    ? input.guards
+    : isRecord(input.guards) && Array.isArray(input.guards.findings)
+      ? input.guards.findings
+      : [];
+  const guardFindings: BriefGuardFinding[] = [];
+  for (const raw of rawGuards.slice(0, maxItems)) {
+    const finding = parseGuardFinding(raw, input.repo);
+    if (finding) guardFindings.push(finding);
+  }
+
   const filesFromDelta = Array.isArray(delta.newlyDeadFiles)
     ? delta.newlyDeadFiles.filter((item): item is string => typeof item === "string")
     : [];
@@ -58,6 +73,9 @@ export function buildCleanupBrief(input: CleanupBriefInput): CleanupBrief {
     allItems.reduce((sum, item) => sum + (item.estimatedLines ?? 0), 0);
 
   const base = sanitizeText(input.base, 256) || "origin/main";
+  const session = input.sessionCleanup
+    ? `shrike clean --session --base ${base}`
+    : null;
   const brief: CleanupBrief = {
     schemaVersion: "1.0",
     kind: "cleanup-brief",
@@ -74,15 +92,17 @@ export function buildCleanupBrief(input: CleanupBriefInput): CleanupBrief {
     preexisting: Math.max(0, Math.trunc(input.preexisting ?? 0)),
     top: allItems.slice(0, maxItems),
     blocked: blocked.slice(0, maxItems),
+    guardFindings,
     suggestedBatch: parseSuggestedBatch(input.suggestedBatch, input.repo),
     commands: {
       plan: `shrike plan --base ${base}`,
       prune: `shrike prune --base ${base} --verify --receipt`,
       proof: `shrike proof ${allItems[0]?.symbol ?? "<symbol>"}`,
+      session,
     },
     limits: { maxItems, maxBytes },
-    nextCommand: `shrike plan --base ${base}`,
-    truncated: allItems.length > maxItems,
+    nextCommand: session ?? `shrike plan --base ${base}`,
+    truncated: allItems.length > maxItems || rawGuards.length > maxItems,
   };
 
   // Enforce the byte cap by trimming the advisory payload, never the notice.
@@ -92,6 +112,10 @@ export function buildCleanupBrief(input: CleanupBriefInput): CleanupBrief {
   }
   while (byteLength(brief) > maxBytes && brief.blocked.length > 0) {
     brief.blocked.pop();
+    brief.truncated = true;
+  }
+  while (byteLength(brief) > maxBytes && brief.guardFindings.length > 0) {
+    brief.guardFindings.pop();
     brief.truncated = true;
   }
   if (byteLength(brief) > maxBytes) {

@@ -48,6 +48,8 @@ export interface ReceiptBuild {
 
 export interface ReceiptBatch {
   id: string;
+  /** The verified action, such as `remove-member` or `remove-dependency`. */
+  action?: string;
   symbols: string[];
   files: string[];
   linesRemoved: number;
@@ -108,8 +110,36 @@ export interface ReceiptRecovery {
   restoreCommand: string;
 }
 
+export type ReceiptSchemaVersion = "1.0" | "1.1";
+
+export interface ReceiptDeletionCoverage {
+  plannedLines: number;
+  removedLines: number;
+  retainedLines: number;
+  addedLines: number;
+  outOfScopeLines: number;
+  verdict: "complete" | "incomplete-deletion" | "guard-and-go" | "out-of-scope-deletion";
+}
+
+export interface ReceiptEvidence {
+  kind: string;
+  status: "supports" | "contradicts" | "unknown";
+  coverage: "complete" | "partial" | "unavailable";
+  detail?: string;
+}
+
+export interface ReceiptGap {
+  kind: string;
+  reason: string;
+}
+
+export interface ReceiptRemovalAssertion {
+  command: string;
+  script: string;
+}
+
 export interface Receipt {
-  schemaVersion: "1.0";
+  schemaVersion: ReceiptSchemaVersion;
   id: string;
   createdAt: string;
   /** SHA-256 of the canonical receipt excluding createdAt, id, and this field. */
@@ -126,6 +156,10 @@ export interface Receipt {
   policy: ReceiptPolicy;
   environment: ReceiptEnvironment;
   recovery?: ReceiptRecovery;
+  deletionCoverage?: ReceiptDeletionCoverage;
+  evidence?: ReceiptEvidence[];
+  gaps?: ReceiptGap[];
+  removalAssertion?: ReceiptRemovalAssertion;
 }
 
 /** Input accepted by `buildReceipt`; id, hash, and timestamp are derived. */
@@ -142,6 +176,10 @@ export interface ReceiptInput {
   policy: ReceiptPolicy;
   environment: ReceiptEnvironment;
   recovery?: ReceiptRecovery;
+  deletionCoverage?: ReceiptDeletionCoverage;
+  evidence?: ReceiptEvidence[];
+  gaps?: ReceiptGap[];
+  removalAssertion?: ReceiptRemovalAssertion;
   createdAt?: string;
 }
 

@@ -1,32 +1,13 @@
 /** Protocol version locked by the host/engine contract. */
-export const PROTOCOL_VERSION = "1.0";
+import { PROTOCOL_VERSION } from "@shrike/protocol";
+import type {
+  EngineError as ProtocolErrorPayload,
+  EngineRequest as ProtocolRequest,
+  EngineResponse as ProtocolResponse,
+} from "@shrike/protocol";
 
-export interface ProtocolRequest {
-  protocolVersion: "1.0";
-  id: string;
-  command: string;
-  payload: unknown;
-}
-
-export interface ProtocolErrorPayload {
-  code: string;
-  message: string;
-  details?: unknown;
-}
-
-export type ProtocolResponse<T = unknown> =
-  | {
-      protocolVersion: "1.0";
-      id: string;
-      ok: true;
-      result: T;
-    }
-  | {
-      protocolVersion: "1.0";
-      id: string;
-      ok: false;
-      error: ProtocolErrorPayload;
-    };
+export { PROTOCOL_VERSION };
+export type { ProtocolErrorPayload, ProtocolRequest, ProtocolResponse };
 
 export class EngineProtocolError extends Error {
   readonly details: string | undefined;

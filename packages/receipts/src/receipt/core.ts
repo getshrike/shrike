@@ -6,7 +6,7 @@ import { validateReceipt } from "../validate.ts";
 export function buildReceipt(input: ReceiptInput): Receipt {
   const { createdAt, ...rest } = input;
   const payload = {
-    schemaVersion: "1.0" as const,
+    schemaVersion: "1.1" as const,
     ...rest,
     rejected: input.rejected ?? [],
   };
@@ -27,7 +27,7 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 /** Recompute the content hash and id, reporting any mismatch. */
 export function verifyReceipt(receipt: Receipt): ReceiptVerification {
   const problems: string[] = [];
-  if (receipt.schemaVersion !== "1.0") {
+  if (receipt.schemaVersion !== "1.0" && receipt.schemaVersion !== "1.1") {
     problems.push(`unsupported schemaVersion: ${String(receipt.schemaVersion)}`);
   }
   if (typeof receipt.contentHash !== "string" || receipt.contentHash.length === 0) {

@@ -64,15 +64,24 @@
   },
   "devDependencies": {
     "@shrike/agent": "workspace:*",
+    "@shrike/coverage": "workspace:*",
     "@shrike/protocol": "workspace:*",
+    "@shrike/plugins": "workspace:*",
+    "@shrike/migrate": "workspace:*",
+    "@shrike/lsp": "workspace:*",
     "@shrike/receipts": "workspace:*",
+    "@shrike/reporters": "workspace:*",
+    "@shrike/surface": "workspace:*",
     "@shrike/testkit": "workspace:*",
+    "@shrike/type-aware": "workspace:*",
     "@shrike/verifier": "workspace:*",
     "@types/node": "^24.0.0",
     "@types/react": "19.2.2",
     "ink": "7.1.1",
     "ink-testing-library": "^4.0.0",
     "react": "19.2.9",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "@shrike/similar": "workspace:*",
+    "@shrike/mutation": "workspace:*"
   }
 }

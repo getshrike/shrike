@@ -1,5 +1,10 @@
 import type { BisectOptions, BisectResult, BisectState, BisectUnit } from "./types.ts";
 
+/** Code-point comparison. Never use locale collation in analysis output. */
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function findRoot(parent: number[], index: number): number {
   let current = index;
   while (parent[current] !== current) {
@@ -38,8 +43,8 @@ export function clusterUnits<T extends BisectUnit>(units: T[]): T[][] {
   }
 
   return [...groups.values()]
-    .map((group) => group.sort((a, b) => a.id.localeCompare(b.id)))
-    .sort((a, b) => (a[0]?.id ?? "").localeCompare(b[0]?.id ?? ""));
+    .map((group) => group.sort((a, b) => compareText(a.id, b.id)))
+    .sort((a, b) => compareText(a[0]?.id ?? "", b[0]?.id ?? ""));
 }
 
 function splitClusters<T extends BisectUnit>(clusters: T[][]): [T[], T[]] {
@@ -151,7 +156,7 @@ export async function bisectFailure<T extends BisectUnit>(
   verify: (subset: T[]) => Promise<boolean>,
   options: BisectOptions = {},
 ): Promise<BisectResult<T>> {
-  const sorted = [...units].sort((a, b) => a.id.localeCompare(b.id));
+  const sorted = [...units].sort((a, b) => compareText(a.id, b.id));
   const state: BisectState = {
     attempts: 0,
     maxAttempts: options.maxAttempts ?? 32,

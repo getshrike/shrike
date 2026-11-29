@@ -27,6 +27,15 @@ export interface BriefSuggestedBatch {
   lines?: number;
 }
 
+/** A Guard-and-Go finding: dead code retained behind a newly added guard. */
+export interface BriefGuardFinding {
+  symbol: string;
+  file: string;
+  line: number;
+  headGuard?: string;
+  retainedLines?: number;
+}
+
 export interface CleanupBriefLimits {
   maxItems: number;
   maxBytes: number;
@@ -36,6 +45,8 @@ export interface CleanupBriefCommands {
   plan: string;
   prune: string;
   proof: string;
+  /** Present only when the project opted in to session cleanup. */
+  session: string | null;
 }
 
 export interface CleanupBrief {
@@ -58,6 +69,7 @@ export interface CleanupBrief {
   preexisting: number;
   top: BriefDeltaItem[];
   blocked: BriefBlockedItem[];
+  guardFindings: BriefGuardFinding[];
   suggestedBatch: BriefSuggestedBatch | null;
   commands: CleanupBriefCommands;
   limits: CleanupBriefLimits;
@@ -72,8 +84,12 @@ export interface CleanupBriefInput {
   dirty: boolean;
   /** Raw delta result from the engine. Treated as untrusted data. */
   delta: unknown;
+  /** Raw `guard` result from the engine. Treated as untrusted data. */
+  guards?: unknown;
   checks?: string;
   preexisting?: number;
+  /** Suggest `clean --session` as the next command; never applies it. */
+  sessionCleanup?: boolean;
   changedFiles?: string[];
   blocked?: BriefBlockedItem[];
   suggestedBatch?: BriefSuggestedBatch | null;

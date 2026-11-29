@@ -1,5 +1,5 @@
 import type {
-  BriefBlockedItem, BriefDeltaItem, BriefSuggestedBatch, BriefTrigger,
+  BriefBlockedItem, BriefDeltaItem, BriefGuardFinding, BriefSuggestedBatch, BriefTrigger,
 } from "../types.ts";
 import { DEFAULT_MAX_ITEMS, isRecord, sanitizePath, sanitizeText } from "./sanitize.ts";
 
@@ -54,6 +54,37 @@ export function parseBlockedItem(value: unknown, repoRoot?: string): BriefBlocke
   if (typeof value.symbol === "string") item.symbol = sanitizeText(value.symbol, 512);
   if (typeof value.file === "string") item.file = sanitizePath(value.file, repoRoot);
   return item;
+}
+
+export function parseGuardFinding(value: unknown, repoRoot?: string): BriefGuardFinding | null {
+  if (!isRecord(value)) return null;
+  const details = isRecord(value.details) ? value.details : {};
+  const symbolRaw = typeof details.symbol === "string" ? details.symbol : "";
+  const symbol = sanitizeText(symbolRaw, 512);
+  if (!symbol) return null;
+  const fileRaw =
+    typeof value.file === "string"
+      ? value.file
+      : symbolRaw.includes("#")
+        ? symbolRaw.slice(0, symbolRaw.indexOf("#"))
+        : "";
+  const span = isRecord(value.span) ? value.span : {};
+  const line =
+    typeof span.line === "number" && Number.isFinite(span.line)
+      ? Math.max(1, Math.trunc(span.line))
+      : 1;
+  const finding: BriefGuardFinding = {
+    symbol,
+    file: sanitizePath(fileRaw || ".", repoRoot),
+    line,
+  };
+  if (typeof details.headGuard === "string") {
+    finding.headGuard = sanitizeText(details.headGuard, 256);
+  }
+  if (typeof details.retainedLines === "number" && Number.isFinite(details.retainedLines)) {
+    finding.retainedLines = Math.max(0, Math.trunc(details.retainedLines));
+  }
+  return finding;
 }
 
 export function parseSuggestedBatch(

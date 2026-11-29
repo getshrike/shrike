@@ -34,6 +34,21 @@ export async function captureBaseline(
   };
 }
 
+/**
+ * Deterministic projection of a baseline for persistence.
+ *
+ * Time and per-check duration are useful while running checks but are not part
+ * of the comparison contract (status and signature are), so they are cleared
+ * before the baseline is written to `.shrike/`.
+ */
+export function persistableBaseline(baseline: Baseline): Baseline {
+  return {
+    ...baseline,
+    capturedAt: "",
+    checks: baseline.checks.map((check) => ({ ...check, durationMs: 0 })),
+  };
+}
+
 /** An empty baseline, used when the caller has no checks to run. */
 export function emptyBaseline(
   head: string,
