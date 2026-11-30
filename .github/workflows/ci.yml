@@ -1,17 +1,11 @@
 name: ci
 
 on:
+  # Every push and pull request runs the full matrix so the protected required
+  # checks are present for all changes. Site/docs changes also run site-docs.yml.
   push:
     branches: [main, implementation]
-    # Site-only and consumer-docs-only changes run .github/workflows/site-docs.yml.
-    # Mixed changes still run the full matrix below.
-    paths-ignore:
-      - "apps/site/**"
-      - "apps/docs/**"
   pull_request:
-    paths-ignore:
-      - "apps/site/**"
-      - "apps/docs/**"
 
 permissions:
   contents: read
