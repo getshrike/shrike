@@ -1124,6 +1124,51 @@ test("a report --with flags candidate is explainable with the same analysis", { 
   }
 });
 
+test("a --base delta reads the base commit without a worktree", { skip: !hasEngine }, () => {
+  const directory = makeRepo("base-objects");
+  try {
+    write(
+      directory,
+      "package.json",
+      JSON.stringify({ name: "base-objects", private: true, main: "src/page.ts" }),
+    );
+    write(
+      directory,
+      "src/a.ts",
+      "export function kept() {\n  return 1;\n}\n",
+    );
+    write(
+      directory,
+      "src/page.ts",
+      "import { kept } from \"./a\";\nexport default function Page() {\n  return kept();\n}\n",
+    );
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    write(
+      directory,
+      "src/page.ts",
+      "export default function Page() {\n  return null;\n}\n",
+    );
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "head"]);
+
+    const delta = run(directory, ["delta", "--base", "HEAD~1", "--json"]);
+    assert.equal(delta.status, 1, delta.stderr);
+    const report = JSON.parse(delta.stdout);
+    assert.ok(
+      report.newlyDead.some((item) => item.symbol === "src/a.ts#kept"),
+      `expected kept to be newly dead: ${delta.stdout}`,
+    );
+    assert.equal(
+      existsSync(join(directory, ".shrike", "worktrees")),
+      false,
+      "the base commit was analyzed through a worktree",
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("a report --base guard candidate is explainable with the base", { skip: !hasEngine }, () => {
   const directory = makeRepo("guard-explain");
   try {

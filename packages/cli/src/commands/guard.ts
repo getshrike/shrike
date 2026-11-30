@@ -3,7 +3,7 @@ import { cacheDirectory, engineConfig, loadConfig } from "../config.ts";
 import { requestEngine } from "../engine.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { writeHuman, writeJson } from "../output.ts";
-import { analyzePair } from "../session.ts";
+import { analyzePair, guardPayload } from "../session.ts";
 import type { ArchitectureReport, GuardReport } from "../cli-types.ts";
 
 /**
@@ -60,12 +60,7 @@ export async function guardCommand(root: string, args: ParsedArgs): Promise<numb
 
   const pair = await analyzePair(root, args);
   try {
-    const report = await requestEngine<GuardReport>("guard", {
-      baseRoot: pair.baseDirectory,
-      headRoot: root,
-      baseSnapshot: pair.base,
-      headSnapshot: pair.head,
-    });
+    const report = await requestEngine<GuardReport>("guard", guardPayload(pair, root));
     if (booleanFlag(args, "json")) writeJson(report);
     else if (report.findings.length === 0) {
       writeHuman(`guard: no Guard-and-Go findings (${report.summary.suppressed} suppressed)`);

@@ -3,7 +3,7 @@ import { loadConfig } from "../config.ts";
 import { requestEngine } from "../engine.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { writeHuman, writeJson } from "../output.ts";
-import { analyze, analyzePair } from "../session.ts";
+import { analyze, analyzePair, guardPayload } from "../session.ts";
 import type { CleanupCandidate, CleanupProjection } from "@shrike/protocol";
 import type { GuardReport } from "../cli-types.ts";
 
@@ -57,12 +57,7 @@ export async function explainCommand(root: string, args: ParsedArgs): Promise<nu
   if (stringFlag(args, "base") !== undefined) {
     const pair = await analyzePair(root, args, { extraFlags: ["with", "all"] });
     try {
-      const guard = await requestEngine<GuardReport>("guard", {
-        baseRoot: pair.baseDirectory,
-        headRoot: root,
-        baseSnapshot: pair.base,
-        headSnapshot: pair.head,
-      });
+      const guard = await requestEngine<GuardReport>("guard", guardPayload(pair, root));
       ({ projection } = await projectCleanupForRoot(
         root,
         pair.head,

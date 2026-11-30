@@ -4,7 +4,7 @@
   "title": "Shrike engine protocol envelope",
   "description": "A single line of the versioned, line-delimited JSON contract between the Shrike TypeScript host and the Rust engine. A line is either a request or a response. One request per line, one response per line; a malformed or partial response is a protocol error and fails closed.",
   "type": "object",
-  "$comment": "protocolVersion is independent of toolVersion. A breaking change bumps protocolVersion and invalidates cached plans. The canonical command set is ping, version, analyze, scan, delta, plan, proof, join-build, augment-build, cleanup.",
+  "$comment": "protocolVersion is independent of toolVersion. A breaking change bumps protocolVersion and invalidates cached plans. The canonical command set is ping, version, analyze, scan, delta, plan, proof, join-build, augment-build, cleanup, dupes, health, arch, flags, style, security, guard, sources.",
   "oneOf": [
     {
       "$ref": "#/$defs/request"
@@ -267,6 +267,14 @@
           "type": "string",
           "minLength": 1,
           "description": "Checkout directory for the head snapshot (guard)."
+        },
+        "paths": {
+          "type": "array",
+          "description": "Repository-relative source paths to read from a commit tree (sources).",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -305,7 +313,8 @@
             "flags",
             "style",
             "security",
-            "guard"
+            "guard",
+            "sources"
           ]
         },
         "payload": {
@@ -496,6 +505,29 @@
                   "headRoot",
                   "baseSnapshot",
                   "headSnapshot"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "sources"
+              }
+            },
+            "required": [
+              "command"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "required": [
+                  "root",
+                  "gitCommit",
+                  "paths"
                 ]
               }
             }

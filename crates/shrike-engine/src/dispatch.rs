@@ -1,4 +1,5 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
 use serde_json::{Value, json};
 use shrike_core::{Diagnostic, PROTOCOL_VERSION, ShrikeError, ShrikeResult, TOOL_VERSION};
@@ -9,7 +10,7 @@ use crate::analyze::{Analyzed, analyze_payload};
 use crate::payloads::{
     AnalyzePayload, ArchPayload, BuildPayload, CleanupPayload, DeltaPayload, DupesPayload,
     FlagsPayload, GuardPayload, HealthPayload, PlanPayload, ProofPayload, SecurityPayload,
-    StylePayload,
+    SourcesPayload, StylePayload,
 };
 
 /// A command result that can be serialized straight into the response.
@@ -222,18 +223,32 @@ struct CandidateView {
     reason: &'static str,
 }
 
+const SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs", "cjs"];
+
 fn source_map(
     root: &str,
     snapshot: &shrike_graph::GraphSnapshot,
-) -> std::collections::BTreeMap<String, String> {
-    crate::inputs::load(
-        std::path::Path::new(root),
-        snapshot,
-        &["ts", "tsx", "js", "jsx", "mjs", "cjs"],
+    git_commit: Option<&str>,
+) -> ShrikeResult<BTreeMap<String, String>> {
+    if let Some(commit) = git_commit {
+        let git = crate::git::read_tree(Path::new(root), commit)?;
+        return Ok(snapshot
+            .files
+            .iter()
+            .filter(|file| crate::inputs::has_extension(&file.path, SOURCE_EXTENSIONS))
+            .filter_map(|file| {
+                git.tree
+                    .read_text(&file.path)
+                    .map(|source| (file.path.clone(), source.to_string()))
+            })
+            .collect());
+    }
+    Ok(
+        crate::inputs::load(Path::new(root), snapshot, SOURCE_EXTENSIONS)
+            .into_iter()
+            .map(|source| (source.path, source.source))
+            .collect(),
     )
-    .into_iter()
-    .map(|source| (source.path, source.source))
-    .collect()
 }
 
 pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
@@ -291,8 +306,12 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
         }
         "guard" => {
             let payload: GuardPayload = parse(&request.payload)?;
-            let base_sources = source_map(&payload.base_root, &payload.base_snapshot);
-            let head_sources = source_map(&payload.head_root, &payload.head_snapshot);
+            let base_sources = source_map(
+                &payload.base_root,
+                &payload.base_snapshot,
+                payload.git_commit.as_deref(),
+            )?;
+            let head_sources = source_map(&payload.head_root, &payload.head_snapshot, None)?;
             let report = shrike_delta::detect_guard_and_go(
                 &payload.base_snapshot,
                 &payload.head_snapshot,
@@ -300,6 +319,15 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                 &head_sources,
             );
             Ok(DispatchResult::Json(serde_json::to_value(report)?))
+        }
+        "sources" => {
+            let payload: SourcesPayload = parse(&request.payload)?;
+            let sources = crate::git::read_sources(
+                Path::new(&payload.root),
+                &payload.git_commit,
+                &payload.paths,
+            )?;
+            Ok(DispatchResult::Json(json!({ "sources": sources })))
         }
         "plan" => {
             let payload: PlanPayload = parse(&request.payload)?;
@@ -463,6 +491,7 @@ mod command_contract_tests {
         "style",
         "security",
         "guard",
+        "sources",
     ];
 
     fn request(command: &str) -> Request {
