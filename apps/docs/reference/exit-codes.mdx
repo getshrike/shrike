@@ -22,23 +22,54 @@ A rejection (`3`) means Shrike ran and made a decision. A `4` means Shrike could
 
 | Command | `0` | `1` | Notes |
 | --- | --- | --- | --- |
-| `report` | No removable files or symbols. | Removable files or symbols found. | `--json` keeps the same exit code. |
+| `report` | No removable files or symbols. | Removable files or symbols found. | `--json` and `--format` keep the same exit code. |
 | `scan` | No candidates, unused files, unused dependencies, or unlisted dependencies. | Any of those findings exist. | |
 | `deps` | No unused or unlisted dependencies. | Unused or unlisted dependencies found. | Transitive findings alone do not set `1`. |
 | `delta` | No newly dead items, or `--fail-on never`. | Newly dead symbols or files found. | The default is `--fail-on newly-dead`; dependencies are not part of the delta. |
 | `plan` | The plan contains no symbols. | The plan contains symbols. | Blocked items alone do not set `1`. |
+| `plan --cleanup` | The cleanup plan has no actionable or blocked candidates. | The cleanup plan has actionable or blocked candidates. | Unlike `plan`, blocked candidates alone set `1`. |
 | `clean` / `prune` | Every batch verified, or there were no deletions. | `--dry-run` found batches. | A real run returns `3` or `4` on failure, not `1`. |
 | `clean --all` | Every batch verified, or there were no deletions. | `--dry-run` found batches. | `--all` with `--base` is `2`. |
+| `clean --session` | Every batch verified, or there were no deletions. | `--dry-run` found batches. | No session base returns `2`, as does combining it with `--all`, `--deps`, or `--move-deps`. |
+| `clean --deps` / `clean --move-deps` | The change verified, or there was nothing to remove or move. | `--dry-run` found changes, or verification rejected the change and it was reverted. | A rejected action returns `1`, not `3`. No detected package manager returns `2`. |
+| `clean --members` | The removal verified, or there was nothing to remove. | `--dry-run` found removals, or verification rejected the removal and it was reverted. | A rejected action returns `1`, not `3`. |
+| `clean --css` / `--keyframes` / `--font-face` / `--css-token` | The removal verified, or there was nothing to remove. | `--dry-run` found removals, or verification rejected the removal and it was reverted. | A rejected action returns `1`, not `3`. |
+| `clean --flags` | The removal verified, or there was nothing to remove. | `--dry-run` found removals, or verification rejected the removal and it was reverted. | `--with flags` behaves the same. A rejected action returns `1`, not `3`. |
+| `clean --branches` | The removal verified, or there was nothing to remove. | `--dry-run` found removals, or verification rejected the removal and it was reverted. | A rejected action returns `1`, not `3`. |
+| `clean --with env\|i18n\|config-keys\|assets\|surface` | The removal verified, or there was nothing to remove. | `--dry-run` found removals, or verification rejected the removal and it was reverted. | An incomplete surface search returns `4`. A rejected action returns `1`, not `3`. |
+| `clean --with dupes` | The merge patch verified. | `--dry-run` found duplicate groups in the patch, or verification rejected the merge and it was reverted. | A missing or empty patch, or one that touches no duplicate instance, returns `2`. A patch that does not apply returns `4`. |
 | `verify --plan` | Re-verification passed. | — | A regression returns `3`; a stale or unreadable plan returns `4`. |
 | `verify <receipt-id>` | The receipt outcome is `verified`. | — | Any other receipt outcome returns `3`; an unreadable receipt returns `4`. |
 | `why` | The proof was printed, whether the symbol is live or dead. | — | Use the output, not the exit code, to decide liveness. |
+| `explain` | The candidate, or the `--all` list, was printed. | — | No matching candidate returns `2`. |
+| `guard --base <ref>` | No Guard-and-Go findings. | Guard-and-Go findings exist. | |
+| `guard <file>` | The file is in no cycle or boundary violation. | The file is in a cycle or a boundary violation. | |
+| `session brief` | No newly dead code, Guard-and-Go findings, new duplicate groups, or unused dependencies in changed manifests. | Any of those findings exist. | |
+| `baseline save` / `baseline prune` | The baseline was written or pruned. | — | `prune` with no existing baseline file returns `2`. |
+| `suppressions` | The list was printed, or `--check` found every entry has a reason. | `--check` found an entry without a reason. | `--check` returns `1` only while `suppressions.requireReason` is `true` (the default). |
 | `init` | The config was written (or replaced with `--force`) and `.shrike/` ensured in `.gitignore`. | — | An existing config without `--force` returns `2`. |
+| `migrate` | The diff was printed, or the config was written with `--write`. | — | No supported source config returns `2`. `--write` over an existing config without `--force` returns `2`. |
 | `install` | All requested files and hooks were written or unchanged. | — | Any failed action returns `4`; skipped files with local edits are not failures. |
 | `ci install` | The workflow was created, updated, or already unchanged. | — | An unmanaged workflow without `--force` returns `2`. |
 | `receipt` | The receipt or receipt list was printed. | — | A missing receipt returns `4`. |
 | `recover` | The snapshot was restored. | — | A missing or invalid snapshot returns `4`; a failed restore path returns `5`. |
 | `hook run` | The brief or a delta-only degradation completed. | — | A check failure never blocks the agent. |
 | `mcp serve` | The server shut down normally. | — | Protocol errors are reported inside JSON-RPC. |
+| `lsp` | The server shut down normally. | — | |
+| `viz` | No removable files or symbols. | Removable files or symbols found. | The HTML file is written either way. |
+| `badge` | The badge was written. | — | Findings do not set `1`. |
+| `dashboard` | The dashboard was written. | — | Findings do not set `1`. |
+| `plugin-check` | The manifest is valid. | The manifest is invalid. | The plugin entry module is never executed. |
+| `dupes` | No `--fail-on`, or duplication is at or below it. | Duplication exceeds `--fail-on <basis-points>`. | Clone groups alone do not set `1`. |
+| `health` | No symbol is above the complexity or CRAP threshold. | At least one symbol is above a threshold. | Defaults: complexity `20`, CRAP `30`. |
+| `arch` | No cycles or zone-boundary violations. | Cycles or violations found. | |
+| `flags` | No retirable flags. | Retirable flags found. | |
+| `style` | No broken references. | Broken references found. | Unused classes alone do not set `1`. |
+| `security` | The report was printed. | — | Candidates never set `1`. |
+| `coverage` | Coverage was normalized and joined. | — | No `--runtime` or `--tests` input returns `2`, as does a missing `@shrike/coverage` package. |
+| `type-aware` | The report was printed, or the checker package is unavailable. | — | Use the output to see confirmed-dead, live, and unknown candidates. |
+| `similar` | The report was printed, or similarity is unavailable. | — | Candidates never set `1`. |
+| `mutation` | The run completed, or there were no changed files to mutate. | — | A dirty tree, `--changed` with `--all`, or no test command returns `2`. A failing or timed-out test baseline returns `4`. |
 
 Partial results still follow the table: if a report has one removable file and one diagnostic, the exit code is `1`, not `4`. A diagnostic does not by itself change the exit code.
 
@@ -71,7 +102,7 @@ Fix the cause and re-run. Do not rewrite the command to ignore the failure.
 
 ## Verification and revert failures
 
-Exit `3` means at least one batch regressed and Shrike reverted it. Passing batches may still have been committed. Read the receipts to see which check failed and which symbols were rejected, then fix the project or the check and re-plan.
+Exit `3` means at least one batch regressed and Shrike reverted it. Passing batches may still have been committed. Cleanup actions (`clean --deps`, `--move-deps`, `--members`, the CSS actions, `--flags`, `--branches`, and the `--with` surface and `dupes` actions) are the exception: they report a rejected, reverted change as `1`. Read the receipts to see which check failed and which symbols were rejected, then fix the project or the check and re-plan.
 
 Exit `5` means the revert itself failed. Stop. The normal worktree and branch cleanup must not continue until the tree is restored:
 
