@@ -8,7 +8,11 @@ import type { Snapshot } from "../cli-types.ts";
 
 const PACKAGE = "@shrike/type-aware";
 
-export function typeAwareInputs(snapshot: Snapshot): Array<{ candidate: string; file: string; name: string }> {
+export function typeAwareInputs(snapshot: Snapshot): Array<{ candidate: string; file: string; name: string; byteOffset?: number }> {
+  const spans = new Map<string, number>();
+  for (const symbol of snapshot.symbols) {
+    if (Number.isInteger(symbol.span?.start) && symbol.span.start >= 0) spans.set(symbol.key, symbol.span.start);
+  }
   const keys = new Set<string>(snapshot.candidates ?? []);
   for (const file of snapshot.unusedFiles ?? []) {
     for (const symbol of snapshot.symbols) {
@@ -17,10 +21,12 @@ export function typeAwareInputs(snapshot: Snapshot): Array<{ candidate: string; 
   }
   return [...keys].sort().map((candidate) => {
     const hash = candidate.indexOf("#");
+    const byteOffset = spans.get(candidate);
     return {
       candidate,
       file: hash === -1 ? candidate : candidate.slice(0, hash),
       name: hash === -1 ? "" : candidate.slice(hash + 1),
+      ...(byteOffset === undefined ? {} : { byteOffset }),
     };
   });
 }

@@ -316,8 +316,9 @@ The receipt records `plannedLines`, `removedLines`, `retainedLines`,
 `addedLines`, `outOfScopeLines`, and the verdict. `requireRemovalAssertion`
 adds a generated after-state check that the removed declaration is absent.
 Coverage and type-aware evidence are optional: positive coverage blocks a
-candidate, absence is `unknown`, and a checker-confirmed live symbol blocks.
-The default analysis path loads neither package.
+candidate, absence is `unknown`, and a checker-confirmed live semantic
+reference blocks. A same-named identifier in another scope or module is not a
+reference. The default analysis path loads neither package.
 
 ## 11. Build-graph evidence
 
