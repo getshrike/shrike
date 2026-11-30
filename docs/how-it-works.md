@@ -132,6 +132,9 @@ shortest witness path from an entry. Key invariants:
 - a named or default import is credited by the symbols that reference the
   binding, not by the importing module: a module that imports a helper but only
   uses it from dead code does not keep the helper live;
+- an enum read through a member (`Status.Active`, including a qualified type
+  name) also credits the enum from its module, so a read from a dead type alias
+  does not make the exported enum a deletion candidate;
 - a dead named re-export alias is reported even when its target is dead;
 - an unused file is reported only when no entry names it, no other module edges
   into it, its module symbol is dead, and it parsed successfully.

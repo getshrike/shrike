@@ -8,8 +8,10 @@
   imports the same test-only code, so it is an `unused-fixture` candidate.
 - `src/live.test.ts` imports `src/live.ts`, which the production entry reaches,
   so it is not a dead test.
-- `src/__fixtures__/live-sample.ts` imports dead code, but its consumer
-  (`src/live.test.ts`) is live, so it is not a candidate.
+- `src/__fixtures__/live-sample.ts` imports dead code; its consumer file is
+  live, so the fixture file is not a candidate. Its `liveSample` export is
+  referenced only by the dead `testLive` function, so the export is an
+  ordinary `unused-export` candidate under symbol-attributed imports.
 - `src/button.stories.tsx` is a Storybook entry, so the framework protects it
   even though it imports the same dead module.
 

@@ -62,6 +62,12 @@
             "confidence": "probable"
           },
           {
+            "subject": "src/__fixtures__/live-sample.ts#liveSample",
+            "kind": "unused-export",
+            "action": "delete-symbol",
+            "confidence": "proven"
+          },
+          {
             "subject": "src/dead.test.ts",
             "kind": "dead-test",
             "action": "remove-test",
@@ -75,8 +81,8 @@
           }
         ],
         "summary": {
-          "candidates": 3,
-          "actionable": 3,
+          "candidates": 4,
+          "actionable": 4,
           "blocked": 0
         }
       }

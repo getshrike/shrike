@@ -405,7 +405,7 @@ impl<'a> Builder<'a> {
             .cloned()
     }
 
-    fn is_enum_symbol(&self, key: &str) -> bool {
+    pub(super) fn is_enum_symbol(&self, key: &str) -> bool {
         self.symbol_index
             .get(key)
             .is_some_and(|index| self.symbols[*index].kind == "enum")
