@@ -246,7 +246,13 @@ pub(super) fn parse(
 
     if parsed.errors.is_empty() {
         for statement in &parsed.program.body {
-            super::statements::extract_statement(statement, &synthetic, line_index, &mut summary);
+            super::statements::extract_statement(
+                statement,
+                &synthetic,
+                line_index,
+                &mut summary,
+                None,
+            );
         }
     } else {
         // The synthetic ESM boundary is normally well-formed. If a construct

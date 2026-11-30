@@ -11,6 +11,7 @@ use oxc_ast_visit::walk::{
     walk_new_expression, walk_static_member_expression, walk_ts_qualified_name,
     walk_variable_declaration, walk_variable_declarator,
 };
+use oxc_semantic::Scoping;
 use shrike_core::Span;
 
 use crate::summary::{
@@ -19,11 +20,22 @@ use crate::summary::{
 };
 
 #[derive(Default)]
-pub(super) struct RefCollector {
+pub(super) struct RefCollector<'s> {
+    /// Lexical scope information from `oxc_semantic`. A reference that resolves
+    /// to a binding outside the module scope is local and must not be credited
+    /// to an identically named import or top-level declaration.
+    scoping: Option<&'s Scoping>,
     pub(super) identifiers: Vec<String>,
     pub(super) free: Vec<String>,
     pub(super) members: Vec<MemberAccess>,
     pub(super) jsx: Vec<String>,
+    /// The same reference facts restricted to references that resolve to the
+    /// module scope. Graph edges uses these; local analysis (component prop
+    /// reads, dynamic binding escapes) keeps the unfiltered lists.
+    pub(super) module_identifiers: Vec<String>,
+    pub(super) module_free: Vec<String>,
+    pub(super) module_members: Vec<MemberAccess>,
+    pub(super) module_jsx: Vec<String>,
     pub(super) dynamic: Vec<DynamicRecord>,
     pub(super) unknown: Vec<UnknownRecord>,
     /// Import/require nodes already recorded by the declarator handler. The
@@ -36,7 +48,36 @@ pub(super) struct RefCollector {
     const_declaration: bool,
 }
 
-impl RefCollector {
+impl<'s> RefCollector<'s> {
+    pub(super) fn new(scoping: &'s Scoping) -> Self {
+        Self {
+            scoping: Some(scoping),
+            ..Self::default()
+        }
+    }
+
+    /// True when a reference can reach a module-scope binding: an import, a
+    /// top-level declaration, or an unresolved global. A reference bound by a
+    /// parameter, local, `catch` binding, or block scope resolves to a symbol
+    /// in a nested scope and is not a cross-symbol edge from this module.
+    fn reaches_module_scope(&self, reference: &IdentifierReference<'_>) -> bool {
+        let Some(scoping) = self.scoping else {
+            return true;
+        };
+        let Some(reference_id) = reference.reference_id.get() else {
+            // Type-only or syntax the semantic builder does not model stays
+            // conservative rather than dropping a real edge.
+            return true;
+        };
+        let Some(symbol_id) = scoping.get_reference(reference_id).symbol_id() else {
+            // Unresolved names are globals or missing imports. They cannot
+            // collide with a local binding, so keep them for namespace-value
+            // and unknown handling.
+            return true;
+        };
+        scoping.symbol_scope_id(symbol_id) == scoping.root_scope_id()
+    }
+
     pub(super) fn into_parts(self) -> (ModuleRefs, Vec<DynamicRecord>, Vec<UnknownRecord>) {
         (
             ModuleRefs {
@@ -44,6 +85,10 @@ impl RefCollector {
                 free: self.free,
                 members: self.members,
                 jsx: self.jsx,
+                module_identifiers: self.module_identifiers,
+                module_free: self.module_free,
+                module_members: self.module_members,
+                module_jsx: self.module_jsx,
             },
             self.dynamic,
             self.unknown,
@@ -51,10 +96,14 @@ impl RefCollector {
     }
 }
 
-impl<'a> Visit<'a> for RefCollector {
+impl<'a, 's> Visit<'a> for RefCollector<'s> {
     fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
         self.identifiers.push(it.name.to_string());
         self.free.push(it.name.to_string());
+        if self.reaches_module_scope(it) {
+            self.module_identifiers.push(it.name.to_string());
+            self.module_free.push(it.name.to_string());
+        }
     }
 
     fn visit_jsx_identifier(&mut self, it: &JSXIdentifier<'a>) {
@@ -65,32 +114,47 @@ impl<'a> Visit<'a> for RefCollector {
             .is_some_and(|character| character.is_uppercase())
         {
             self.jsx.push(it.name.to_string());
+            self.module_jsx.push(it.name.to_string());
         }
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         if let Expression::Identifier(object) = &it.object {
+            if !self.reaches_module_scope(object) {
+                walk_static_member_expression(self, it);
+                return;
+            }
             // Record the object as an ordinary reference, but not as a free
             // identifier: this use is precisely resolved through `members`.
             self.identifiers.push(object.name.to_string());
-            self.members.push(MemberAccess {
+            self.module_identifiers.push(object.name.to_string());
+            let access = MemberAccess {
                 object: object.name.to_string(),
                 property: Some(it.property.name.to_string()),
                 computed: false,
                 instance: false,
-            });
+            };
+            self.members.push(access.clone());
+            self.module_members.push(access);
             return;
         }
         if let Some(class) = instance_class_name(&it.object) {
+            if !self.reaches_module_scope(class) {
+                walk_static_member_expression(self, it);
+                return;
+            }
             // `new Counter().increment()` and `Counter.prototype.increment`
             // read an instance member, not a static one.
             self.identifiers.push(class.name.to_string());
-            self.members.push(MemberAccess {
+            self.module_identifiers.push(class.name.to_string());
+            let access = MemberAccess {
                 object: class.name.to_string(),
                 property: Some(it.property.name.to_string()),
                 computed: false,
                 instance: true,
-            });
+            };
+            self.members.push(access.clone());
+            self.module_members.push(access);
             if let Expression::NewExpression(new) = &it.object {
                 for argument in &new.arguments {
                     self.visit_argument(argument);
@@ -103,7 +167,12 @@ impl<'a> Visit<'a> for RefCollector {
 
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
         if let Expression::Identifier(object) = &it.object {
+            if !self.reaches_module_scope(object) {
+                walk_computed_member_expression(self, it);
+                return;
+            }
             self.identifiers.push(object.name.to_string());
+            self.module_identifiers.push(object.name.to_string());
             let property = literal_member_name(&it.expression);
             if property.is_none()
                 && matches!(
@@ -117,26 +186,35 @@ impl<'a> Visit<'a> for RefCollector {
                     span: Span::default(),
                 });
             }
-            self.members.push(MemberAccess {
+            let access = MemberAccess {
                 object: object.name.to_string(),
                 property,
                 computed: true,
                 instance: false,
-            });
+            };
+            self.members.push(access.clone());
+            self.module_members.push(access);
             // The key expression may contain references (`UI[key]`), but the
             // object itself was handled above.
             self.visit_expression(&it.expression);
             return;
         }
         if let Some(class) = instance_class_name(&it.object) {
+            if !self.reaches_module_scope(class) {
+                walk_computed_member_expression(self, it);
+                return;
+            }
             let property = literal_member_name(&it.expression);
             self.identifiers.push(class.name.to_string());
-            self.members.push(MemberAccess {
+            self.module_identifiers.push(class.name.to_string());
+            let access = MemberAccess {
                 object: class.name.to_string(),
                 property,
                 computed: true,
                 instance: true,
-            });
+            };
+            self.members.push(access.clone());
+            self.module_members.push(access);
             if let Expression::NewExpression(new) = &it.object {
                 for argument in &new.arguments {
                     self.visit_argument(argument);
@@ -155,13 +233,20 @@ impl<'a> Visit<'a> for RefCollector {
         // in a type annotation is credited precisely instead of widening every
         // member of the enum.
         if let TSTypeName::IdentifierReference(object) = &it.left {
+            if !self.reaches_module_scope(object) {
+                walk_ts_qualified_name(self, it);
+                return;
+            }
             self.identifiers.push(object.name.to_string());
-            self.members.push(MemberAccess {
+            self.module_identifiers.push(object.name.to_string());
+            let access = MemberAccess {
                 object: object.name.to_string(),
                 property: Some(it.right.name.to_string()),
                 computed: false,
                 instance: false,
-            });
+            };
+            self.members.push(access.clone());
+            self.module_members.push(access);
             return;
         }
         walk_ts_qualified_name(self, it);
@@ -173,13 +258,19 @@ impl<'a> Visit<'a> for RefCollector {
         // namespace import resolves to the component export it actually uses.
         match &it.object {
             JSXMemberExpressionObject::IdentifierReference(object) => {
+                if !self.reaches_module_scope(object) {
+                    return;
+                }
                 self.identifiers.push(object.name.to_string());
-                self.members.push(MemberAccess {
+                self.module_identifiers.push(object.name.to_string());
+                let access = MemberAccess {
                     object: object.name.to_string(),
                     property: Some(it.property.name.to_string()),
                     computed: false,
                     instance: false,
-                });
+                };
+                self.members.push(access.clone());
+                self.module_members.push(access);
             }
             JSXMemberExpressionObject::MemberExpression(inner) => {
                 self.visit_jsx_member_expression(inner);

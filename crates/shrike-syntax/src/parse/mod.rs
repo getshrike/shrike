@@ -248,9 +248,16 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
         diagnostics: Vec::new(),
     };
 
+    // Build lexical scope information once. Extraction visitors ask it
+    // whether an identifier resolves to a module-scope binding, so a local
+    // shadowing an import never creates a false reachability edge.
+    let semantic = oxc_semantic::SemanticBuilder::new().build(&program);
+    let scoping = semantic.semantic.scoping();
+    let implemented_functions = declarations::function_implementation_spans(&program);
     for statement in &program.body {
-        statements::extract_statement(statement, source, &line_index, &mut summary);
+        statements::extract_statement(statement, source, &line_index, &mut summary, Some(scoping));
     }
+    declarations::dedupe_function_overloads(&mut summary, &implemented_functions);
     summary.dead_branches = dead_branch::detect(&program, source, &line_index);
     if let Some(record) = dynamic_code::detect(&program, source, &line_index) {
         summary.unknown.push(record);
@@ -298,7 +305,14 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
     summary.classes = classes.classes;
     summary.class_bindings = classes.bindings;
     summary.class_value_escapes = classes.value_escapes;
-    summary.module_refs.members.extend(classes.member_accesses);
+    summary
+        .module_refs
+        .members
+        .extend(classes.member_accesses.iter().cloned());
+    summary
+        .module_refs
+        .module_members
+        .extend(classes.member_accesses);
     summary.module_refs.members.sort_by(|a, b| {
         a.object
             .cmp(&b.object)
@@ -307,6 +321,14 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
             .then_with(|| a.instance.cmp(&b.instance))
     });
     summary.module_refs.members.dedup();
+    summary.module_refs.module_members.sort_by(|a, b| {
+        a.object
+            .cmp(&b.object)
+            .then_with(|| a.property.cmp(&b.property))
+            .then_with(|| a.computed.cmp(&b.computed))
+            .then_with(|| a.instance.cmp(&b.instance))
+    });
+    summary.module_refs.module_members.dedup();
     summary
 }
 

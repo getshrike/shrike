@@ -94,6 +94,36 @@ pub struct ModuleRefs {
     pub free: Vec<String>,
     pub members: Vec<MemberAccess>,
     pub jsx: Vec<String>,
+    /// References that resolve to a module-scope binding. Local shadows are
+    /// excluded, so a parameter named like an import never keeps that import
+    /// live. Graph edges consume these lists; local analyzers use the raw ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub module_identifiers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub module_free: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub module_members: Vec<MemberAccess>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub module_jsx: Vec<String>,
+}
+
+impl ModuleRefs {
+    /// Append another declaration's references. Overload signatures are folded
+    /// into the implementation record, so the implementation keeps every type
+    /// and value reference the signatures introduced. `finalize_refs` sorts
+    /// and deduplicates the merged lists.
+    pub(crate) fn merge_from(&mut self, other: &Self) {
+        self.identifiers.extend(other.identifiers.iter().cloned());
+        self.free.extend(other.free.iter().cloned());
+        self.members.extend(other.members.iter().cloned());
+        self.jsx.extend(other.jsx.iter().cloned());
+        self.module_identifiers
+            .extend(other.module_identifiers.iter().cloned());
+        self.module_free.extend(other.module_free.iter().cloned());
+        self.module_members
+            .extend(other.module_members.iter().cloned());
+        self.module_jsx.extend(other.module_jsx.iter().cloned());
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

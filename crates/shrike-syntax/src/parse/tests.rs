@@ -1,5 +1,5 @@
 use super::*;
-use crate::summary::{BindingKind, DynamicKind, DynamicSpecifier, UnknownScope};
+use crate::summary::{BindingKind, DynamicKind, DynamicSpecifier, ImportKind, UnknownScope};
 
 fn summary(source: &str, path: &str) -> FileSummary {
     parse_source(path, source)
@@ -73,6 +73,133 @@ fn variable_declarators_keep_exact_spans_distinct_from_the_statement() {
 }
 
 #[test]
+fn unexported_variable_declarations_also_keep_declarator_spans() {
+    let source = "const a = 1, b = 2;\n";
+    let parsed = summary(source, "src/a.ts");
+    let declaration = parsed
+        .declarations
+        .iter()
+        .find(|declaration| declaration.names == ["a", "b"])
+        .expect("variable declaration");
+    assert_eq!(declaration.declarators.len(), 2);
+    let text = |span: shrike_core::Span| &source[span.start as usize..span.end as usize];
+    assert_eq!(text(declaration.declarators[0].span), "a = 1");
+    assert_eq!(text(declaration.declarators[1].span), "b = 2");
+    assert_eq!(text(declaration.span), "const a = 1, b = 2;");
+}
+
+#[test]
+fn shadowed_local_references_do_not_reach_module_scope() {
+    let source = r#"
+import { formatInvoice, usedHelper } from "./format";
+export function render() {
+  const formatInvoice = () => "local";
+  return formatInvoice() + usedHelper();
+}
+export function renderParameter(formatInvoice) {
+  return formatInvoice();
+}
+export function renderNested() {
+  try {
+    throw new Error("x");
+  } catch (usedHelper) {
+    return usedHelper;
+  }
+}
+export const renderArrow = () => formatInvoice();
+"#;
+    let parsed = summary(source, "src/render.ts");
+    let identifiers = |name: &str| {
+        parsed
+            .declarations
+            .iter()
+            .find(|declaration| declaration.name == name)
+            .unwrap_or_else(|| panic!("missing declaration {name}"))
+            .references
+            .module_identifiers
+            .clone()
+    };
+    assert!(
+        !identifiers("render").contains(&"formatInvoice".to_string()),
+        "a block-local shadow must not be credited to the import: {:?}",
+        identifiers("render")
+    );
+    assert!(identifiers("render").contains(&"usedHelper".to_string()));
+    assert!(
+        !identifiers("renderParameter").contains(&"formatInvoice".to_string()),
+        "a parameter shadow must not be credited to the import: {:?}",
+        identifiers("renderParameter")
+    );
+    assert!(
+        !identifiers("renderNested").contains(&"usedHelper".to_string()),
+        "a catch binding shadow must not be credited to the import: {:?}",
+        identifiers("renderNested")
+    );
+    assert!(
+        identifiers("renderArrow").contains(&"formatInvoice".to_string()),
+        "a real module reference must still be recorded: {:?}",
+        identifiers("renderArrow")
+    );
+}
+
+#[test]
+fn top_level_function_calls_are_module_references() {
+    let source = "function main() {\n  console.log('seed');\n}\nmain();\n";
+    let parsed = summary(source, "db/seeds/seed.ts");
+    assert!(
+        parsed
+            .module_refs
+            .module_identifiers
+            .iter()
+            .any(|identifier| identifier == "main"),
+        "module identifiers: {:?}; raw: {:?}",
+        parsed.module_refs.module_identifiers,
+        parsed.module_refs.identifiers
+    );
+}
+
+#[test]
+fn top_level_assignments_keep_module_references() {
+    let source = "function handle(message: string) {\n  return message;\n}\nself.onmessage = (event) => handle(event.data);\n";
+    let parsed = summary(source, "components/heavy-worker.ts");
+    assert!(
+        parsed
+            .module_refs
+            .module_identifiers
+            .iter()
+            .any(|identifier| identifier == "handle"),
+        "module identifiers: {:?}; raw: {:?}; members: {:?}",
+        parsed.module_refs.module_identifiers,
+        parsed.module_refs.identifiers,
+        parsed.module_refs.members
+    );
+}
+
+#[test]
+fn top_level_block_shadowing_does_not_reach_module_refs() {
+    let source = r#"
+import { value } from "./module";
+{
+  const value = 1;
+  console.log(value);
+}
+console.log(value);
+"#;
+    let parsed = summary(source, "src/block.ts");
+    assert_eq!(
+        parsed
+            .module_refs
+            .module_identifiers
+            .iter()
+            .filter(|identifier| identifier.as_str() == "value")
+            .count(),
+        1,
+        "only the outer module-scope use is a module reference: {:?}",
+        parsed.module_refs.module_identifiers
+    );
+}
+
+#[test]
 fn non_variable_declarations_have_no_declarator_spans() {
     let parsed = summary("export function run() { return 1; }\n", "src/a.ts");
     let declaration = parsed
@@ -81,6 +208,149 @@ fn non_variable_declarations_have_no_declarator_spans() {
         .find(|declaration| declaration.name == "run")
         .expect("function declaration");
     assert!(declaration.declarators.is_empty());
+}
+
+#[test]
+fn overload_signatures_fold_into_the_implementation() {
+    let source = r#"
+export function parse(value: string): number;
+export function parse(value: number): number;
+export function parse(value: string | number): number {
+  return Number(value);
+}
+"#;
+    let parsed = summary(source, "src/parse.ts");
+    let records = parsed
+        .declarations
+        .iter()
+        .filter(|declaration| declaration.name == "parse")
+        .collect::<Vec<_>>();
+    assert_eq!(records.len(), 1, "one canonical declaration: {records:?}");
+    let declaration = records[0];
+    let text = &source[declaration.span.start as usize..declaration.span.end as usize];
+    assert!(text.contains("return Number(value)"), "{text}");
+    assert!(declaration.exported);
+}
+
+#[test]
+fn ambient_overload_signatures_without_implementation_are_preserved() {
+    let source = "export declare function parse(value: string): number;\nexport declare function parse(value: number): number;\n";
+    let parsed = summary(source, "src/parse.d.ts");
+    let records = parsed
+        .declarations
+        .iter()
+        .filter(|declaration| declaration.name == "parse")
+        .collect::<Vec<_>>();
+    assert_eq!(records.len(), 2, "{records:?}");
+}
+
+#[test]
+fn export_import_equals_records_both_the_import_and_the_exported_symbol() {
+    let parsed = summary(
+        "export import Settings = require(\"./settings\");\n",
+        "src/settings.ts",
+    );
+    assert_eq!(parsed.imports.len(), 1);
+    let import = &parsed.imports[0];
+    assert_eq!(import.kind, ImportKind::ImportEquals);
+    assert_eq!(import.source, "./settings");
+    assert_eq!(import.bindings[0].local, "Settings");
+    let declaration = parsed
+        .declarations
+        .iter()
+        .find(|declaration| declaration.name == "Settings")
+        .expect("exported import alias");
+    assert!(declaration.exported);
+    assert!(declaration.directly_exported);
+}
+
+#[test]
+fn nested_class_this_reads_do_not_credit_the_outer_class() {
+    let source = r#"
+class Outer {
+  outerMethod() { return 1; }
+  build() {
+    return class Inner {
+      innerMethod() {
+        this.outerMethod();
+        return this.innerMethod();
+      }
+    };
+  }
+}
+"#;
+    let parsed = summary(source, "src/outer.ts");
+    let class = parsed
+        .classes
+        .iter()
+        .find(|class| class.name == "Outer")
+        .expect("outer class");
+    assert!(
+        class.self_instance_reads.is_empty(),
+        "nested class reads belong to Inner: {:?}",
+        class.self_instance_reads
+    );
+}
+
+#[test]
+fn nested_regular_functions_rebind_this_and_arrows_inherit_it() {
+    let source = r#"
+class Counter {
+  count() { return 1; }
+  value() { return 2; }
+  handler() {
+    return function () { return this.count(); };
+  }
+  arrow() {
+    return () => this.value();
+  }
+}
+"#;
+    let parsed = summary(source, "src/counter.ts");
+    let class = parsed
+        .classes
+        .iter()
+        .find(|class| class.name == "Counter")
+        .expect("counter class");
+    assert!(
+        !class.self_instance_reads.iter().any(|name| name == "count"),
+        "a nested function's this must not credit the class: {:?}",
+        class.self_instance_reads
+    );
+    assert!(
+        class.self_instance_reads.iter().any(|name| name == "value"),
+        "an arrow's this belongs to the class: {:?}",
+        class.self_instance_reads
+    );
+}
+
+#[test]
+fn parameter_properties_include_readonly_and_defaulted_parameters() {
+    let source = r#"
+class Service {
+  constructor(
+    public name: string,
+    readonly id: number,
+    private readonly secret = "x",
+    plain: boolean,
+  ) {}
+}
+"#;
+    let parsed = summary(source, "src/service.ts");
+    let class = parsed
+        .classes
+        .iter()
+        .find(|class| class.name == "Service")
+        .expect("service class");
+    let names = class
+        .members
+        .iter()
+        .map(|member| member.name.as_str())
+        .collect::<Vec<_>>();
+    assert!(names.contains(&"name"), "{names:?}");
+    assert!(names.contains(&"id"), "{names:?}");
+    assert!(names.contains(&"secret"), "{names:?}");
+    assert!(!names.contains(&"plain"), "{names:?}");
 }
 
 #[test]
@@ -624,12 +894,19 @@ const g = globalThis[name];
             .iter()
             .any(|record| matches!(record.scope, UnknownScope::Repo))
     );
+    let computed = parsed
+        .declarations
+        .iter()
+        .find(|declaration| declaration.name == "f")
+        .expect("computed access declaration");
     assert!(
-        parsed
-            .module_refs
+        computed
+            .references
             .members
             .iter()
-            .any(|member| member.object == "ns" && member.property.is_none())
+            .any(|member| member.object == "ns" && member.property.is_none()),
+        "{:?}",
+        computed.references.members
     );
 }
 
@@ -764,10 +1041,25 @@ const { Card } = UI;
         "the JSX member property is not a local component reference: {:?}",
         page.references.jsx
     );
+    let spread = parsed
+        .declarations
+        .iter()
+        .find(|declaration| declaration.name == "all")
+        .expect("spread declaration");
     assert!(
-        parsed.module_refs.free.iter().any(|name| name == "UI"),
-        "spread and destructuring are free namespace uses: {:?}",
-        parsed.module_refs.free
+        spread.references.free.iter().any(|name| name == "UI"),
+        "spread is a free namespace use: {:?}",
+        spread.references.free
+    );
+    let destructured = parsed
+        .declarations
+        .iter()
+        .find(|declaration| declaration.name == "Card")
+        .expect("destructuring declaration");
+    assert!(
+        destructured.references.free.iter().any(|name| name == "UI"),
+        "destructuring is a free namespace use: {:?}",
+        destructured.references.free
     );
 }
 
