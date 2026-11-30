@@ -126,7 +126,7 @@ never` exits `0` even when it reports findings.
 | `shrike plugin-check <manifest>` | Validate a host-side plugin manifest without executing it | no |
 | `shrike migrate [--write]` | Read Knip, Fallow, jscpd, ts-prune, depcheck, and unimported configs; print a diff | config |
 | `shrike session brief --base <ref>` | Bounded post-agent brief: delta, Guard-and-Go, new duplicates, unused deps | no |
-| `shrike prune --base <ref>` | Apply, verify, commit; `--pr` opens a draft PR | yes (worktree) |
+| `shrike prune --base <ref>` | Apply, verify, commit; `--pr` opens a draft PR; `--accept-baseline-failures` explicitly commits a downgraded `known-failure` receipt | yes (worktree) |
 | `shrike verify --plan <id>` | Re-run verification for a saved plan | worktree |
 | `shrike receipt <id>` | Show a receipt | no |
 | `shrike receipt --summary` | Receipt totals and deterministic cleanup velocity per verified batch | no |
