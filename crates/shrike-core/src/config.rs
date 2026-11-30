@@ -104,6 +104,8 @@ impl Default for EngineConfig {
         Self {
             include: vec![
                 "**/*.ts".into(),
+                "**/*.d.mts".into(),
+                "**/*.d.cts".into(),
                 "**/*.tsx".into(),
                 "**/*.js".into(),
                 "**/*.jsx".into(),

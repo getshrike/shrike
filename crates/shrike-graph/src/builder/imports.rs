@@ -54,7 +54,7 @@ fn is_non_source_specifier(specifier: &str) -> bool {
         ".css", ".scss", ".sass", ".less", ".styl", ".svg", ".png", ".jpg", ".jpeg", ".gif",
         ".webp", ".avif", ".ico", ".bmp", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp4",
         ".webm", ".mp3", ".wav", ".pdf", ".wasm", ".json", ".yaml", ".yml", ".toml", ".graphql",
-        ".gql", ".vue", ".svelte", ".astro",
+        ".gql",
     ];
     // Bundler suffixes (`?url`, `?raw`, `#fragment`) do not change the file.
     let path = specifier.split(['?', '#']).next().unwrap_or(specifier);
@@ -111,9 +111,10 @@ impl<'a> Builder<'a> {
         for import in &summary.imports {
             specifiers.push(import.source.clone());
             let resolution = self.resolver.resolve(&summary.path, &import.source);
-            // Assets and framework components have no parsed symbols. Keep
-            // package evidence, but do not create an edge to a module node
-            // that cannot exist in the graph.
+            // Assets have no parsed symbols. Keep package evidence, but do not
+            // create an edge to a module node that cannot exist in the graph.
+            // Framework components are source: their script or frontmatter is
+            // parsed, and a template-only component still has a module node.
             if is_non_source_specifier(&import.source) {
                 if resolution.external {
                     external.push(import.source.clone());

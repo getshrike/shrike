@@ -11,7 +11,7 @@ use oxc_ast::ast::{
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_span::{SourceType, Span as OxcSpan};
-use shrike_core::LineIndex;
+use shrike_core::{LineIndex, is_declaration_file};
 
 use crate::types::{
     FileHealth, FunctionHealth, HealthInput, HealthOptions, HealthReport, HealthSummary, Hotspot,
@@ -294,7 +294,7 @@ pub fn cyclomatic_of(source: &str) -> Vec<u32> {
 pub fn analyze(inputs: &[HealthInput], options: &HealthOptions, graph_hash: &str) -> HealthReport {
     let mut functions: Vec<FunctionHealth> = Vec::new();
     for input in inputs {
-        if input.generated || input.parse_status != "ok" || input.path.ends_with(".d.ts") {
+        if input.generated || input.parse_status != "ok" || is_declaration_file(&input.path) {
             continue;
         }
         let allocator = oxc_allocator::Allocator::default();

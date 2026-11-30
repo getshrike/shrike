@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use shrike_core::hash_bytes;
+use shrike_core::{hash_bytes, is_declaration_file};
 
 use crate::index;
 use crate::lexer::{Token, lex};
@@ -50,7 +50,7 @@ fn eligible(input: &CloneInput, diagnostics: &mut Vec<DuplicationDiagnostic>) ->
     ) {
         return false;
     }
-    if input.path.ends_with(".d.ts") {
+    if is_declaration_file(&input.path) {
         return false;
     }
     if input.generated {

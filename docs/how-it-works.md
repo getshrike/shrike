@@ -77,6 +77,13 @@ from removing the whole statement. A parse failure is a diagnostic; **unparsed
 files never yield candidates**. Generated files and public API surfaces are
 recorded and excluded by policy.
 
+Framework components are not opaque: the leading Astro frontmatter and every
+`<script>` block in a `.vue`, `.svelte`, or `.astro` file are parsed in place,
+so their imports and declarations keep the real component byte offsets while
+the template stays uninterpreted. Script declarations remain live with an
+imported component, because the template may read any of them. `.d.mts` and
+`.d.cts` are public declaration surfaces like `.d.ts`.
+
 Resolution covers relative paths, tsconfig paths and aliases, workspace
 packages, `package.json` `exports`/`main`/`bin`, barrel chains, and platform
 variants (for example Metro's `ios`/`android`/`native` order). Unresolved
