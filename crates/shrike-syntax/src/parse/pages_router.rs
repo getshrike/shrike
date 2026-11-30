@@ -180,20 +180,18 @@ fn unused_page_data_keys(
             }
         }
     }
-    if let Some(local) = default_local {
-        if let Some(value) = get_initial_props_value(program, local) {
-            if let Some(returned) = returned_expression(&value) {
-                if let Some(keys) = static_props_keys(returned, true, source, line_index) {
-                    for (key, span) in keys {
-                        if !consumed.contains(&key) {
-                            records.push(PageDataKeyRecord {
-                                function: "getInitialProps".to_string(),
-                                key,
-                                span,
-                            });
-                        }
-                    }
-                }
+    if let Some(local) = default_local
+        && let Some(value) = get_initial_props_value(program, local)
+        && let Some(returned) = returned_expression(&value)
+        && let Some(keys) = static_props_keys(returned, true, source, line_index)
+    {
+        for (key, span) in keys {
+            if !consumed.contains(&key) {
+                records.push(PageDataKeyRecord {
+                    function: "getInitialProps".to_string(),
+                    key,
+                    span,
+                });
             }
         }
     }
@@ -567,19 +565,17 @@ fn component_has_get_initial_props(program: &Program<'_>, default_local: &str) -
     for statement in &program.body {
         match statement {
             Statement::ExpressionStatement(expression) => {
-                if let Expression::AssignmentExpression(assignment) = &expression.expression {
-                    if let AssignmentTarget::StaticMemberExpression(member) = &assignment.left {
-                        if member.property.name == "getInitialProps"
-                            && matches!(
-                                &member.object,
-                                Expression::Identifier(object)
-                                    if object.name.as_str() == default_local
-                            )
-                            && !expression_is_definitely_falsy(&assignment.right)
-                        {
-                            return true;
-                        }
-                    }
+                if let Expression::AssignmentExpression(assignment) = &expression.expression
+                    && let AssignmentTarget::StaticMemberExpression(member) = &assignment.left
+                    && member.property.name == "getInitialProps"
+                    && matches!(
+                        &member.object,
+                        Expression::Identifier(object)
+                            if object.name.as_str() == default_local
+                    )
+                    && !expression_is_definitely_falsy(&assignment.right)
+                {
+                    return true;
                 }
             }
             Statement::ClassDeclaration(class) => {
@@ -590,21 +586,19 @@ fn component_has_get_initial_props(program: &Program<'_>, default_local: &str) -
                 }
             }
             Statement::ExportDefaultDeclaration(export) => {
-                if let ExportDefaultDeclarationKind::ClassDeclaration(class) = &export.declaration {
-                    if class.id.as_ref().is_some_and(|id| id.name == default_local)
-                        && class_has_static_get_initial_props(class)
-                    {
-                        return true;
-                    }
+                if let ExportDefaultDeclarationKind::ClassDeclaration(class) = &export.declaration
+                    && class.id.as_ref().is_some_and(|id| id.name == default_local)
+                    && class_has_static_get_initial_props(class)
+                {
+                    return true;
                 }
             }
             Statement::ExportNamedDeclaration(export) => {
-                if let Some(Declaration::ClassDeclaration(class)) = &export.declaration {
-                    if class.id.as_ref().is_some_and(|id| id.name == default_local)
-                        && class_has_static_get_initial_props(class)
-                    {
-                        return true;
-                    }
+                if let Some(Declaration::ClassDeclaration(class)) = &export.declaration
+                    && class.id.as_ref().is_some_and(|id| id.name == default_local)
+                    && class_has_static_get_initial_props(class)
+                {
+                    return true;
                 }
             }
             Statement::VariableDeclaration(variable) => {
@@ -615,10 +609,10 @@ fn component_has_get_initial_props(program: &Program<'_>, default_local: &str) -
                     if id.name != default_local {
                         continue;
                     }
-                    if let Some(Expression::ClassExpression(class)) = &declarator.init {
-                        if class_has_static_get_initial_props(class) {
-                            return true;
-                        }
+                    if let Some(Expression::ClassExpression(class)) = &declarator.init
+                        && class_has_static_get_initial_props(class)
+                    {
+                        return true;
                     }
                 }
             }

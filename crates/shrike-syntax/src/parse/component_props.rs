@@ -190,16 +190,16 @@ impl<'a> Visit<'a> for JsxUseCollector<'_> {
     }
 
     fn visit_function(&mut self, function: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
-        if let Some(id) = &function.id {
-            if let Some(scope) = self.scopes.last_mut() {
-                scope.insert(id.name.to_string());
-            }
+        if let Some(id) = &function.id
+            && let Some(scope) = self.scopes.last_mut()
+        {
+            scope.insert(id.name.to_string());
         }
         self.push_scope();
-        if let Some(id) = &function.id {
-            if let Some(scope) = self.scopes.last_mut() {
-                scope.insert(id.name.to_string());
-            }
+        if let Some(id) = &function.id
+            && let Some(scope) = self.scopes.last_mut()
+        {
+            scope.insert(id.name.to_string());
         }
         self.bind_parameters(&function.params);
         walk::walk_function(self, function, flags);
@@ -227,10 +227,10 @@ impl<'a> Visit<'a> for JsxUseCollector<'_> {
     }
 
     fn visit_class(&mut self, class: &oxc_ast::ast::Class<'a>) {
-        if let Some(id) = &class.id {
-            if let Some(scope) = self.scopes.last_mut() {
-                scope.insert(id.name.to_string());
-            }
+        if let Some(id) = &class.id
+            && let Some(scope) = self.scopes.last_mut()
+        {
+            scope.insert(id.name.to_string());
         }
         walk::walk_class(self, class);
     }

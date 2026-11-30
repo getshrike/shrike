@@ -1038,10 +1038,10 @@ impl<'a> Builder<'a> {
     ) -> Vec<(String, Span)> {
         let mut edges = Vec::new();
         let mut add = |source: &str, span: Span| {
-            if let Some(target) = self.resolver.resolve(&summary.path, source).target {
-                if by_path.contains_key(&target) {
-                    edges.push((target, span));
-                }
+            if let Some(target) = self.resolver.resolve(&summary.path, source).target
+                && by_path.contains_key(&target)
+            {
+                edges.push((target, span));
             }
         };
         for import in &summary.imports {
@@ -1389,15 +1389,16 @@ impl<'a> Builder<'a> {
                     ));
                 }
             }
-            if let Some(span) = get_static_props {
-                if page.dynamic && get_static_paths.is_none() {
-                    findings.push((
+            if let Some(span) = get_static_props
+                && page.dynamic
+                && get_static_paths.is_none()
+            {
+                findings.push((
                         format!(
                             "`{path}` is a dynamic route with `getStaticProps` but no `getStaticPaths`; Next.js fails the build because it cannot enumerate the paths"
                         ),
                         span,
                     ));
-                }
             }
             for (message, span) in findings {
                 self.diagnostics.push(

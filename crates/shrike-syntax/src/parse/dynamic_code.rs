@@ -41,12 +41,11 @@ impl<'a> Visit<'a> for DynamicCodeVisitor {
     }
 
     fn visit_new_expression(&mut self, new: &NewExpression<'a>) {
-        if self.span.is_none() {
-            if let Expression::Identifier(callee) = &new.callee {
-                if callee.name == "Function" {
-                    self.span = Some(new.span);
-                }
-            }
+        if self.span.is_none()
+            && let Expression::Identifier(callee) = &new.callee
+            && callee.name == "Function"
+        {
+            self.span = Some(new.span);
         }
         walk_new_expression(self, new);
     }

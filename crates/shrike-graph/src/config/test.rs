@@ -84,10 +84,10 @@ fn resolve_candidate(
     // Vitest, even when the config lives in `config/`. Try the config directory
     // first (the common case), then the repository root.
     for candidate in [relative_to_config, literal.to_string()] {
-        if let Some(normalized) = normalize_test_path(&candidate) {
-            if analyzed.contains(normalized.as_str()) {
-                return Some(normalized);
-            }
+        if let Some(normalized) = normalize_test_path(&candidate)
+            && analyzed.contains(normalized.as_str())
+        {
+            return Some(normalized);
         }
     }
     None

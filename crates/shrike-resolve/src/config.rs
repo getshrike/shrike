@@ -170,12 +170,12 @@ pub(crate) fn load_workspaces(
             ) {
                 continue;
             }
-            if path.join("package.json").is_file() {
-                if let Ok(relative) = path.strip_prefix(root) {
-                    let normalized = normalize_path(relative);
-                    if !normalized.is_empty() {
-                        output.insert(normalized);
-                    }
+            if path.join("package.json").is_file()
+                && let Ok(relative) = path.strip_prefix(root)
+            {
+                let normalized = normalize_path(relative);
+                if !normalized.is_empty() {
+                    output.insert(normalized);
                 }
             }
             discover_package_dirs(root, &path, depth + 1, output);
@@ -190,43 +190,42 @@ pub(crate) fn load_workspaces(
     }
     // Also discover package.json files from the workspace globs, even when the
     // host did not include them in the analysis set.
-    if let Ok(text) = std::fs::read_to_string(root.join("package.json")) {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-            if let Some(workspaces) = value.get("workspaces") {
-                let globs: Vec<String> = match workspaces {
-                    serde_json::Value::Array(items) => items
+    if let Ok(text) = std::fs::read_to_string(root.join("package.json"))
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(workspaces) = value.get("workspaces")
+    {
+        let globs: Vec<String> = match workspaces {
+            serde_json::Value::Array(items) => items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(ToString::to_string)
+                .collect(),
+            serde_json::Value::Object(map) => map
+                .get("packages")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
                         .iter()
                         .filter_map(serde_json::Value::as_str)
                         .map(ToString::to_string)
-                        .collect(),
-                    serde_json::Value::Object(map) => map
-                        .get("packages")
-                        .and_then(serde_json::Value::as_array)
-                        .map(|items| {
-                            items
-                                .iter()
-                                .filter_map(serde_json::Value::as_str)
-                                .map(ToString::to_string)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    _ => Vec::new(),
-                };
-                for glob in globs {
-                    let base = glob.trim_end_matches("/*").trim_end_matches("/**");
-                    if base.contains('*') {
-                        continue;
-                    }
-                    if let Ok(entries) = std::fs::read_dir(root.join(base)) {
-                        for entry in entries.flatten() {
-                            if entry.path().is_dir() {
-                                let relative = normalize_relative(&format!(
-                                    "{base}/{}",
-                                    entry.file_name().to_string_lossy()
-                                ));
-                                directories.insert(relative);
-                            }
-                        }
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        for glob in globs {
+            let base = glob.trim_end_matches("/*").trim_end_matches("/**");
+            if base.contains('*') {
+                continue;
+            }
+            if let Ok(entries) = std::fs::read_dir(root.join(base)) {
+                for entry in entries.flatten() {
+                    if entry.path().is_dir() {
+                        let relative = normalize_relative(&format!(
+                            "{base}/{}",
+                            entry.file_name().to_string_lossy()
+                        ));
+                        directories.insert(relative);
                     }
                 }
             }

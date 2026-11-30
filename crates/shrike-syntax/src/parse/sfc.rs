@@ -165,10 +165,11 @@ fn mask(source: &str, ranges: &[(usize, usize)]) -> String {
     // can put two `<script>` blocks on one line, and a line comment at the end
     // of the first block must not swallow the second.
     for index in separators {
-        if let Some(byte) = bytes.get_mut(index) {
-            if *byte != b'\r' && *byte != b'\n' {
-                *byte = b'\n';
-            }
+        if let Some(byte) = bytes.get_mut(index)
+            && *byte != b'\r'
+            && *byte != b'\n'
+        {
+            *byte = b'\n';
         }
     }
     String::from_utf8(bytes).expect("blanking bytes preserves UTF-8")

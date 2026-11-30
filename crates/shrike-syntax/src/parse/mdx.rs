@@ -300,25 +300,24 @@ fn fallback_imports(source: &str, line_index: &LineIndex) -> Vec<ImportRecord> {
     for line in source.split_inclusive('\n') {
         let trimmed = line.trim_start();
         let indent = line.len() - trimmed.len();
-        if trimmed.starts_with("import ") || trimmed.starts_with("export ") {
-            if let Some(specifier) =
+        if (trimmed.starts_with("import ") || trimmed.starts_with("export "))
+            && let Some(specifier) =
                 quoted_specifier(trimmed).or_else(|| side_effect_specifier(trimmed))
-            {
-                let start = offset + indent;
-                let end = start + trimmed.trim_end().len();
-                imports.push(ImportRecord {
-                    source: specifier,
-                    bindings: Vec::new(),
-                    type_only: false,
-                    span: line_index.span(
-                        source,
-                        u32::try_from(start).unwrap_or(0),
-                        u32::try_from(end.min(source.len())).unwrap_or(0),
-                    ),
-                    kind: ImportKind::Static,
-                    side_effect_only: true,
-                });
-            }
+        {
+            let start = offset + indent;
+            let end = start + trimmed.trim_end().len();
+            imports.push(ImportRecord {
+                source: specifier,
+                bindings: Vec::new(),
+                type_only: false,
+                span: line_index.span(
+                    source,
+                    u32::try_from(start).unwrap_or(0),
+                    u32::try_from(end.min(source.len())).unwrap_or(0),
+                ),
+                kind: ImportKind::Static,
+                side_effect_only: true,
+            });
         }
         offset += line.len();
     }

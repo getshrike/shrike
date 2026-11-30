@@ -76,10 +76,10 @@ where
         .join("analyses")
         .join(name)
         .join(format!("{hex}.json"));
-    if let Ok(bytes) = fs::read(&path) {
-        if let Ok(value) = serde_json::from_slice::<T>(&bytes) {
-            return Ok(value);
-        }
+    if let Ok(bytes) = fs::read(&path)
+        && let Ok(value) = serde_json::from_slice::<T>(&bytes)
+    {
+        return Ok(value);
     }
     let value = compute()?;
     let bytes = serde_json::to_vec(&value)?;

@@ -219,16 +219,16 @@ impl Resolver {
                             return resolved;
                         }
                     }
-                } else if let Some(entry) = &package.entry {
-                    if let Some(resolved) = self.resolve_candidate(
+                } else if let Some(entry) = &package.entry
+                    && let Some(resolved) = self.resolve_candidate(
                         importer,
                         specifier,
                         entry,
                         "workspace-package-source",
                         package.metro,
-                    ) {
-                        return resolved;
-                    }
+                    )
+                {
+                    return resolved;
                 }
                 return self.unresolved(importer, specifier, "workspace package entry not found");
             }
@@ -424,10 +424,10 @@ impl Resolver {
             return Some(normalize_relative(pattern));
         }
         for (alias, replacements) in &self.paths {
-            if let Some(star) = match_alias(alias, pattern) {
-                if let Some(replacement) = replacements.first() {
-                    return Some(normalize_relative(&replacement.replace('*', &star)));
-                }
+            if let Some(star) = match_alias(alias, pattern)
+                && let Some(replacement) = replacements.first()
+            {
+                return Some(normalize_relative(&replacement.replace('*', &star)));
             }
         }
         for prefix in ["@/", "~/"] {
