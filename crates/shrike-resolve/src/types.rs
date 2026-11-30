@@ -49,14 +49,12 @@ impl ResolvedSpecifier {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Resolver {
     pub(crate) root: PathBuf,
     pub(crate) files: BTreeSet<String>,
-    pub(crate) files_by_dir: BTreeMap<String, Vec<String>>,
-    pub(crate) base_url: Option<String>,
-    pub(crate) paths: Vec<(String, Vec<String>)>,
     pub(crate) packages: BTreeMap<String, PackageInfo>,
     pub resolver_hash: String,
     pub packages_list: Vec<PackageInfo>,
+    pub(crate) oxc: oxc_resolver::Resolver,
 }

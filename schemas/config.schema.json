@@ -14,11 +14,11 @@
     },
     "include": {
       "type": "array",
-      "description": "Glob set to inventory. Default: [\"**/*.ts\",\"**/*.d.mts\",\"**/*.d.cts\",\"**/*.tsx\",\"**/*.js\",\"**/*.jsx\",\"**/*.mjs\",\"**/*.cjs\",\"**/*.mdx\",\"**/*.svelte\",\"**/*.vue\",\"**/*.astro\",\"**/index.html\"].",
+      "description": "Glob set to inventory. Default: [\"**/*.ts\",\"**/*.d.mts\",\"**/*.d.cts\",\"**/*.tsx\",\"**/*.mts\",\"**/*.cts\",\"**/*.js\",\"**/*.jsx\",\"**/*.mjs\",\"**/*.cjs\",\"**/*.mdx\",\"**/*.svelte\",\"**/*.vue\",\"**/*.astro\",\"**/index.html\"].",
       "items": { "type": "string", "minLength": 1 },
       "minItems": 1,
       "uniqueItems": true,
-      "default": ["**/*.ts", "**/*.d.mts", "**/*.d.cts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.mdx", "**/*.svelte", "**/*.vue", "**/*.astro", "**/index.html"]
+      "default": ["**/*.ts", "**/*.d.mts", "**/*.d.cts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.mdx", "**/*.svelte", "**/*.vue", "**/*.astro", "**/index.html"]
     },
     "ignore": {
       "type": "array",

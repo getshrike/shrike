@@ -17,7 +17,7 @@ use crate::payloads::{CacheManifest, ManifestEntry};
 // by older logic. After a bump, clear `.shrike/cache/` locally. Reviewers:
 // a changed graph-hash fixture without a version bump in the same PR is a
 // blocker (a manual checklist item, deliberately not a git-diff gate).
-const ANALYSIS_VERSION: &str = "98";
+const ANALYSIS_VERSION: &str = "99";
 
 pub(crate) fn load_manifest(path: &Path) -> CacheManifest {
     fs::read(path)
