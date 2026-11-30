@@ -1,13 +1,15 @@
 use oxc_ast::ast::{
     Declaration, ExportDefaultDeclarationKind, Expression, ImportDeclarationSpecifier, Statement,
-    TSModuleDeclarationKind, TSModuleDeclarationName, TSModuleReference,
+    TSImportEqualsDeclaration, TSModuleDeclarationKind, TSModuleDeclarationName, TSModuleReference,
 };
 use oxc_ast_visit::Visit;
+use oxc_semantic::Scoping;
 use shrike_core::LineIndex;
 
 use crate::summary::{
-    BindingKind, DeclarationKind, DeclarationRecord, ExportAllRecord, FileSummary, ImportBinding,
-    ImportKind, ImportRecord, LocalExportRecord, MisplacedDirectiveRecord, ReExportRecord,
+    BindingKind, DeclarationKind, DeclarationRecord, DeclaratorRecord, ExportAllRecord,
+    FileSummary, ImportBinding, ImportKind, ImportRecord, LocalExportRecord,
+    MisplacedDirectiveRecord, ReExportRecord,
 };
 
 use super::collector::RefCollector;
@@ -22,6 +24,7 @@ pub(super) fn extract_statement(
     source: &str,
     line_index: &LineIndex,
     summary: &mut FileSummary,
+    scoping: Option<&Scoping>,
 ) {
     match statement {
         Statement::ImportDeclaration(import) => {
@@ -74,6 +77,13 @@ pub(super) fn extract_statement(
         Statement::ExportNamedDeclaration(export) => {
             let statement_span = span_of(line_index, source, export.span);
             if let Some(declaration) = &export.declaration {
+                // `export import X = require("./m")` both imports the module
+                // and exports the local namespace binding. The declaration
+                // path records the symbol; the import record makes the module
+                // edge and the namespace alias.
+                if let Declaration::TSImportEqualsDeclaration(import) = declaration {
+                    push_import_equals(summary, import, source, line_index);
+                }
                 let (mut record, dynamic, unknown) = declaration_record(
                     declaration,
                     statement_span,
@@ -81,6 +91,7 @@ pub(super) fn extract_statement(
                     false,
                     line_index,
                     source,
+                    scoping,
                 );
                 record.type_only = record.type_only || export.export_kind.is_type();
                 if let Declaration::TSModuleDeclaration(module) = declaration {
@@ -131,15 +142,8 @@ pub(super) fn extract_statement(
                         .id
                         .as_ref()
                         .map_or_else(|| "default".to_string(), |id| id.name.to_string());
-                    let (record, dynamic, unknown) = function_record(
-                        function,
-                        name,
-                        statement_span,
-                        true,
-                        true,
-                        source,
-                        line_index,
-                    );
+                    let (record, dynamic, unknown) =
+                        function_record(function, name, statement_span, true, true, scoping);
                     summary.dynamic.extend(dynamic);
                     summary.unknown.extend(unknown);
                     summary.declarations.push(record);
@@ -150,7 +154,7 @@ pub(super) fn extract_statement(
                         .as_ref()
                         .map_or_else(|| "default".to_string(), |id| id.name.to_string());
                     let (record, dynamic, unknown) =
-                        class_record(class, name, statement_span, true, true, source, line_index);
+                        class_record(class, name, statement_span, true, true, scoping);
                     summary.dynamic.extend(dynamic);
                     summary.unknown.extend(unknown);
                     summary.declarations.push(record);
@@ -160,6 +164,7 @@ pub(super) fn extract_statement(
                         None,
                         Some(&export.declaration),
                         source,
+                        scoping,
                     );
                     summary.dynamic.extend(dynamic);
                     summary.unknown.extend(unknown);
@@ -179,7 +184,7 @@ pub(super) fn extract_statement(
                     });
                 }
                 other => {
-                    let mut refs = RefCollector::default();
+                    let mut refs = scoping.map_or_else(RefCollector::default, RefCollector::new);
                     if let Some(expression) = other.as_expression() {
                         refs.visit_expression(expression);
                     }
@@ -212,23 +217,7 @@ pub(super) fn extract_statement(
             });
         }
         Statement::TSImportEqualsDeclaration(import) => {
-            if let TSModuleReference::ExternalModuleReference(reference) = &import.module_reference
-            {
-                summary.imports.push(ImportRecord {
-                    source: reference.expression.value.to_string(),
-                    bindings: vec![ImportBinding {
-                        imported: "*".to_string(),
-                        local: import.id.name.to_string(),
-                        kind: BindingKind::Namespace,
-                        type_only: import.import_kind.is_type(),
-                        span: span_of(line_index, source, import.span),
-                    }],
-                    type_only: import.import_kind.is_type(),
-                    span: span_of(line_index, source, import.span),
-                    kind: ImportKind::ImportEquals,
-                    side_effect_only: false,
-                });
-            }
+            push_import_equals(summary, import, source, line_index);
         }
         Statement::VariableDeclaration(variable) => {
             let names = variable
@@ -240,19 +229,20 @@ pub(super) fn extract_statement(
                 .first()
                 .cloned()
                 .unwrap_or_else(|| "__variable".to_string());
-            let (refs, dynamic, unknown) = refs_for_variable(variable);
+            let declarators = variable
+                .declarations
+                .iter()
+                .map(|declarator| DeclaratorRecord {
+                    names: binding_names(&declarator.id),
+                    span: span_of(line_index, source, declarator.span),
+                })
+                .collect::<Vec<_>>();
+            let (refs, dynamic, unknown) = refs_for_variable(variable, scoping);
             summary.dynamic.extend(dynamic);
             summary.unknown.extend(unknown);
-            summary
-                .module_refs
-                .identifiers
-                .extend(refs.identifiers.iter().cloned());
-            summary.module_refs.free.extend(refs.free.iter().cloned());
-            summary
-                .module_refs
-                .members
-                .extend(refs.members.iter().cloned());
-            summary.module_refs.jsx.extend(refs.jsx.iter().cloned());
+            // The variable declaration's references belong to its symbol.
+            // Copying them onto `#__module__` would keep every top-level
+            // initializer's imports live even when the variable is dead.
             summary.declarations.push(DeclarationRecord {
                 name,
                 names,
@@ -264,7 +254,7 @@ pub(super) fn extract_statement(
                 type_only: false,
                 r#async: false,
                 directives: Vec::new(),
-                declarators: Vec::new(),
+                declarators,
                 references: refs,
             });
         }
@@ -279,8 +269,7 @@ pub(super) fn extract_statement(
                 span_of(line_index, source, function.span),
                 false,
                 false,
-                source,
-                line_index,
+                scoping,
             );
             summary.dynamic.extend(dynamic);
             summary.unknown.extend(unknown);
@@ -297,15 +286,14 @@ pub(super) fn extract_statement(
                 span_of(line_index, source, class.span),
                 false,
                 false,
-                source,
-                line_index,
+                scoping,
             );
             summary.dynamic.extend(dynamic);
             summary.unknown.extend(unknown);
             summary.declarations.push(record);
         }
         Statement::TSTypeAliasDeclaration(alias) => {
-            let (refs, dynamic, unknown) = refs_for_type_alias(alias);
+            let (refs, dynamic, unknown) = refs_for_type_alias(alias, scoping);
             summary.dynamic.extend(dynamic);
             summary.unknown.extend(unknown);
             summary.declarations.push(DeclarationRecord {
@@ -324,7 +312,7 @@ pub(super) fn extract_statement(
             });
         }
         Statement::TSInterfaceDeclaration(interface) => {
-            let (refs, dynamic, unknown) = refs_for_interface(interface);
+            let (refs, dynamic, unknown) = refs_for_interface(interface, scoping);
             summary.dynamic.extend(dynamic);
             summary.unknown.extend(unknown);
             summary.declarations.push(DeclarationRecord {
@@ -343,7 +331,7 @@ pub(super) fn extract_statement(
             });
         }
         Statement::TSEnumDeclaration(enumeration) => {
-            let (refs, dynamic, unknown) = refs_for_enum(enumeration);
+            let (refs, dynamic, unknown) = refs_for_enum(enumeration, scoping);
             summary.dynamic.extend(dynamic);
             summary.unknown.extend(unknown);
             summary.declarations.push(DeclarationRecord {
@@ -366,7 +354,7 @@ pub(super) fn extract_statement(
                 TSModuleDeclarationName::Identifier(id) => id.name.to_string(),
                 TSModuleDeclarationName::StringLiteral(literal) => literal.value.to_string(),
             };
-            let (refs, dynamic, unknown) = refs_for_module(module);
+            let (refs, dynamic, unknown) = refs_for_module(module, scoping);
             if module.declare || module.kind == TSModuleDeclarationKind::Global {
                 summary.ambient_modules.push(name.clone());
             }
@@ -402,18 +390,45 @@ pub(super) fn extract_statement(
                     return;
                 }
             }
-            let mut refs = RefCollector::default();
+            let mut refs = scoping.map_or_else(RefCollector::default, RefCollector::new);
             refs.visit_expression_statement(statement);
             merge_refs(&mut summary.module_refs, &refs);
             summary.dynamic.extend(refs.dynamic);
             summary.unknown.extend(refs.unknown);
         }
         other => {
-            let mut refs = RefCollector::default();
+            let mut refs = scoping.map_or_else(RefCollector::default, RefCollector::new);
             refs.visit_statement(other);
             merge_refs(&mut summary.module_refs, &refs);
             summary.dynamic.extend(refs.dynamic);
             summary.unknown.extend(refs.unknown);
         }
     }
+}
+
+/// Record the module edge for `import X = require("./m")`, including the
+/// exported form. `import X = A.B` is an alias, not a module import.
+fn push_import_equals(
+    summary: &mut FileSummary,
+    import: &TSImportEqualsDeclaration<'_>,
+    source: &str,
+    line_index: &LineIndex,
+) {
+    let TSModuleReference::ExternalModuleReference(reference) = &import.module_reference else {
+        return;
+    };
+    summary.imports.push(ImportRecord {
+        source: reference.expression.value.to_string(),
+        bindings: vec![ImportBinding {
+            imported: "*".to_string(),
+            local: import.id.name.to_string(),
+            kind: BindingKind::Namespace,
+            type_only: import.import_kind.is_type(),
+            span: span_of(line_index, source, import.span),
+        }],
+        type_only: import.import_kind.is_type(),
+        span: span_of(line_index, source, import.span),
+        kind: ImportKind::ImportEquals,
+        side_effect_only: false,
+    });
 }

@@ -49,7 +49,7 @@ impl<'a> Builder<'a> {
                     .unwrap_or_else(|| symbol_key(&summary.path, &declaration.name))
             };
             let refs = &declaration.references;
-            for identifier in &refs.identifiers {
+            for identifier in &refs.module_identifiers {
                 if identifier == &declaration.name {
                     continue;
                 }
@@ -66,7 +66,7 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            for jsx in &refs.jsx {
+            for jsx in &refs.module_jsx {
                 if let Some(target) = self.local_or_imported(&summary.path, jsx) {
                     if target != source {
                         edges.push(edge(
@@ -86,12 +86,17 @@ impl<'a> Builder<'a> {
                 &source,
                 &summary.path,
                 declaration.span,
-                &refs.members,
+                &refs.module_members,
             );
-            self.mark_namespace_value_uses(unknowns, &summary.path, declaration.span, &refs.free);
+            self.mark_namespace_value_uses(
+                unknowns,
+                &summary.path,
+                declaration.span,
+                &refs.module_free,
+            );
         }
         // Module-level references keep top-level side effects and roots live.
-        for identifier in &summary.module_refs.identifiers {
+        for identifier in &summary.module_refs.module_identifiers {
             if let Some(target) = self.local_or_imported(&summary.path, identifier) {
                 edges.push(edge(
                     &module,
@@ -103,7 +108,7 @@ impl<'a> Builder<'a> {
                 ));
             }
         }
-        for jsx in &summary.module_refs.jsx {
+        for jsx in &summary.module_refs.module_jsx {
             if let Some(target) = self.local_or_imported(&summary.path, jsx) {
                 edges.push(edge(
                     &module,
@@ -121,13 +126,13 @@ impl<'a> Builder<'a> {
             &module,
             &summary.path,
             Span::default(),
-            &summary.module_refs.members,
+            &summary.module_refs.module_members,
         );
         self.mark_namespace_value_uses(
             unknowns,
             &summary.path,
             Span::default(),
-            &summary.module_refs.free,
+            &summary.module_refs.module_free,
         );
         for re_export in &summary.re_exports {
             let source = symbol_key(&summary.path, &re_export.exported);
