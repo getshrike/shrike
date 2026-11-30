@@ -85,9 +85,10 @@ printf '%s\n' '{"protocolVersion":"1.0","id":"a","command":"analyze","payload":{
 
 ## Working with caches and generated files
 
-- `.shrike/cache/` holds analysis snapshots keyed by source and config hashes.
-  Delete it when a cache key should have changed but did not; changing analysis
-  output must bump `ANALYSIS_VERSION` in `crates/shrike-engine/src/cache.rs`.
+- `.shrike/cache/` holds analysis snapshots and content-addressed per-file
+  summary shards keyed by source and config hashes. Delete it when a cache key
+  should have changed but did not; changing analysis output must bump
+  `ANALYSIS_VERSION` in `crates/shrike-engine/src/cache.rs`.
 - Build outputs (`target/`, `packages/*/dist/`, `dist/`) and platform `bin/`
   files are not hand-edited. Regenerate them with `pnpm run build:ts` and
   `cargo build`; the CLI bundle includes a lazily loaded `dist/tui.js` for the
