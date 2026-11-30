@@ -194,6 +194,11 @@
           "minLength": 1,
           "description": "Cache directory relative to root. Defaults to .shrike/cache."
         },
+        "gitCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+          "description": "Analyze the tree of this Git commit instead of the working tree. The host resolves the revision to an object id."
+        },
         "config": {
           "$ref": "config.schema.json"
         },

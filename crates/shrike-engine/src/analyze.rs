@@ -44,6 +44,9 @@ impl Analyzed {
 }
 
 pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed> {
+    if let Some(commit) = payload.git_commit.as_deref() {
+        return analyze_commit(payload, commit);
+    }
     let timing = std::env::var_os("SHRIKE_TIMING").is_some();
     let started = std::time::Instant::now();
     payload.config.validate().map_err(ShrikeError::Config)?;
@@ -244,6 +247,81 @@ pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed
     Ok(analyzed)
 }
 
+/// Analyze a commit tree from the Git object database.
+///
+/// The working tree is never read: discovery, configuration, resolution, and
+/// parsing all use the tree. Summary shards are shared with working-tree runs
+/// by content, so a base analysis reuses every unchanged file.
+fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyzed> {
+    let timing = std::env::var_os("SHRIKE_TIMING").is_some();
+    let started = std::time::Instant::now();
+    payload.config.validate().map_err(ShrikeError::Config)?;
+    let root = Path::new(&payload.root);
+    let git = crate::git::read_tree(root, commit)?;
+    let discovered_at = started.elapsed();
+    let shrike_graph::Discovery { files, .. } =
+        shrike_graph::discover_tree(&git.tree, &payload.config);
+    let classified_at = started.elapsed();
+    let resolver = shrike_resolve::Resolver::new_in_tree(
+        root,
+        &files,
+        &payload.config,
+        std::sync::Arc::clone(&git.tree),
+    );
+    let cache_dir = payload
+        .cache_dir
+        .as_ref()
+        .map_or_else(|| root.join(".shrike").join("cache"), PathBuf::from);
+    let summary_cache = SummaryCache::new(&cache_dir);
+    let hydrated: Vec<(FileSummary, bool)> = files
+        .par_iter()
+        .filter_map(|path| {
+            let source = git.tree.read_text(path)?;
+            let hash = hash_bytes(source.as_bytes());
+            if let Some(summary) = summary_cache.load(path, &hash) {
+                return Some((summary, true));
+            }
+            Some((parse_source(path, source), false))
+        })
+        .collect();
+    let hydrated_at = started.elapsed();
+    let summary_hits = hydrated.iter().filter(|(_, hit)| *hit).count();
+    let summary_misses = hydrated.len() - summary_hits;
+    hydrated
+        .par_iter()
+        .filter(|(_, hit)| !hit)
+        .for_each(|(summary, _)| summary_cache.store(&summary.path, summary));
+    let stored = started.elapsed();
+    let summaries: Vec<FileSummary> = hydrated.into_iter().map(|(summary, _)| summary).collect();
+    let snapshot = shrike_graph::build_snapshot_with_resolver(summaries, &payload.config, resolver);
+    let built = started.elapsed();
+    let analyzed = Analyzed::new(
+        snapshot,
+        CacheStats {
+            snapshot_hit: false,
+            summary_hits,
+            summary_misses,
+        },
+    );
+    if timing {
+        eprintln!(
+            "shrike timing: git_tree={}ms discover={}ms hydrate={}ms store={}ms build={}ms commit={} tree={} files={} summary_hits={} summary_misses={} total={}ms",
+            discovered_at.as_millis(),
+            (classified_at - discovered_at).as_millis(),
+            (hydrated_at - classified_at).as_millis(),
+            (stored - hydrated_at).as_millis(),
+            (built - stored).as_millis(),
+            git.commit,
+            git.tree_oid,
+            files.len(),
+            analyzed.stats.summary_hits,
+            analyzed.stats.summary_misses,
+            started.elapsed().as_millis()
+        );
+    }
+    Ok(analyzed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +341,7 @@ mod tests {
             root: root.to_string_lossy().into_owned(),
             config: EngineConfig::default(),
             cache_dir: Some(cache.to_string_lossy().into_owned()),
+            git_commit: None,
         }
     }
 
@@ -375,5 +454,251 @@ mod tests {
         let cold_cache = temp.path().join("cold-cache");
         let fresh = analyze_payload(&payload(&root, &cold_cache)).expect("fresh analysis");
         assert_eq!(warm.snapshot_json, fresh.snapshot_json);
+    }
+
+    /// Create the minimal `.git` layout that `gix_discover` recognizes and
+    /// return a handle to its object database. Tests write loose objects
+    /// directly instead of spawning `git`.
+    fn init_git(root: &Path) -> gix_odb::Handle {
+        fs::create_dir_all(root.join(".git/objects")).expect("objects dir");
+        fs::create_dir_all(root.join(".git/refs/heads")).expect("refs dir");
+        fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+        fs::write(
+            root.join(".git/config"),
+            "[core]\n\trepositoryformatversion = 0\n",
+        )
+        .expect("config");
+        gix_odb::at(root.join(".git/objects"), gix_hash::Kind::Sha1).expect("object database")
+    }
+
+    /// Write a nested Git tree for `files` and return its object id.
+    fn write_git_tree(
+        odb: &gix_odb::Handle,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> gix_hash::ObjectId {
+        #[derive(Default)]
+        struct Node {
+            files: BTreeMap<String, Vec<u8>>,
+            directories: BTreeMap<String, Node>,
+        }
+        fn write_node(odb: &gix_odb::Handle, node: &Node) -> gix_hash::ObjectId {
+            use gix_object::Write as _;
+            let mut entries: Vec<(String, bool, gix_hash::ObjectId)> = Vec::new();
+            for (name, bytes) in &node.files {
+                let oid = odb
+                    .write_buf(gix_object::Kind::Blob, bytes)
+                    .expect("write blob");
+                entries.push((name.clone(), false, oid));
+            }
+            for (name, child) in &node.directories {
+                entries.push((name.clone(), true, write_node(odb, child)));
+            }
+            // Git sorts directory names as if they ended with `/`.
+            entries.sort_by_key(|(name, is_dir, _)| {
+                format!("{name}{}", if *is_dir { "/" } else { "" })
+            });
+            let mut data = Vec::new();
+            for (name, is_dir, oid) in entries {
+                let mode = if is_dir { "40000" } else { "100644" };
+                data.extend_from_slice(mode.as_bytes());
+                data.push(b' ');
+                data.extend_from_slice(name.as_bytes());
+                data.push(0);
+                data.extend_from_slice(oid.as_bytes());
+            }
+            odb.write_buf(gix_object::Kind::Tree, &data)
+                .expect("write tree")
+        }
+
+        let mut root = Node::default();
+        for (path, bytes) in files {
+            let mut node = &mut root;
+            let mut segments = path.split('/').peekable();
+            while let Some(segment) = segments.next() {
+                if segments.peek().is_none() {
+                    node.files.insert(segment.to_string(), bytes.clone());
+                } else {
+                    node = node.directories.entry(segment.to_string()).or_default();
+                }
+            }
+        }
+        write_node(odb, &root)
+    }
+
+    fn write_git_commit(
+        odb: &gix_odb::Handle,
+        tree: gix_hash::ObjectId,
+        parent: Option<gix_hash::ObjectId>,
+        message: &str,
+    ) -> gix_hash::ObjectId {
+        use gix_object::Write as _;
+        let mut body = format!("tree {tree}\n");
+        if let Some(parent) = parent {
+            body.push_str(&format!("parent {parent}\n"));
+        }
+        body.push_str("author Test <test@example.com> 1700000000 +0000\n");
+        body.push_str("committer Test <test@example.com> 1700000000 +0000\n\n");
+        body.push_str(message);
+        body.push('\n');
+        odb.write_buf(gix_object::Kind::Commit, body.as_bytes())
+            .expect("write commit")
+    }
+
+    fn commit_payload(root: &Path, cache: &Path, commit: &str) -> AnalyzePayload {
+        AnalyzePayload {
+            git_commit: Some(commit.to_string()),
+            ..payload(root, cache)
+        }
+    }
+
+    fn fixture(files: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
+        files
+            .iter()
+            .map(|(path, text)| ((*path).to_string(), text.as_bytes().to_vec()))
+            .collect()
+    }
+
+    #[test]
+    fn commit_analysis_matches_a_clean_worktree_and_ignores_edits() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        let files = fixture(&[
+            ("package.json", r#"{"name":"commit-app"}"#),
+            ("src/a.ts", "export const a = 1;\n"),
+            (
+                "src/b.ts",
+                "import { a } from \"./a\";\nexport const b = a + 1;\n",
+            ),
+        ]);
+        for (path, bytes) in &files {
+            write(
+                &root,
+                path,
+                std::str::from_utf8(bytes).expect("utf-8 fixture"),
+            );
+        }
+        let odb = init_git(&root);
+        let tree = write_git_tree(&odb, &files);
+        let commit = write_git_commit(&odb, tree, None, "base");
+
+        let clean = analyze_payload(&payload(&root, &cache)).expect("clean worktree analysis");
+        let historical = analyze_payload(&commit_payload(&root, &cache, &commit.to_string()))
+            .expect("commit analysis");
+        assert_eq!(historical.snapshot_json, clean.snapshot_json);
+        assert_eq!(historical.stats.summary_misses, 0);
+        assert_eq!(historical.stats.summary_hits, clean.stats.summary_misses);
+
+        // Uncommitted edits, a rename, and an untracked file must not leak
+        // into the historical snapshot.
+        write(&root, "src/a.ts", "export const edited = 2;\n");
+        fs::remove_file(root.join("src/b.ts")).expect("remove committed file");
+        write(&root, "src/untracked.ts", "export const extra = 3;\n");
+        let again = analyze_payload(&commit_payload(&root, &cache, &commit.to_string()))
+            .expect("commit analysis after edits");
+        assert_eq!(again.snapshot_json, clean.snapshot_json);
+        assert!(again.snapshot_json.contains("src/b.ts"));
+        assert!(!again.snapshot_json.contains("src/untracked.ts"));
+        assert!(!again.snapshot_json.contains("edited"));
+    }
+
+    #[test]
+    fn commit_analysis_uses_the_historical_tsconfig() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        let files = fixture(&[
+            ("package.json", r#"{"name":"alias-app"}"#),
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}"#,
+            ),
+            (
+                "src/main.ts",
+                "import { a } from \"@/a\";\nexport const main = a;\n",
+            ),
+            ("src/a.ts", "export const a = 1;\n"),
+        ]);
+        for (path, bytes) in &files {
+            write(
+                &root,
+                path,
+                std::str::from_utf8(bytes).expect("utf-8 fixture"),
+            );
+        }
+        let odb = init_git(&root);
+        let tree = write_git_tree(&odb, &files);
+        let commit = write_git_commit(&odb, tree, None, "base");
+        let clean = analyze_payload(&payload(&root, &cache)).expect("clean worktree analysis");
+
+        // The working tree moves to a different source root and alias.
+        write(
+            &root,
+            "tsconfig.json",
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["app/*"]}}}"#,
+        );
+        write(
+            &root,
+            "src/main.ts",
+            "import { b } from \"@/b\";\nexport const main = b;\n",
+        );
+        write(&root, "app/b.ts", "export const b = 1;\n");
+        let head = analyze_payload(&payload(&root, &cache)).expect("head analysis");
+        let historical = analyze_payload(&commit_payload(&root, &cache, &commit.to_string()))
+            .expect("commit analysis");
+
+        let target = |snapshot: &shrike_graph::GraphSnapshot| {
+            snapshot
+                .modules
+                .iter()
+                .find(|module| module.file == "src/main.ts")
+                .and_then(|module| module.resolved.first())
+                .cloned()
+        };
+        assert_eq!(target(&clean.snapshot).as_deref(), Some("src/a.ts"));
+        assert_eq!(target(&head.snapshot).as_deref(), Some("app/b.ts"));
+        assert_eq!(target(&historical.snapshot).as_deref(), Some("src/a.ts"));
+        assert_eq!(historical.snapshot_json, clean.snapshot_json);
+    }
+
+    #[test]
+    fn commit_analysis_reports_missing_base_objects() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        let files = fixture(&[
+            ("package.json", r#"{"name":"missing-app"}"#),
+            ("src/a.ts", "export const a = 1;\n"),
+        ]);
+        for (path, bytes) in &files {
+            write(
+                &root,
+                path,
+                std::str::from_utf8(bytes).expect("utf-8 fixture"),
+            );
+        }
+        let odb = init_git(&root);
+        let tree = write_git_tree(&odb, &files);
+        let commit = write_git_commit(&odb, tree, None, "base");
+
+        // A shallow or promisor clone lacks the blob even though the commit
+        // and tree objects are present.
+        let blob = gix_object::compute_hash(
+            gix_hash::Kind::Sha1,
+            gix_object::Kind::Blob,
+            b"export const a = 1;\n",
+        )
+        .expect("hash blob");
+        let hex = blob.to_string();
+        fs::remove_file(root.join(".git/objects").join(&hex[..2]).join(&hex[2..]))
+            .expect("remove blob");
+
+        let error = analyze_payload(&commit_payload(&root, &cache, &commit.to_string()))
+            .expect_err("missing blob must fail");
+        assert_eq!(error.code(), "git_objects_missing");
+        assert!(
+            error.to_string().contains("fetch the base revision"),
+            "{error}"
+        );
     }
 }

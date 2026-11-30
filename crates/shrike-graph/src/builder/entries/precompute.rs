@@ -1,7 +1,6 @@
 //! Precompute package/framework facts once before entry classification.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 
 use super::Builder;
 use super::context::EntryContext;
@@ -20,8 +19,7 @@ impl Builder<'_> {
                 if !next::is_config_path(&summary.path) {
                     continue;
                 }
-                let Ok(source) = fs::read_to_string(self.resolver.root().join(&summary.path))
-                else {
+                let Some(source) = self.resolver.source_text(&summary.path) else {
                     continue;
                 };
                 let extensions = next::page_extensions(&source);
@@ -110,7 +108,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
             } else {
                 format!("{}/{file_name}", package.directory)
             };
-            let Ok(source) = fs::read_to_string(builder.resolver.root().join(&relative)) else {
+            let Some(source) = builder.resolver.source_text(&relative) else {
                 continue;
             };
             // Expo resolves local config plugins when it loads the app
@@ -216,8 +214,9 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
             .iter()
             .any(|import| import.source.starts_with("@remix-run/"));
         if router_config {
-            let app_directory = fs::read_to_string(builder.resolver.root().join(&summary.path))
-                .ok()
+            let app_directory = builder
+                .resolver
+                .source_text(&summary.path)
                 .and_then(|source| react_router_app_directory(&source))
                 .unwrap_or_else(|| "app".to_string());
             router_packages.insert(package_directory.to_string(), app_directory);
@@ -246,7 +245,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         ) {
             continue;
         }
-        let Ok(source) = fs::read_to_string(builder.resolver.root().join(&summary.path)) else {
+        let Some(source) = builder.resolver.source_text(&summary.path) else {
             continue;
         };
         for specifier in next_config_references(&source) {
@@ -266,7 +265,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         if !webpack::is_config_path(&summary.path) {
             continue;
         }
-        let Ok(source) = fs::read_to_string(builder.resolver.root().join(&summary.path)) else {
+        let Some(source) = builder.resolver.source_text(&summary.path) else {
             continue;
         };
         let package_directory = builder
@@ -315,7 +314,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         if !storybook_packages.contains(package_directory) {
             continue;
         }
-        let Ok(source) = fs::read_to_string(builder.resolver.root().join(&summary.path)) else {
+        let Some(source) = builder.resolver.source_text(&summary.path) else {
             continue;
         };
         let patterns = storybook::story_patterns(&summary.path, &source);
@@ -346,7 +345,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
             }
             saw_config = true;
             ladle_entry_files.insert(summary.path.clone());
-            let Ok(source) = fs::read_to_string(builder.resolver.root().join(&summary.path)) else {
+            let Some(source) = builder.resolver.source_text(&summary.path) else {
                 continue;
             };
             let scan = ladle::scan(&summary.path, &source);
@@ -386,7 +385,11 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
     let mut cosmos_fixture_files: BTreeSet<String> = BTreeSet::new();
     let mut cosmos_decorator_files: BTreeSet<String> = BTreeSet::new();
     for package_directory in &cosmos_packages {
-        let config = cosmos::CosmosConfig::load(builder.resolver.root(), package_directory);
+        let config = cosmos::CosmosConfig::load(
+            builder.resolver.root(),
+            package_directory,
+            builder.resolver.tree(),
+        );
         let Some(matcher) = cosmos::matcher(package_directory, &config) else {
             continue;
         };
@@ -441,7 +444,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         if !at_root && !in_plugin {
             continue;
         }
-        let Ok(source) = fs::read_to_string(builder.resolver.root().join(&summary.path)) else {
+        let Some(source) = builder.resolver.source_text(&summary.path) else {
             gatsby_dynamic_packages.insert(package.directory.clone());
             continue;
         };
@@ -519,7 +522,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         {
             continue;
         }
-        let Ok(source) = fs::read_to_string(builder.resolver.root().join(&summary.path)) else {
+        let Some(source) = builder.resolver.source_text(&summary.path) else {
             continue;
         };
         for target in react_router_route_targets(&source) {
@@ -539,7 +542,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         if !test::is_config_path(&summary.path) {
             continue;
         }
-        let Ok(source) = fs::read_to_string(builder.resolver.root().join(&summary.path)) else {
+        let Some(source) = builder.resolver.source_text(&summary.path) else {
             continue;
         };
         test_config_modules.extend(test::referenced_files(
@@ -567,7 +570,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         if !builder.package_depends_on(package_directory, "cypress") {
             continue;
         }
-        let Ok(source) = fs::read_to_string(builder.resolver.root().join(&summary.path)) else {
+        let Some(source) = builder.resolver.source_text(&summary.path) else {
             continue;
         };
         let entries = cypress::entries(&analyzed, &summary.path, &source);

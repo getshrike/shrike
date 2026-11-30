@@ -393,6 +393,14 @@ is always optional, so a read-only checkout still analyzes. Set
 `SHRIKE_TIMING=1` to report `summary_hits` and `summary_misses` alongside the
 other phases.
 
+`analyze` accepts an optional `gitCommit` object id and then reads that commit's
+tree and blobs directly from the Git object database. Discovery, committed
+`.gitignore` files, `tsconfig`/`jsconfig`, workspace manifests, and module
+resolution all read the historical tree; untracked files and an installed
+`node_modules` on disk are not consulted. Missing objects, as in a shallow or
+promisor clone, fail with the `git_objects_missing` error so the host can fall
+back to a checkout instead of silently dropping files.
+
 Opt-in analyses are cached separately under
 `.shrike/cache/analyses/<analysis>/<hash>.json`. The key covers the cache
 layout version, the analysis name and its own `*_ANALYSIS_VERSION`, the input
