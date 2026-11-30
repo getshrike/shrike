@@ -11,6 +11,7 @@
     "src"
   ],
   "scripts": {
+    "test": "node --test",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

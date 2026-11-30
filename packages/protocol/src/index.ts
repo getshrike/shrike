@@ -534,3 +534,5 @@ export interface SecurityReport {
   summary: { candidates: number; sanitized: number; blindSpots: number };
   diagnostics: Array<{ code: string; message: string; file?: string }>;
 }
+
+export * from "./offsets.ts";
