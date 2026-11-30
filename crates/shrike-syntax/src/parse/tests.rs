@@ -1087,6 +1087,74 @@ fn framework_components_are_informational() {
 }
 
 #[test]
+fn vue_script_setup_keeps_component_byte_offsets() {
+    let source = "<template><div>{{ helper() }}</div></template>\n<script setup lang=\"ts\">\nimport { helper } from \"./helper\";\nconst value = helper();\n</script>\n";
+    let parsed = summary(source, "src/App.vue");
+    assert_eq!(parsed.parse_status, ParseStatus::Ok);
+    assert_eq!(parsed.module_kind, "vue");
+    assert_eq!(parsed.imports.len(), 1);
+    let import = &parsed.imports[0];
+    assert_eq!(import.source, "./helper");
+    assert_eq!(
+        import.span.start,
+        source.find("import").expect("import keyword") as u32
+    );
+    assert_eq!(import.span.line, 3);
+    assert!(
+        parsed
+            .declarations
+            .iter()
+            .any(|declaration| declaration.name == "value"),
+        "{:?}",
+        parsed.declarations
+    );
+}
+
+#[test]
+fn svelte_script_is_parsed_without_the_markup() {
+    let source = "<script lang=\"ts\">\n  import { onMount } from 'svelte';\n  let count = 0;\n</script>\n\n<button>{count}</button>\n";
+    let parsed = summary(source, "src/Counter.svelte");
+    assert_eq!(parsed.parse_status, ParseStatus::Ok);
+    assert_eq!(parsed.module_kind, "svelte");
+    assert_eq!(parsed.imports.len(), 1);
+    assert_eq!(parsed.imports[0].source, "svelte");
+    assert!(
+        parsed
+            .declarations
+            .iter()
+            .any(|declaration| declaration.name == "count"),
+        "{:?}",
+        parsed.declarations
+    );
+}
+
+#[test]
+fn astro_frontmatter_is_parsed_as_the_component_script() {
+    let source = "---\nimport { format } from '../lib/format';\nconst title = format('x');\n---\n<h1>{title}</h1>\n";
+    let parsed = summary(source, "src/pages/index.astro");
+    assert_eq!(parsed.parse_status, ParseStatus::Ok);
+    assert_eq!(parsed.module_kind, "astro");
+    assert_eq!(parsed.imports.len(), 1);
+    assert_eq!(parsed.imports[0].source, "../lib/format");
+    assert_eq!(
+        parsed.imports[0].span.start,
+        source.find("import").expect("import keyword") as u32
+    );
+}
+
+#[test]
+fn modern_declaration_files_are_dts_modules() {
+    for path in ["src/parse.d.mts", "src/parse.d.cts"] {
+        let parsed = summary(
+            "export declare function parse(value: string): number;\n",
+            path,
+        );
+        assert_eq!(parsed.module_kind, "dts", "{path}");
+        assert_eq!(parsed.parse_status, ParseStatus::Ok, "{path}");
+    }
+}
+
+#[test]
 fn generated_markers_are_detected() {
     let parsed = summary("// @generated\nconst x = 1;\n", "src/gen.ts");
     assert!(parsed.generated);

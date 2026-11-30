@@ -5,7 +5,7 @@
 
 use oxc_parser::Parser;
 use oxc_span::SourceType;
-use shrike_core::{Diagnostic, LineIndex, content_hash};
+use shrike_core::{Diagnostic, LineIndex, content_hash, is_component_file, is_declaration_file};
 
 use crate::summary::{FileSummary, ModuleRefs, ParseStatus};
 
@@ -27,6 +27,7 @@ mod pages_router;
 mod refs;
 mod returned_imports;
 mod server_actions;
+mod sfc;
 mod statements;
 mod type_refs;
 
@@ -56,6 +57,12 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
         return mdx::parse(path, source, hash, &line_index, line_count, generated);
     }
 
+    let extracted = if is_component_file(path) {
+        sfc::extract(source, path.to_ascii_lowercase().ends_with(".astro"))
+    } else {
+        None
+    };
+    let mut component_source = None;
     let source_type = match SourceType::from_path(path) {
         Ok(source_type) => {
             let lower = path.to_ascii_lowercase();
@@ -71,77 +78,85 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
             }
         }
         Err(_) => {
-            let component = matches!(
-                path.rsplit_once('.').map(|(_, extension)| extension),
-                Some("vue" | "svelte" | "astro")
-            );
-            let diagnostics = if component {
-                vec![
-                    Diagnostic::info(
-                        "framework_component",
-                        "framework component body is not parsed; it is never a deletion candidate",
-                    )
-                    .in_file(path),
-                ]
+            let component = is_component_file(path);
+            if let Some(extracted) = extracted {
+                let source_type = extracted.source_type;
+                component_source = Some(extracted.source);
+                source_type
             } else {
-                vec![
-                    Diagnostic::warning(
-                        "unsupported_extension",
-                        "file is not a supported JavaScript or TypeScript source",
-                    )
-                    .in_file(path),
-                ]
-            };
-            return FileSummary {
-                path: path.to_string(),
-                content_hash: hash,
-                module_kind,
-                parse_status: ParseStatus::Skipped,
-                parse_message: Some("unsupported source extension".to_string()),
-                line_count,
-                directives: Vec::new(),
-                server_action_module: false,
-                inline_server_action_exports: Vec::new(),
-                invalid_server_exports: Vec::new(),
-                next_segment_exports: Vec::new(),
-                exported_const_values: Vec::new(),
-                default_export_local: None,
-                default_export_has_get_initial_props: false,
-                pages_config_runtime: None,
-                unused_page_data_keys: Vec::new(),
-                misplaced_directives: Vec::new(),
-                component_props: Vec::new(),
-                component_contracts: Vec::new(),
-                jsx_uses: Vec::new(),
-                jsx_namespace_uses: Vec::new(),
-                component_value_uses: Vec::new(),
-                enums: Vec::new(),
-                classes: Vec::new(),
-                class_bindings: Vec::new(),
-                class_value_escapes: Vec::new(),
-                namespaces: Vec::new(),
-                namespace_member_uses: Vec::new(),
-                imports: Vec::new(),
-                declarations: Vec::new(),
-                local_exports: Vec::new(),
-                re_exports: Vec::new(),
-                export_alls: Vec::new(),
-                module_refs: ModuleRefs::default(),
-                type_refs: Vec::new(),
-                type_imports: Vec::new(),
-                ambient_modules: Vec::new(),
-                dynamic: Vec::new(),
-                client_only_dynamic_specifiers: Vec::new(),
-                unknown: Vec::new(),
-                dead_branches: Vec::new(),
-                generated,
-                diagnostics,
-            };
+                let diagnostics = if component {
+                    vec![
+                        Diagnostic::info(
+                            "framework_component",
+                            "framework component body is not parsed; it is never a deletion candidate",
+                        )
+                        .in_file(path),
+                    ]
+                } else {
+                    vec![
+                        Diagnostic::warning(
+                            "unsupported_extension",
+                            "file is not a supported JavaScript or TypeScript source",
+                        )
+                        .in_file(path),
+                    ]
+                };
+                return FileSummary {
+                    path: path.to_string(),
+                    content_hash: hash,
+                    module_kind,
+                    parse_status: ParseStatus::Skipped,
+                    parse_message: Some("unsupported source extension".to_string()),
+                    line_count,
+                    directives: Vec::new(),
+                    server_action_module: false,
+                    inline_server_action_exports: Vec::new(),
+                    invalid_server_exports: Vec::new(),
+                    next_segment_exports: Vec::new(),
+                    exported_const_values: Vec::new(),
+                    default_export_local: None,
+                    default_export_has_get_initial_props: false,
+                    pages_config_runtime: None,
+                    unused_page_data_keys: Vec::new(),
+                    misplaced_directives: Vec::new(),
+                    component_props: Vec::new(),
+                    component_contracts: Vec::new(),
+                    jsx_uses: Vec::new(),
+                    jsx_namespace_uses: Vec::new(),
+                    component_value_uses: Vec::new(),
+                    enums: Vec::new(),
+                    classes: Vec::new(),
+                    class_bindings: Vec::new(),
+                    class_value_escapes: Vec::new(),
+                    namespaces: Vec::new(),
+                    namespace_member_uses: Vec::new(),
+                    imports: Vec::new(),
+                    declarations: Vec::new(),
+                    local_exports: Vec::new(),
+                    re_exports: Vec::new(),
+                    export_alls: Vec::new(),
+                    module_refs: ModuleRefs::default(),
+                    type_refs: Vec::new(),
+                    type_imports: Vec::new(),
+                    ambient_modules: Vec::new(),
+                    dynamic: Vec::new(),
+                    client_only_dynamic_specifiers: Vec::new(),
+                    unknown: Vec::new(),
+                    dead_branches: Vec::new(),
+                    generated,
+                    diagnostics,
+                };
+            }
         }
     };
 
     let allocator = oxc_allocator::Allocator::default();
-    let parsed = Parser::new(&allocator, source, source_type).parse();
+    let parsed = Parser::new(
+        &allocator,
+        component_source.as_deref().unwrap_or(source),
+        source_type,
+    )
+    .parse();
     if !parsed.errors.is_empty() {
         let message = parsed
             .errors
@@ -334,7 +349,7 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
 
 fn module_kind(path: &str) -> &'static str {
     let lower = path.to_ascii_lowercase();
-    if lower.ends_with(".d.ts") {
+    if is_declaration_file(path) {
         "dts"
     } else if lower.ends_with(".tsx") {
         "tsx"

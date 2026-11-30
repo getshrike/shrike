@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use rayon::prelude::*;
 use shrike_core::Span;
-use shrike_core::{module_symbol_key, symbol_key};
+use shrike_core::{is_component_file, module_symbol_key, symbol_key};
 use shrike_syntax::{FileSummary, MemberAccess, ParseStatus};
 
 use super::Builder;
@@ -134,6 +134,34 @@ impl<'a> Builder<'a> {
             Span::default(),
             &summary.module_refs.module_free,
         );
+        // A framework component's template is not parsed, but it can read any
+        // binding the script exposes. Keep every script declaration live with
+        // the component module so a template-only use is never a deletion
+        // candidate. A component nobody imports still has a dead module, so
+        // this does not keep an unused file alive.
+        if is_component_file(&summary.path) {
+            for declaration in &summary.declarations {
+                let target = if declaration.default {
+                    symbol_key(&summary.path, "default")
+                } else {
+                    self.locals
+                        .get(&summary.path)
+                        .and_then(|map| map.get(&declaration.name))
+                        .cloned()
+                        .unwrap_or_else(|| symbol_key(&summary.path, &declaration.name))
+                };
+                if target != module {
+                    edges.push(edge(
+                        &module,
+                        &target,
+                        "reference",
+                        "certain",
+                        &summary.path,
+                        declaration.span,
+                    ));
+                }
+            }
+        }
         for re_export in &summary.re_exports {
             let source = symbol_key(&summary.path, &re_export.exported);
             let resolution = self.resolver.resolve(&summary.path, &re_export.source);

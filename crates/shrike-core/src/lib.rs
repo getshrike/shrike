@@ -30,7 +30,7 @@ pub use glob::{glob_match, is_included};
 pub use hash::{content_hash, hash_bytes, hash_json, short_hash};
 pub use ids::{
     EdgeId, EntryId, FileId, MODULE_SYMBOL_NAME, ModuleId, SccId, SymbolId, file_of_symbol_key,
-    module_symbol_key, symbol_key,
+    is_component_file, is_declaration_file, module_symbol_key, symbol_key,
 };
 pub use order::cmp_longest_first;
 pub use span::{LineIndex, Span};

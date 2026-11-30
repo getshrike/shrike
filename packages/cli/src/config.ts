@@ -174,6 +174,8 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
   schemaVersion: "1.1",
   include: [
     "**/*.ts",
+    "**/*.d.mts",
+    "**/*.d.cts",
     "**/*.tsx",
     "**/*.js",
     "**/*.jsx",
