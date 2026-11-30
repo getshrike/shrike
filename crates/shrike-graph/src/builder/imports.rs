@@ -132,6 +132,17 @@ impl<'a> Builder<'a> {
             }
             let targets: Vec<&String> = resolution.targets().collect();
             if let Some(primary) = targets.first() {
+                // A platform-specific specifier can resolve to several files
+                // at once (`.ios.tsx`, `.android.tsx`, `.native.tsx`) and the
+                // importer cannot say which one a runtime will load. Keep each
+                // variant's export live from the module; a single target is
+                // credited only by the symbols that actually reference the
+                // binding. A framework component's template and a Markdown
+                // body are opaque, so any imported binding can be rendered
+                // there and is credited the same conservative way.
+                let ambiguous = targets.len() > 1
+                    || summary.module_kind == "mdx"
+                    || shrike_core::is_component_file(&summary.path);
                 for target in &targets {
                     resolved.push((*target).clone());
                     let target_module = module_symbol_key(target);
@@ -166,14 +177,16 @@ impl<'a> Builder<'a> {
                                             ((*target).clone(), binding.imported.clone()),
                                         );
                                     }
-                                    edges.push(edge(
-                                        &module_symbol_key(&summary.path),
-                                        &target_symbol,
-                                        "import",
-                                        if binding.type_only { "type" } else { "certain" },
-                                        &summary.path,
-                                        binding.span,
-                                    ));
+                                    if ambiguous {
+                                        edges.push(edge(
+                                            &module_symbol_key(&summary.path),
+                                            &target_symbol,
+                                            "import",
+                                            if binding.type_only { "type" } else { "certain" },
+                                            &summary.path,
+                                            binding.span,
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -791,6 +804,74 @@ mod tests {
                 snapshot.candidates
             );
         }
+    }
+
+    #[test]
+    fn unreferenced_named_import_is_not_live_with_its_module() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { start } from '../src/app';\nexport default function Page() { return start(); }\n",
+            ),
+            (
+                "src/app.ts",
+                "import { unused, used } from './helpers';\n\
+                 export function start() { return used(); }\n\
+                 export function dead() { return unused(); }\n",
+            ),
+            (
+                "src/helpers.ts",
+                "export function used() { return 1; }\nexport function unused() { return 2; }\n",
+            ),
+        ]);
+        assert!(
+            is_live(&snapshot, "src/helpers.ts#used"),
+            "a referenced import stays live: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/helpers.ts#unused"),
+            "an import referenced only by a dead declaration is dead: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/app.ts#dead"),
+            "the dead consumer is still a candidate: {:?}",
+            snapshot.candidates
+        );
+    }
+
+    #[test]
+    fn unreferenced_default_import_is_not_live_with_its_module() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { start } from '../src/app';\nexport default function Page() { return start(); }\n",
+            ),
+            (
+                "src/app.ts",
+                "import live from './live';\nimport dead from './dead';\n\
+                 export function start() { return live(); }\n",
+            ),
+            (
+                "src/live.ts",
+                "export default function live() { return 1; }\n",
+            ),
+            (
+                "src/dead.ts",
+                "export default function dead() { return 2; }\n",
+            ),
+        ]);
+        assert!(
+            is_live(&snapshot, "src/live.ts#default"),
+            "a referenced default import stays live: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/dead.ts#default"),
+            "an unreferenced default import is dead: {:?}",
+            snapshot.candidates
+        );
     }
 
     #[test]

@@ -129,6 +129,9 @@ shortest witness path from an entry. Key invariants:
 - every live symbol has a witness (a shortest path from an entry);
 - every witness is a valid path and shortest in edge count;
 - no entry, no unparsed symbol, and no public API symbol is a candidate;
+- a named or default import is credited by the symbols that reference the
+  binding, not by the importing module: a module that imports a helper but only
+  uses it from dead code does not keep the helper live;
 - a dead named re-export alias is reported even when its target is dead;
 - an unused file is reported only when no entry names it, no other module edges
   into it, its module symbol is dead, and it parsed successfully.
