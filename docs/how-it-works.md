@@ -173,7 +173,12 @@ static imports.
 
 ## 5. Snapshots and the orphan delta
 
-A snapshot is serialized once per commit. The delta is then:
+A snapshot is serialized once per commit. The host asks the engine for the
+base snapshot from the commit's tree in the Git object database, so a branch
+comparison does not add a second checkout. Only a shallow or promisor clone
+that lacks the objects materializes a temporary worktree, prints that fallback
+on stderr, and continues; base suppression comments and guard comparisons read
+the same commit tree through the `sources` command. The delta is then:
 
 ```text
 assert comparable(base, head)

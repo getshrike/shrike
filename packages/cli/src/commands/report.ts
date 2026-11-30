@@ -7,7 +7,7 @@ import { headCommit, isDirty } from "../git.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { requestEngine } from "../engine.ts";
 import { writeHuman, writeJson, writeRawJson, writeStderr } from "../output.ts";
-import { analyze, analyzePair } from "../session.ts";
+import { analyze, analyzePair, guardPayload } from "../session.ts";
 import { buildBranchReport, buildCurrentReport, reportExitCode } from "../report/build.ts";
 import { colorEnabled, renderReport, resolveWidth } from "../report/render.ts";
 import { loadTuiModule } from "../tui/load.ts";
@@ -190,12 +190,7 @@ export async function buildCleanupReport(
     if (cleanupRequested) {
       const { cleanupReportFields, guardCandidates } = await import("../cleanup.ts");
       const { filterReportBySubjects } = await import("../cleanup-baseline.ts");
-      const guard = await requestEngine<GuardReport>("guard", {
-        baseRoot: pair.baseDirectory,
-        headRoot: root,
-        baseSnapshot: pair.base,
-        headSnapshot: pair.head,
-      });
+      const guard = await requestEngine<GuardReport>("guard", guardPayload(pair, root));
       const cleanup = await cleanupForReport(
         root,
         pair.head,

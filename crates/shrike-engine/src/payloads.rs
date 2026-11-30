@@ -73,6 +73,18 @@ pub(crate) struct GuardPayload {
     pub(crate) head_root: String,
     pub(crate) base_snapshot: shrike_graph::GraphSnapshot,
     pub(crate) head_snapshot: shrike_graph::GraphSnapshot,
+    /// Read base sources from this commit tree instead of `base_root`.
+    #[serde(default)]
+    pub(crate) git_commit: Option<String>,
+}
+
+/// Read source text for repository-relative paths from a commit tree.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SourcesPayload {
+    pub(crate) root: String,
+    pub(crate) git_commit: String,
+    pub(crate) paths: Vec<String>,
 }
 
 #[derive(Deserialize)]

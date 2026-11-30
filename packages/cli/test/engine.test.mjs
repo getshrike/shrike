@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { findEngine } from "../src/engine.ts";
+import { findEngine, parseEngineLine } from "../src/engine.ts";
+import { EngineUnavailableError } from "../src/errors.ts";
 
 const originalCwd = process.cwd();
 const originalEngine = process.env.SHRIKE_ENGINE;

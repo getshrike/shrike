@@ -603,6 +603,56 @@ mod tests {
     }
 
     #[test]
+    fn commit_analysis_scopes_a_subdirectory_root() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let project = root.join("apps/web");
+        let cache = temp.path().join("cache");
+        let files = fixture(&[
+            ("package.json", r#"{"name":"workspace"}"#),
+            (
+                "apps/web/package.json",
+                r#"{"name":"web","private":true,"main":"src/index.ts"}"#,
+            ),
+            (
+                "apps/web/src/index.ts",
+                "import { a } from \"./a\";\nexport const web = a;\n",
+            ),
+            ("apps/web/src/a.ts", "export const a = 1;\n"),
+            ("apps/api/src/index.ts", "export const api = 1;\n"),
+        ]);
+        for (path, bytes) in &files {
+            write(
+                &root,
+                path,
+                std::str::from_utf8(bytes).expect("utf-8 fixture"),
+            );
+        }
+        let odb = init_git(&root);
+        let tree = write_git_tree(&odb, &files);
+        let commit = write_git_commit(&odb, tree, None, "base");
+
+        let clean = analyze_payload(&payload(&project, &cache)).expect("clean project analysis");
+        let historical = analyze_payload(&commit_payload(&project, &cache, &commit.to_string()))
+            .expect("historical project analysis");
+        assert_eq!(historical.snapshot_json, clean.snapshot_json);
+        assert!(historical.snapshot_json.contains("src/a.ts"));
+        assert!(!historical.snapshot_json.contains("apps/api"));
+
+        // The project directory did not exist at this older commit. Analysis
+        // succeeds with an empty tree rather than reading the working copy.
+        let empty_tree = write_git_tree(&odb, &fixture(&[("README.md", "root\n")]));
+        let older = write_git_commit(&odb, empty_tree, Some(commit), "older");
+        let missing = analyze_payload(&commit_payload(&project, &cache, &older.to_string()))
+            .expect("absent project analysis");
+        assert!(
+            missing.snapshot.files.is_empty(),
+            "{:?}",
+            missing.snapshot.files
+        );
+    }
+
+    #[test]
     fn commit_analysis_uses_the_historical_tsconfig() {
         let temp = tempdir().expect("tempdir");
         let root = temp.path().join("repo");
@@ -700,5 +750,110 @@ mod tests {
             error.to_string().contains("fetch the base revision"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn commit_sources_read_only_requested_paths() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let files = fixture(&[
+            ("package.json", r#"{"name":"sources-app"}"#),
+            ("src/a.ts", "export const a = 1;\n"),
+        ]);
+        for (path, bytes) in &files {
+            write(
+                &root,
+                path,
+                std::str::from_utf8(bytes).expect("utf-8 fixture"),
+            );
+        }
+        let odb = init_git(&root);
+        let tree = write_git_tree(&odb, &files);
+        let commit = write_git_commit(&odb, tree, None, "base");
+        write(&root, "src/a.ts", "export const head = 2;\n");
+
+        let sources = crate::git::read_sources(
+            &root,
+            &commit.to_string(),
+            &["src/a.ts".to_string(), "missing.ts".to_string()],
+        )
+        .expect("commit sources");
+        assert_eq!(
+            sources.get("src/a.ts").map(String::as_str),
+            Some("export const a = 1;\n")
+        );
+        assert!(!sources.contains_key("missing.ts"));
+
+        let error =
+            crate::git::read_sources(&root, &commit.to_string(), &["../outside.ts".to_string()])
+                .expect_err("escaping path must fail");
+        assert_eq!(error.code(), "protocol_error");
+    }
+
+    #[test]
+    fn guard_reads_base_sources_from_the_commit_tree() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        let files = fixture(&[
+            (
+                "package.json",
+                r#"{"name":"guard-app","private":true,"main":"app/page.tsx"}"#,
+            ),
+            (
+                "lib/format.ts",
+                "export function oldPath() {\n  return 1;\n}\n\nexport function caller() {\n  return oldPath();\n}\n",
+            ),
+            (
+                "app/page.tsx",
+                "import { caller } from \"../lib/format\";\n\nexport default function Page() {\n  return caller();\n}\n",
+            ),
+        ]);
+        for (path, bytes) in &files {
+            write(
+                &root,
+                path,
+                std::str::from_utf8(bytes).expect("utf-8 fixture"),
+            );
+        }
+        let odb = init_git(&root);
+        let tree = write_git_tree(&odb, &files);
+        let commit = write_git_commit(&odb, tree, None, "base");
+        let base =
+            analyze_payload(&commit_payload(&root, &cache, &commit.to_string())).expect("base");
+
+        write(
+            &root,
+            "lib/format.ts",
+            "export function oldPath() {\n  if (false) {\n    return 1;\n  }\n}\n",
+        );
+        write(
+            &root,
+            "app/page.tsx",
+            "export default function Page() {\n  return null;\n}\n",
+        );
+        let head = analyze_payload(&payload(&root, &cache)).expect("head");
+
+        let request = shrike_protocol::Request {
+            protocol_version: "1.0".to_string(),
+            id: "req_guard_sources".to_string(),
+            command: "guard".to_string(),
+            payload: serde_json::json!({
+                "baseRoot": root.to_string_lossy(),
+                "headRoot": root.to_string_lossy(),
+                "baseSnapshot": base.snapshot,
+                "headSnapshot": head.snapshot,
+                "gitCommit": commit.to_string(),
+            }),
+        };
+        let crate::dispatch::DispatchResult::Json(value) =
+            crate::dispatch::dispatch(&request).expect("guard")
+        else {
+            panic!("guard returns JSON");
+        };
+        let findings = value["findings"].as_array().expect("findings");
+        assert_eq!(findings.len(), 1, "{value}");
+        assert_eq!(findings[0]["details"]["symbol"], "lib/format.ts#oldPath");
+        assert_eq!(findings[0]["details"]["headGuard"], "if (false) {");
     }
 }
