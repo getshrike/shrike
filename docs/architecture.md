@@ -57,7 +57,7 @@ data model, and a worked example are in [how-it-works.md](how-it-works.md).
 | `shrike-css` | CSS/styling reference search and unused-class evidence |
 | `shrike-flags` | Feature-flag reads, providers, and retirement reasons |
 | `shrike-security` | Source-to-sink patterns and blind spots |
-| `shrike-engine` | Binary: dispatch, snapshot cache, stdout JSON |
+| `shrike-engine` | Binary: dispatch, snapshot and per-file summary caches, stdout JSON |
 
 Actual crate dependencies: `protocol → core`, `syntax → core`, `resolve → core`,
 `graph → {core, syntax, resolve}`, `delta → {core, graph}`, `plan → {core, graph,

@@ -381,6 +381,18 @@ The snapshot cache key hashes the analysis version, snapshot schema, tool and
 protocol versions, config, resolver, and file hashes. **Any change to analysis output must bump `ANALYSIS_VERSION` in
 `crates/shrike-engine/src/cache.rs`**, otherwise a stale snapshot can survive.
 
+Whole-snapshot entries are backed by a content-addressed per-file summary
+cache under `.shrike/cache/v<ANALYSIS_VERSION>/summaries/<xx>/<hash>.pc`.
+A summary key covers the analysis version, the summary wire layout, the source
+profile (extension), and the source content hash, but not the path: a rename
+or a second file with identical bytes can reuse the shard. The cached record
+stores an empty path and is relocated when it is loaded. When the whole
+snapshot misses, only files whose summary shard is absent are read and
+parsed; corrupt or mismatched shards are discarded and rewritten. The cache
+is always optional, so a read-only checkout still analyzes. Set
+`SHRIKE_TIMING=1` to report `summary_hits` and `summary_misses` alongside the
+other phases.
+
 Opt-in analyses are cached separately under
 `.shrike/cache/analyses/<analysis>/<hash>.json`. The key covers the cache
 layout version, the analysis name and its own `*_ANALYSIS_VERSION`, the input

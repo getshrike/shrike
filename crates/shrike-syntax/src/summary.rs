@@ -2,9 +2,15 @@
 //!
 //! These records are the only syntax data retained after parsing. They are
 //! deliberately small and contain no source text.
+//!
+//! The engine's per-file binary cache encodes these records with postcard,
+//! which is not self-describing. Keep every field unconditionally serialized
+//! and use externally tagged enums: `skip_serializing_if` and internally or
+//! adjacently tagged enums shift or stall the binary wire format. The cache
+//! round-trip tests in `shrike-engine` exercise these shapes.
 
 use serde::{Deserialize, Serialize};
-use shrike_core::{Diagnostic, Span};
+use shrike_core::{Diagnostic, Severity, Span};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -90,20 +96,20 @@ pub struct ModuleRefs {
     /// A namespace import used this way (`const all = { ...UI }`, or a
     /// destructured `const { Button } = UI`) can reach any export, so the graph
     /// treats it as a module-scoped unknown instead of guessing a member.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub free: Vec<String>,
     pub members: Vec<MemberAccess>,
     pub jsx: Vec<String>,
     /// References that resolve to a module-scope binding. Local shadows are
     /// excluded, so a parameter named like an import never keeps that import
     /// live. Graph edges consume these lists; local analyzers use the raw ones.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub module_identifiers: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub module_free: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub module_members: Vec<MemberAccess>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub module_jsx: Vec<String>,
 }
 
@@ -148,7 +154,7 @@ pub struct DeclarationRecord {
     pub span: Span,
     /// Per-declarator spans for a variable statement. Empty for every other
     /// declaration kind, and for cached summaries written before this field.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub declarators: Vec<DeclaratorRecord>,
     /// Whether the module exports this declaration, including through a
     /// separate `export { name }` statement. `mark_local_exports` sets this
@@ -208,7 +214,7 @@ pub struct ExportedConstValueRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub enum ExportedConstValue {
     String(String),
     Number(String),
@@ -311,19 +317,19 @@ pub struct DynamicRecord {
     /// import site, such as `const { getDb } = await import("./db")` or
     /// `(await import("./x")).default`. `None` means the namespace may be used
     /// in an unknown shape and every export must stay live.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub imported: Option<Vec<String>>,
     /// Local `const` binding that receives the module namespace, such as
     /// `const ns = await import("./m")`. The parser narrows it after the whole
     /// module is visited: a binding used only through static members consumes
     /// exactly those exports; any bare, computed, exported, or otherwise
     /// escaping use leaves it `None` and widens.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub binding: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "scope", content = "package", rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub enum UnknownScope {
     Repo,
     Package(String),
@@ -448,7 +454,7 @@ pub struct EnumMemberRecord {
     /// Sibling members read by this member's initializer, such as `A` in
     /// `B = A`. These are real reads even when the declaring member is itself
     /// unused, so they must not be reported as dead.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub initializer_members: Vec<String>,
 }
 
@@ -527,7 +533,7 @@ pub struct ClassRecord {
     pub opaque: bool,
     /// A plain superclass name (`Base`) or a dotted member expression
     /// (`React.Component`), when the parser can read it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub extends: Option<String>,
     /// Whether the superclass expression is a member expression.
     #[serde(default)]
@@ -634,6 +640,72 @@ pub struct DeadBranchRecord {
     pub removal_span: Span,
 }
 
+/// Fixed-layout diagnostic encoding for the binary per-file cache.
+///
+/// `Diagnostic` uses `skip_serializing_if`, which is fine for JSON but
+/// corrupts a non-self-describing format such as postcard: a skipped field
+/// shifts every following byte. The cache always writes all six fields. JSON
+/// output is unaffected because diagnostics reach artifacts through
+/// `GraphSnapshot`, not through `FileSummary`.
+mod cached_diagnostics {
+    use super::{Diagnostic, Severity, Span};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct CachedDiagnostic {
+        code: String,
+        severity: Severity,
+        message: String,
+        file: Option<String>,
+        span: Option<Span>,
+        #[serde(rename = "removalSpan")]
+        removal_span: Option<Span>,
+    }
+
+    impl From<&Diagnostic> for CachedDiagnostic {
+        fn from(diagnostic: &Diagnostic) -> Self {
+            Self {
+                code: diagnostic.code.clone(),
+                severity: diagnostic.severity,
+                message: diagnostic.message.clone(),
+                file: diagnostic.file.clone(),
+                span: diagnostic.span,
+                removal_span: diagnostic.removal_span,
+            }
+        }
+    }
+
+    impl From<CachedDiagnostic> for Diagnostic {
+        fn from(diagnostic: CachedDiagnostic) -> Self {
+            Self {
+                code: diagnostic.code,
+                severity: diagnostic.severity,
+                message: diagnostic.message,
+                file: diagnostic.file,
+                span: diagnostic.span,
+                removal_span: diagnostic.removal_span,
+            }
+        }
+    }
+
+    pub fn serialize<S: Serializer>(
+        diagnostics: &[Diagnostic],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let cached: Vec<CachedDiagnostic> =
+            diagnostics.iter().map(CachedDiagnostic::from).collect();
+        cached.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Diagnostic>, D::Error> {
+        let cached = Vec::<CachedDiagnostic>::deserialize(deserializer)?;
+        Ok(cached.into_iter().map(Diagnostic::from).collect())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSummary {
@@ -641,7 +713,7 @@ pub struct FileSummary {
     pub content_hash: String,
     pub module_kind: String,
     pub parse_status: ParseStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub parse_message: Option<String>,
     pub line_count: u32,
     pub directives: Vec<String>,
@@ -770,13 +842,14 @@ pub struct FileSummary {
     pub unknown: Vec<UnknownRecord>,
     /// Branches that a boolean literal makes unreachable. The cleanup
     /// projection emits a `dead-branch` candidate for each record.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub dead_branches: Vec<DeadBranchRecord>,
     /// `declare module "..."` and `declare global` names. Their bodies are
     /// type-level side effects and are always live once the file is compiled.
     #[serde(default)]
     pub ambient_modules: Vec<String>,
     pub generated: bool,
+    #[serde(with = "cached_diagnostics")]
     pub diagnostics: Vec<Diagnostic>,
 }
 
