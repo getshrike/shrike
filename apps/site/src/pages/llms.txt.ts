@@ -1,7 +1,8 @@
 import type { APIRoute } from "astro";
+import { SITE_ORIGIN } from "../consts";
 
 export const GET: APIRoute = ({ site }) => {
-  const base = site ?? new URL("https://getshrike.dev");
+  const base = site ?? new URL(SITE_ORIGIN);
 
   const body = `# Shrike
 
@@ -12,7 +13,7 @@ export const GET: APIRoute = ({ site }) => {
 - [Shrike landing page](${new URL("/", base).href}): what Shrike measures, finds, cleans, proves, and protects.
 - [How to delete dead code safely](${new URL("/#dead-code", base).href}): why dead code accumulates, what Shrike protects, and how verified cleanup works.
 - [npm package](https://www.npmjs.com/package/getshrike): install with \`npm install -D getshrike\`.
-- [Documentation](https://github.com/getshrike/shrike#documentation): command reference and guides.
+- [Documentation](https://docs.getshrike.dev): command reference and guides.
 - [GitHub repository](https://github.com/getshrike/shrike): source, issues, and release notes.
 - [Changelog](https://github.com/getshrike/shrike/blob/main/CHANGELOG.md): release history.
 - [Benchmarks](https://github.com/getshrike/shrike#performance): analysis performance and fixture results.

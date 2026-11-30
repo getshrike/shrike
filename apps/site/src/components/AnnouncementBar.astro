@@ -1,5 +1,9 @@
 ---
-const href = "https://github.com/getshrike/shrike";
+import { version } from "../../../../package.json";
+import ExternalArrow from "./ExternalArrow.astro";
+
+const href = `https://github.com/getshrike/shrike/releases/tag/v${version}`;
+const announcement = `Shrike ${version} is out`;
 ---
 
 <div class="w-full bg-[#202020]">
@@ -17,28 +21,13 @@ const href = "https://github.com/getshrike/shrike";
           <span
             class="font-medium tracking-tight text-white transition-colors duration-200 group-hover:text-[#cccccc]"
           >
-            Shrike 1.0.1 is out
+            {announcement}
           </span>
           <span
             class="ml-4 flex items-center gap-1 font-medium text-[#AAAAAA] transition-colors duration-200 group-hover:text-[#cccccc]"
           >
             View on GitHub
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="transition-transform duration-200 group-hover:translate-x-1"
-              aria-hidden="true"
-            >
-              <path d="M7 7h10v10"></path>
-              <path d="M7 17 17 7"></path>
-            </svg>
+            <ExternalArrow />
           </span>
         </div>
 
@@ -48,27 +37,12 @@ const href = "https://github.com/getshrike/shrike";
           <span
             class="min-w-0 truncate font-medium tracking-tight text-white transition-colors duration-200 group-hover:text-[#cccccc]"
           >
-            Shrike 1.0.1 is out
+            {announcement}
           </span>
           <span
             class="ml-2 flex shrink-0 items-center gap-1 whitespace-nowrap text-[#AAAAAA] transition-colors duration-200 group-hover:text-[#cccccc]"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="transition-transform duration-200 group-hover:translate-x-1"
-              aria-hidden="true"
-            >
-              <path d="M7 7h10v10"></path>
-              <path d="M7 17 17 7"></path>
-            </svg>
+            <ExternalArrow />
           </span>
         </div>
       </div>

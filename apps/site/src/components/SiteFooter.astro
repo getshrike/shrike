@@ -1,10 +1,10 @@
 ---
-// Geometry reverse-engineered from polar.sh with REA at a 1920px viewport:
-//   footer: max-width 1280px, border-top 1px #212121, padding 96px 0, margin-top 32px
-//   inner grid: 2 x 632px columns, 16px gap
-//   column: heading 16px/24px #858585, 12px to links, links 16px/24px #fff with 4px gaps
-// Shrike keeps one link layer (Features + Resources) and uses its own brand and font.
-// The 32px top margin is dropped so the dark footer stays flush with the CTA.
+// Footer grid: max-width 1280px, 1px #212121 top border, and 96px vertical
+// padding. The two 632px columns have a 16px gap. Headings are 16px/24px
+// #858585; links are 16px/24px #fff with 4px gaps. The dark footer stays
+// flush with the CTA.
+
+import { SITE_ORIGIN, TAGLINE } from "../consts";
 
 const github = "https://github.com/getshrike/shrike";
 
@@ -23,15 +23,15 @@ const features = [
 
 const resources = [
   { label: "Dead code guide", href: "#dead-code" },
-  { label: "Docs", href: `${github}#documentation` },
+  { label: "Docs", href: "https://docs.getshrike.dev" },
   { label: "Quick start", href: `${github}#quick-start` },
   { label: "Benchmarks", href: `${github}#performance` },
   { label: "Changelog", href: `${github}/blob/main/CHANGELOG.md` },
   { label: "GitHub", href: github },
 ];
 
-const shareUrl = "https://getshrike.dev/";
-const shareTitle = "Shrike: delete dead code with proof";
+const shareUrl = `${SITE_ORIGIN}/`;
+const shareTitle = `Shrike: ${TAGLINE}`;
 const shareText =
   "Shrike finds the dead code your PRs and agents leave behind, deletes it in verified batches, and leaves a receipt.";
 
@@ -61,8 +61,8 @@ const shares = [
     <div class="flex flex-col justify-between gap-12 lg:gap-0">
       <a class="inline-flex w-fit" href="/" aria-label="Shrike home">
         <img
-          src="/brand/shrike-logo.svg"
-          alt="Shrike"
+          src="/brand/shrike-logo-paper.svg"
+          alt=""
           width="880"
           height="300"
           class="site-footer-logo h-[34px] w-auto origin-left"
@@ -141,10 +141,6 @@ const shares = [
 </footer>
 
 <style>
-  .site-footer-logo {
-    filter: invert(1);
-  }
-
   .site-footer-heading,
   .site-footer-link,
   .site-footer-cta,

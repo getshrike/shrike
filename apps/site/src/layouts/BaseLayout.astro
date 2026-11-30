@@ -1,5 +1,7 @@
 ---
 import "../styles/global.css";
+import { version } from "../../../../package.json";
+import { SITE_ORIGIN, TAGLINE } from "../consts";
 
 interface Props {
   title: string;
@@ -8,8 +10,7 @@ interface Props {
 
 const { title, description } = Astro.props;
 
-const FALLBACK_SITE = "https://getshrike.dev";
-const site = Astro.site ?? new URL(FALLBACK_SITE);
+const site = Astro.site ?? new URL(SITE_ORIGIN);
 const canonical = new URL(Astro.url.pathname, site).href;
 const ogImage = new URL("/brand/og-card.png", site).href;
 const logo = new URL("/brand/icon-512.png", site).href;
@@ -46,7 +47,7 @@ const structuredData = {
       downloadUrl: npm,
       applicationCategory: "DeveloperApplication",
       operatingSystem: "macOS, Linux, Windows",
-      softwareVersion: "1.1.0",
+      softwareVersion: version,
       isAccessibleForFree: true,
       license: "https://opensource.org/licenses/MIT",
       offers: {
@@ -97,7 +98,7 @@ const structuredData = {
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="Shrike — delete dead code with proof"
+      content={`Shrike: ${TAGLINE}`}
     />
 
     <meta name="twitter:card" content="summary_large_image" />
@@ -106,7 +107,7 @@ const structuredData = {
     <meta name="twitter:image" content={ogImage} />
     <meta
       name="twitter:image:alt"
-      content="Shrike — delete dead code with proof"
+      content={`Shrike: ${TAGLINE}`}
     />
 
     <meta name="generator" content={Astro.generator} />

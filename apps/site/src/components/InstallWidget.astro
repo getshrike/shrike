@@ -1,0 +1,129 @@
+---
+interface Props {
+  variant: "hero" | "cta";
+}
+
+const { variant } = Astro.props;
+const hero = variant === "hero";
+
+const wrapper = hero
+  ? "hero-blur-reveal-block mt-6 w-full max-w-2xl sm:mt-8"
+  : "w-full min-w-0 lg:ml-auto lg:w-[420px] lg:shrink-0";
+const copyButton = hero
+  ? "flex w-full cursor-pointer items-center gap-3 border border-neutral-200 bg-white px-4 py-3 text-left transition-colors hover:border-neutral-300 hover:bg-neutral-50 sm:px-5 sm:py-3.5"
+  : "flex w-full min-w-0 cursor-pointer items-center gap-2 border border-neutral-700 bg-black px-3 py-3 text-left transition-colors hover:border-neutral-500 hover:bg-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:gap-3 sm:px-5 sm:py-3.5";
+const code = hero
+  ? "pointer-events-none flex-1 overflow-x-auto font-mono text-[13px] whitespace-nowrap text-neutral-800 sm:text-sm"
+  : "pointer-events-none min-w-0 flex-1 overflow-x-auto font-mono text-[11px] whitespace-nowrap text-neutral-200 [scrollbar-width:none] [-ms-overflow-style:none] sm:text-[13px] lg:text-sm [&::-webkit-scrollbar]:hidden";
+const promptClass = hero ? "text-neutral-400" : "text-neutral-500";
+const tabRow = hero
+  ? "mt-2 flex justify-center"
+  : "mt-2 flex justify-end";
+const tabList = hero
+  ? "inline-flex border border-neutral-200 bg-white p-0.5"
+  : "inline-flex border border-neutral-600 bg-black/80 p-0.5";
+
+const tabs = hero
+  ? [
+      { label: "npm", command: "npm install -D getshrike", selected: true },
+      { label: "pnpm", command: "pnpm add -D getshrike", selected: false },
+    ]
+  : [
+      { label: "npx", command: "npx getshrike report", selected: true },
+      { label: "npm", command: "npm install -D getshrike", selected: false },
+    ];
+const initialCommand = tabs[0]?.command ?? "";
+---
+
+<div
+  class={wrapper}
+  {...hero ? { id: "install", "data-install-widget": "" } : {}}
+  {...hero ? { style: "--block-delay:580ms" } : {}}
+>
+  <button type="button" class={copyButton} {...hero ? { "data-copy-command": "" } : { "data-cta-copy": "" }}>
+    <span class="sr-only">Copy command: </span>
+    <code class={code}>
+      <span class={promptClass} {...hero ? {} : { "data-cta-prompt": "" }}>$ </span><span
+        {...hero ? { "data-command-text": "" } : { "data-cta-command-text": "" }}>{initialCommand}</span
+      >
+    </code>
+    <span class="pointer-events-none shrink-0 p-1.5 text-neutral-400">
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="24"
+        height="24"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="h-4 w-4"
+        aria-hidden="true"
+        {...hero ? { "data-copy-icon": "" } : { "data-cta-copy-icon": "" }}
+      >
+        <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+        <path
+          d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
+        ></path>
+      </svg>
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="24"
+        height="24"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="hidden h-4 w-4"
+        aria-hidden="true"
+        {...hero ? { "data-check-icon": "" } : { "data-cta-check-icon": "" }}
+      >
+        <path d="M20 6 9 17l-5-5"></path>
+      </svg>
+    </span>
+  </button>
+
+  <div class={tabRow}>
+    <div class={tabList} role="tablist" aria-label="Install command package manager">
+      {
+        tabs.map((tab, index) => (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab.selected ? "true" : "false"}
+            {...hero ? {} : { tabindex: index === 0 ? 0 : -1 }}
+            {...hero ? { "data-tab": "" } : { "data-cta-tab": "", "data-prompt": "$ " }}
+            data-command={tab.command}
+            class={hero
+              ? tab.selected
+                ? "bg-neutral-900 px-3 py-1.5 font-mono text-[11px] text-white transition-colors sm:text-xs"
+                : "px-3 py-1.5 font-mono text-[11px] text-neutral-500 transition-colors hover:text-neutral-800 sm:text-xs"
+              : "cta-tab px-3 py-1.5 font-mono text-[11px] transition-colors sm:text-xs"}
+          >
+            {tab.label}
+          </button>
+        ))
+      }
+    </div>
+  </div>
+</div>
+
+{!hero && <span class="sr-only" role="status" data-cta-status></span>}
+
+<style>
+  .cta-tab {
+    color: #a3a3a3;
+  }
+
+  .cta-tab:hover {
+    color: #e5e5e5;
+  }
+
+  .cta-tab[aria-selected="true"] {
+    background-color: #ffffff;
+    color: #000000;
+  }
+</style>

@@ -6,7 +6,7 @@ const links = [
   },
   {
     label: "Docs",
-    href: "https://github.com/getshrike/shrike#documentation",
+    href: "https://docs.getshrike.dev",
   },
   {
     label: "Benchmarks",
@@ -20,6 +20,7 @@ const links = [
 
 const github = "https://github.com/getshrike/shrike";
 const getStarted = "#install";
+const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 ---
 
 <header
@@ -35,10 +36,17 @@ const getStarted = "#install";
       <a class="flex items-center" href="/" aria-label="Shrike home">
         <img
           src="/brand/shrike-logo.svg"
-          alt="Shrike"
+          alt=""
           width="94"
           height="32"
-          class="navbar-logo h-8 w-auto origin-left"
+          class="navbar-logo navbar-logo--ink h-8 w-auto origin-left"
+        />
+        <img
+          src="/brand/shrike-logo-paper.svg"
+          alt=""
+          width="94"
+          height="32"
+          class="navbar-logo navbar-logo--paper h-8 w-auto origin-left"
         />
       </a>
     </div>
@@ -63,8 +71,7 @@ const getStarted = "#install";
       class="ml-5 hidden shrink-0 items-center gap-3 min-[1000px]:flex"
     >
       <a
-        target="_blank"
-        rel="noreferrer"
+        {...external}
         class="site-header-github inline-flex h-[34px] w-[8.75rem] items-center justify-center gap-1 whitespace-nowrap border px-3 text-[14px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
         href={github}
       >
@@ -94,7 +101,7 @@ const getStarted = "#install";
     <details class="relative min-[1000px]:hidden">
       <summary
         class="flex cursor-pointer list-none p-1 [&::-webkit-details-marker]:hidden"
-        aria-label="Open mobile menu"
+        aria-label="Menu"
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
@@ -133,8 +140,7 @@ const getStarted = "#install";
           <a
             class="inline-flex h-[34px] items-center justify-center gap-1 border border-neutral-300 bg-white px-3 text-[14px] font-medium text-neutral-900"
             href={github}
-            target="_blank"
-            rel="noreferrer"
+            {...external}
           >
             GitHub
           </a>
@@ -230,12 +236,16 @@ const getStarted = "#install";
     --header-start-hover-bg: #e5e5e5;
   }
 
-  .navbar-logo {
-    transition: filter 300ms cubic-bezier(0.4, 0, 0.2, 1);
+  .navbar-logo--paper {
+    display: none;
   }
 
-  .site-header[data-header-theme="dark"] .navbar-logo {
-    filter: invert(1);
+  .site-header[data-header-theme="dark"] .navbar-logo--ink {
+    display: none;
+  }
+
+  .site-header[data-header-theme="dark"] .navbar-logo--paper {
+    display: block;
   }
 
   .site-header-link {
