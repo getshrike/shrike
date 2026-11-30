@@ -14,7 +14,7 @@
             "headGuard": "if (false) {",
             "retainedLines": 5,
             "baseWitness": [
-              "app/page.tsx#__module__",
+              "app/page.tsx#default",
               "lib/format.ts#caller",
               "lib/format.ts#oldPath"
             ]
