@@ -4,7 +4,8 @@ import { parseEngineLine, requestEngineRaw } from "../engine.ts";
 import { ExitCode } from "../errors.ts";
 import { formatCount, writeHuman, writeJson, writeRawJson } from "../output.ts";
 import {
-  analyzeDependencies, type DependencyReport, type SnapshotLike,
+  analyzeDependencies, loadPackageManifests, type DependencyReport,
+  type PackageManifest, type SnapshotLike,
 } from "../dependencies.ts";
 import { logTiming } from "../timing.ts";
 import { summarizeDiagnostics, type DiagnosticSummary } from "../diagnostics.ts";
@@ -35,6 +36,7 @@ interface DependencyInput {
   entries: { symbol: string; framework: string }[];
   moduleKeys: string[];
   liveModules: string[];
+  packages?: PackageManifest[];
   diagnostics: NonNullable<Snapshot["diagnostics"]>;
   candidateCount: number;
   unusedFileCount: number;
@@ -84,6 +86,7 @@ function splitScanResponse(line: Buffer, id: string): {
     !Array.isArray(input.modules) ||
     !Array.isArray(input.entries) || !Array.isArray(input.moduleKeys) ||
     !Array.isArray(input.liveModules) || !Array.isArray(input.diagnostics) ||
+    (input.packages !== undefined && !Array.isArray(input.packages)) ||
     typeof input.candidateCount !== "number" || typeof input.unusedFileCount !== "number"
   ) {
     return null;
@@ -121,6 +124,7 @@ function fastScan(
     root,
     projectionSnapshot(split.input),
     config.ignoreDependencies,
+    split.input.packages,
   );
   logTiming("dependencies", started);
   return {
@@ -255,7 +259,12 @@ async function scanOnce(
   }
   const result = parseEngineLine<ScanResult>(raw.line, raw.id);
   const depsStarted = performance.now();
-  const dependencies = analyzeDependencies(root, result.snapshot, config.ignoreDependencies);
+  const dependencies = analyzeDependencies(
+    root,
+    result.snapshot,
+    config.ignoreDependencies,
+    await loadPackageManifests(root),
+  );
   logTiming("dependencies", depsStarted);
   const diagnosticsSummary = summarizeDiagnostics(result.snapshot.diagnostics ?? []);
   let cleanup: CleanupProjection | undefined;
@@ -346,7 +355,12 @@ export async function depsCommand(root: string, args: ParsedArgs): Promise<numbe
     dependencies = fast.dependencies;
   } else {
     const result = parseEngineLine<ScanResult>(raw.line, raw.id);
-    dependencies = analyzeDependencies(root, result.snapshot, config.ignoreDependencies);
+    dependencies = analyzeDependencies(
+      root,
+      result.snapshot,
+      config.ignoreDependencies,
+      await loadPackageManifests(root),
+    );
   }
   if (booleanFlag(args, "json")) writeJson(dependencies);
   else renderDependencies(dependencies);

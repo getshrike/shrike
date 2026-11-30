@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { booleanFlag, integerFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
 import { cacheDirectory, engineConfig, loadConfig } from "../config.ts";
-import { analyzeDependencies } from "../dependencies.ts";
+import { analyzeDependencies, loadPackageManifests } from "../dependencies.ts";
 import { requestEngine } from "../engine.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { git } from "../git.ts";
@@ -113,7 +113,12 @@ export async function sessionCommand(root: string, args: ParsedArgs): Promise<nu
       .filter((group) => group.instances.some((instance) => fileSet.has(instance.file)))
       .sort((left, right) => compareText(left.id, right.id));
 
-    const dependencyReport = analyzeDependencies(root, pair.head, config.ignoreDependencies);
+    const dependencyReport = analyzeDependencies(
+      root,
+      pair.head,
+      config.ignoreDependencies,
+      await loadPackageManifests(root),
+    );
     const dependencies = dependencyReport.packages
       .flatMap((pkg) => {
         const manifest = pkg.directory === "" ? "package.json" : `${pkg.directory}/package.json`;

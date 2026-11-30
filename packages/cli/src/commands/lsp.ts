@@ -7,7 +7,18 @@ import { ExitCode } from "../errors.ts";
  */
 export async function lspCommand(root: string, _args: ParsedArgs): Promise<number> {
   const { startLspServer } = await import("@shrike/lsp");
-  const server = startLspServer({ root, cli: process.argv[1] ?? "shrike" });
+  let engine: string | undefined;
+  try {
+    const { findEngine } = await import("../engine.ts");
+    engine = findEngine();
+  } catch {
+    // Without a usable engine the server falls back to invoking the CLI.
+  }
+  const server = startLspServer({
+    root,
+    cli: process.argv[1] ?? "shrike",
+    ...(engine ? { engine } : {}),
+  });
   const stop = (): void => {
     server.close();
   };

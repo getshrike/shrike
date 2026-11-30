@@ -5,7 +5,9 @@ import {
   booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs,
 } from "../args.ts";
 import { loadConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
-import { analyzeDependencies, type DependencyReport, type UnusedDependency } from "../dependencies.ts";
+import {
+  analyzeDependencies, loadPackageManifests, type DependencyReport, type UnusedDependency,
+} from "../dependencies.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import {
   commitAll, createBranchWorktree, headCommit, isDirty, restoreAll,
@@ -171,7 +173,12 @@ export async function depsCleanup(root: string, args: ParsedArgs): Promise<numbe
   }
   const tier: VerificationTier = parseTier(stringFlag(args, "tier"), config.verification.tier);
   const snapshot = await analyze(root, config);
-  const report = analyzeDependencies(root, snapshot, config.ignoreDependencies);
+  const report = analyzeDependencies(
+    root,
+    snapshot,
+    config.ignoreDependencies,
+    await loadPackageManifests(root),
+  );
   const removals = removalsFor(report);
   if (removals.length === 0) {
     if (booleanFlag(args, "json")) {
@@ -286,7 +293,12 @@ export async function moveDepsCleanup(root: string, args: ParsedArgs): Promise<n
   }
   const tier: VerificationTier = parseTier(stringFlag(args, "tier"), config.verification.tier);
   const snapshot = await analyze(root, config);
-  const report = analyzeDependencies(root, snapshot, config.ignoreDependencies);
+  const report = analyzeDependencies(
+    root,
+    snapshot,
+    config.ignoreDependencies,
+    await loadPackageManifests(root),
+  );
   const moves = movesFor(report);
   if (moves.length === 0) {
     if (booleanFlag(args, "json")) {

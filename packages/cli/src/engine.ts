@@ -283,7 +283,10 @@ class EngineClient {
   private ensureChild(): void {
     if (this.child !== null) return;
     const binary = findEngine();
-    const child = spawn(binary, [], {
+    // `serve` names the persistent NDJSON loop explicitly. An engine that
+    // predates the argument still loops without it; the flag documents intent
+    // and keeps one-shot callers working.
+    const child = spawn(binary, ["serve"], {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });

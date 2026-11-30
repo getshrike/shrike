@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -133,4 +133,71 @@ test("server publishes diagnostics, hovers, and offers verified removal", async 
   await waitFor((message) => message.id === 4, "shutdown");
   input.write(encodeMessage({ jsonrpc: "2.0", method: "exit" }));
   await server.done;
+});
+
+test("a warm engine serves every refresh in one process", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shrike-lsp-engine-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const starts = join(root, "starts.log");
+  const engine = join(root, "fake-engine.mjs");
+  writeFileSync(engine, `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(starts)}, "start\\n");
+const scan = ${JSON.stringify(scanResult)};
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  for (;;) {
+    const newline = buffer.indexOf("\\n");
+    if (newline < 0) break;
+    const line = buffer.slice(0, newline).trim();
+    buffer = buffer.slice(newline + 1);
+    if (line.length === 0) continue;
+    const request = JSON.parse(line);
+    const result = request.command === "scan"
+      ? { snapshot: { symbols: scan.snapshot.symbols } }
+      : { candidates: scan.cleanup.candidates };
+    process.stdout.write(JSON.stringify({
+      protocolVersion: "1.0",
+      id: request.id,
+      ok: true,
+      result,
+    }) + "\\n");
+  }
+});
+`);
+  chmodSync(engine, 0o755);
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const reader = new MessageReader();
+  const messages = [];
+  output.on("data", (chunk) => {
+    messages.push(...reader.push(Buffer.from(chunk)));
+  });
+  const server = startLspServer({ root, engine, input, output, debounceMs: 1 });
+  t.after(() => server.close());
+
+  async function waitFor(count) {
+    for (let attempt = 0; attempt < 400; attempt += 1) {
+      const published = messages.filter((message) => message.method === "textDocument/publishDiagnostics");
+      if (published.length >= count) return published.at(-1);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.fail(`timed out waiting for ${count} diagnostic publishes`);
+  }
+
+  input.write(encodeMessage({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }));
+  input.write(encodeMessage({ jsonrpc: "2.0", method: "initialized", params: {} }));
+  const first = await waitFor(1);
+  assert.equal(first.params.diagnostics.length, 2);
+
+  input.write(encodeMessage({
+    jsonrpc: "2.0",
+    method: "textDocument/didChange",
+    params: { textDocument: { uri: pathToFileURL(join(root, "src/a.ts")).href, version: 2 } },
+  }));
+  await waitFor(2);
+  assert.equal(readFileSync(starts, "utf8").trim().split("\n").length, 1);
+  server.close();
 });

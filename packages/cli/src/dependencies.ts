@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, readlinkSync, type Dirent } from "node:fs";
 import { join } from "node:path";
+import { requestEngine } from "./engine.ts";
 import { compareText } from "./report/format.ts";
 
 /**
@@ -117,7 +118,7 @@ export interface DependencyReport {
   };
 }
 
-interface PackageJson {
+export interface PackageJson {
   name?: string;
   scripts?: Record<string, string>;
   dependencies?: Record<string, string>;
@@ -127,6 +128,22 @@ interface PackageJson {
   bin?: string | Record<string, string>;
   bundleDependencies?: string[] | boolean;
   bundledDependencies?: string[] | boolean;
+}
+
+/** One workspace manifest discovered by the engine, relative to the root. */
+export interface PackageManifest {
+  directory: string;
+  json: PackageJson;
+}
+
+/**
+ * Discover package manifests through the engine instead of walking the
+ * repository in JavaScript. The walk is bounded and sorted in Rust, and the
+ * parsed JSON crosses the protocol once.
+ */
+export async function loadPackageManifests(root: string): Promise<PackageManifest[]> {
+  const result = await requestEngine<{ packages?: PackageManifest[] }>("manifests", { root });
+  return Array.isArray(result.packages) ? result.packages : [];
 }
 
 interface PackageContext {
@@ -827,10 +844,19 @@ export function analyzeDependencies(
   root: string,
   snapshot: SnapshotLike,
   ignore: string[] = [],
+  manifests?: readonly PackageManifest[],
 ): DependencyReport {
   const ignored = new Set(ignore);
   const cache = newScanCache();
-  const directories = discoverPackageDirectories(root, cache);
+  const discovered: PackageManifest[] = manifests
+    ? [...manifests]
+    : discoverPackageDirectories(root, cache).flatMap((directory) => {
+        const json = readPackageJson(join(root, directory));
+        return json ? [{ directory, json }] : [];
+      });
+  discovered.sort((left, right) =>
+    left.directory.length - right.directory.length || compareText(left.directory, right.directory));
+  const directories = discovered.map((entry) => entry.directory);
   const allNames = new Set<string>();
   const contexts: PackageContext[] = [];
   const modules = snapshot.modules ?? [];
@@ -859,9 +885,8 @@ export function analyzeDependencies(
     return liveSymbols.has(key);
   };
 
-  for (const directory of directories) {
-    const json = readPackageJson(join(root, directory));
-    if (!json) continue;
+  for (const { directory, json } of discovered) {
+    if (!json || typeof json !== "object") continue;
     const name = json.name ?? (directory === "" ? "root" : directory);
     allNames.add(name);
     const prefix = directory === "" ? "" : `${directory}/`;

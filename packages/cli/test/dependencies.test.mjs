@@ -800,3 +800,16 @@ test("a generated or unparsed file in the package scope suppresses dependency mo
   });
   assert.deepEqual(misplacedNames(unparsed), []);
 });
+
+test("engine-discovered manifests replace the JavaScript walk", (t) => {
+  const root = makeRepo(t);
+  assert.equal(analyzeDependencies(root, snapshot([])).packages.length, 0);
+
+  const report = analyzeDependencies(root, snapshot([]), [], [{
+    directory: "",
+    json: { name: "engine-fixture", dependencies: { unused: "^1.0.0" } },
+  }]);
+  assert.equal(report.packages.length, 1);
+  assert.equal(report.packages[0].name, "engine-fixture");
+  assert.deepEqual(unusedNames(report), ["unused"]);
+});
