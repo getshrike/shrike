@@ -54,11 +54,20 @@ if (!cargoMatch) {
   console.error(`FAIL version: could not update [workspace.package] in ${cargoPath}`);
   process.exit(1);
 }
+let cargoNext = cargo;
 if (cargoMatch[2] !== version) {
-  writeFileSync(
-    cargoPath,
-    cargo.replace(cargoMatch[0], () => `${cargoMatch[1]}${version}${cargoMatch[3]}`),
-  );
+  cargoNext = cargoNext.replace(cargoMatch[0], () => `${cargoMatch[1]}${version}${cargoMatch[3]}`);
+}
+// Workspace dependency pins are explicit so cargo-deny accepts them; they must
+// travel with the release version. Leave third-party pins untouched.
+cargoNext = cargoNext.replace(
+  /^(shrike-[a-z-]+ = \{ version = ")[^"]+(")/gm,
+  (_, prefix, suffix) => `${prefix}${version}${suffix}`,
+);
+if (cargoNext !== cargo) {
+  writeFileSync(cargoPath, cargoNext);
 }
 
-console.log(`OK: set version ${version} in ${manifests.length} manifests, version.ts, and Cargo.toml`);
+console.log(
+  `OK: set version ${version} in ${manifests.length} manifests, version.ts, Cargo.toml, and workspace pins`,
+);
