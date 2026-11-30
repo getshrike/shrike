@@ -22,9 +22,11 @@ export interface NormalizeOptions {
   maxLines?: number;
 }
 
-// CSI, OSC, and single-character escapes.
+// CSI, OSC, and single-character escapes. The OSC body excludes ESC so the
+// ST terminator (`ESC \`) cannot be reached by backtracking through earlier
+// escape sequences, which made a run of OSC starts quadratic.
 const ANSI_PATTERN =
-  /\u001B(?:\][^\u0007]*(?:\u0007|\u001B\\)|\[[0-?]*[ -/]*[@-~]|[@-_])/g;
+  /\u001B(?:\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\[[0-?]*[ -/]*[@-~]|[@-_])/g;
 
 // Absolute POSIX and Windows paths. The leading slash of a URL path is not
 // preceded by a word character or a colon, so `https://` is left alone.

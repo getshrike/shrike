@@ -42,6 +42,16 @@ export function listRemotes(root: string): string[] {
 }
 
 /**
+ * Arguments for a git command that takes a caller-supplied ref. `ls-remote`,
+ * `fetch`, and `pull` read a leading `-` as an option, and `--upload-pack=<cmd>`
+ * turns that option into arbitrary command execution. A literal `--` ends
+ * option parsing so the ref can only be interpreted as a refspec.
+ */
+export function remoteRefArgs(subcommand: string, flags: string[], ref: string): string[] {
+  return [subcommand, ...flags, "origin", "--", ref];
+}
+
+/**
  * `gh pr create --base` expects a branch name, but a plan records the ref it
  * analyzed, which is usually the remote-tracking `origin/main`. Strip a
  * leading remote name only when it is a configured remote, so a branch such

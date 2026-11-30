@@ -119,8 +119,18 @@ export function measureDeletion(patch: string, planned: PlannedSpan[]): Deletion
 
   for (const raw of patch.split("\n")) {
     if (raw.startsWith("diff --git ")) {
-      const match = /^diff --git a\/(.+) b\/(.+)$/.exec(raw);
-      file = normalizePath(match?.[2] ?? "");
+      // Equivalent to the old greedy `/^diff --git a\/(.+) b\/(.+)$/`, but
+      // scanned linearly: the last ` b/` separates the new path from the old
+      // one. A greedy `(.+) b/` backtracks quadratically on repeated ` b/`.
+      const header = "diff --git a/";
+      const rest = raw.startsWith(header) ? raw.slice(header.length) : "";
+      // The greedy regex falls back to an earlier separator when the last
+      // one leaves no new path, so do the same here.
+      let split = rest.lastIndexOf(" b/");
+      while (split > 0 && split + 3 >= rest.length) {
+        split = rest.lastIndexOf(" b/", split - 1);
+      }
+      file = normalizePath(split > 0 && split + 3 < rest.length ? rest.slice(split + 3) : "");
       continue;
     }
     if (raw.startsWith("+++ ") || raw.startsWith("--- ")) continue;
