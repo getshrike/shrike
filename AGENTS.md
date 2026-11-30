@@ -49,6 +49,6 @@ See the CI workflows in `.github/workflows/` for the authoritative gate list.
 
 ## Agent rules and skills
 
-`.agent/rules/` are always-on rules; `.agent/skills/` are on-demand workflows for
+`.agents/rules/` are always-on rules; `.agents/skills/` are on-demand workflows for
 tasks such as creating a PR or reviewing code. `opencode.jsonc` wires both into
-OpenCode. See [`.agent/README.md`](.agent/README.md) for the layout.
+OpenCode. See [`.agents/README.md`](.agents/README.md) for the layout.
