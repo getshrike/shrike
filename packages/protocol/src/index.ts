@@ -54,6 +54,8 @@ export interface SymbolRecord {
   kind: string;
   file: string;
   span: Span;
+  /** Exact variable-declarator span when it differs from the statement span. */
+  declaratorSpan?: Span;
   exported: boolean;
   entry: boolean;
   publicApi: boolean;

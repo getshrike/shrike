@@ -17,6 +17,7 @@ fn build_liveness_follows_known_edges() {
             column: 0,
             end_line: 1,
         },
+        declarator_span: None,
         exported: true,
         entry: true,
         public_api: false,

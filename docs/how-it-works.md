@@ -71,9 +71,11 @@ widens instead of guessing.
 Inventory normalizes paths to `/` separators and records content hashes. Parsing
 uses `oxc` and keeps only summaries: declarations, spans, imports/exports,
 directives, JSX uses, dynamic forms, component props, enum/class/namespace
-members. A parse failure is a diagnostic; **unparsed files never yield
-candidates**. Generated files and public API surfaces are recorded and excluded
-by policy.
+members. A variable symbol records both its statement span and its exact
+declarator span, so `export const a = 1, b = 2` can distinguish removing `a`
+from removing the whole statement. A parse failure is a diagnostic; **unparsed
+files never yield candidates**. Generated files and public API surfaces are
+recorded and excluded by policy.
 
 Resolution covers relative paths, tsconfig paths and aliases, workspace
 packages, `package.json` `exports`/`main`/`bin`, barrel chains, and platform

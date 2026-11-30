@@ -98,6 +98,16 @@ pub struct ModuleRefs {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DeclaratorRecord {
+    /// Names bound by this declarator, including destructured bindings.
+    pub names: Vec<String>,
+    /// Exact declarator span (`a = 1`), excluding the statement's `export`
+    /// keyword and any sibling declarators.
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeclarationRecord {
     pub name: String,
     /// All names bound by this declaration (a variable declaration may bind
@@ -106,6 +116,10 @@ pub struct DeclarationRecord {
     pub kind: DeclarationKind,
     /// Span of the complete statement, including an `export` keyword.
     pub span: Span,
+    /// Per-declarator spans for a variable statement. Empty for every other
+    /// declaration kind, and for cached summaries written before this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declarators: Vec<DeclaratorRecord>,
     /// Whether the module exports this declaration, including through a
     /// separate `export { name }` statement. `mark_local_exports` sets this
     /// after parsing.

@@ -4,8 +4,8 @@ use shrike_core::glob_match;
 use shrike_core::{Diagnostic, Span};
 use shrike_core::{module_symbol_key, symbol_key};
 use shrike_syntax::{
-    BindingKind, DeclarationKind, DynamicKind, DynamicSpecifier, ExportedConstValue, FileSummary,
-    ImportRecord, ParseStatus,
+    BindingKind, DeclarationKind, DeclarationRecord, DynamicKind, DynamicSpecifier,
+    ExportedConstValue, FileSummary, ImportRecord, ParseStatus,
 };
 
 use super::Builder;
@@ -1790,6 +1790,7 @@ impl<'a> Builder<'a> {
             kind: kind.to_string(),
             file: summary.path.clone(),
             span,
+            declarator_span: None,
             exported,
             entry: false,
             public_api,
@@ -1799,6 +1800,33 @@ impl<'a> Builder<'a> {
         };
         self.symbol_index.insert(key.clone(), self.symbols.len());
         self.symbols.push(record);
+        key
+    }
+
+    /// Add a declaration symbol and attach its exact variable-declarator span.
+    fn add_declaration_symbol(
+        &mut self,
+        summary: &FileSummary,
+        name: &str,
+        kind: &str,
+        declaration: &DeclarationRecord,
+    ) -> String {
+        let key = self.add_symbol(
+            summary,
+            name,
+            kind,
+            declaration.span,
+            declaration.exported,
+            declaration.type_only,
+        );
+        let declarator_span = declaration
+            .declarators
+            .iter()
+            .find(|declarator| declarator.names.iter().any(|candidate| candidate == name))
+            .map(|declarator| declarator.span);
+        if let (Some(span), Some(index)) = (declarator_span, self.symbol_index.get(&key)) {
+            self.symbols[*index].declarator_span = Some(span);
+        }
         key
     }
 
@@ -1854,14 +1882,7 @@ impl<'a> Builder<'a> {
                 } else {
                     let mut first: Option<String> = None;
                     for name in &declaration.names {
-                        let key = self.add_symbol(
-                            summary,
-                            name,
-                            kind,
-                            declaration.span,
-                            declaration.exported,
-                            declaration.type_only,
-                        );
+                        let key = self.add_declaration_symbol(summary, name, kind, declaration);
                         local_map.insert(name.clone(), key.clone());
                         if declaration.exported {
                             export_map.insert(name.clone(), key.clone());
