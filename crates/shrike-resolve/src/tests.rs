@@ -1,6 +1,6 @@
 use std::fs;
 
-use shrike_core::EngineConfig;
+use shrike_core::{EngineConfig, SourceTree};
 
 use super::*;
 
@@ -137,6 +137,148 @@ fn resolves_root_package_self_reference() {
     );
     let resolved = resolver.resolve("app/page.ts", "@corpus/pkg");
     assert_eq!(resolved.target.as_deref(), Some("src/index.ts"));
+}
+
+/// Snapshot every file under `root` as a commit tree.
+fn source_tree(root: &std::path::Path) -> SourceTree {
+    fn visit(
+        root: &std::path::Path,
+        directory: &std::path::Path,
+        entries: &mut Vec<(String, Vec<u8>)>,
+    ) {
+        let Ok(children) = fs::read_dir(directory) else {
+            return;
+        };
+        for child in children.flatten() {
+            let path = child.path();
+            if path.is_dir() {
+                visit(root, &path, entries);
+                continue;
+            }
+            let Ok(relative) = path.strip_prefix(root) else {
+                continue;
+            };
+            if let Ok(bytes) = fs::read(&path) {
+                entries.push((relative.to_string_lossy().replace('\\', "/"), bytes));
+            }
+        }
+    }
+    let mut entries = Vec::new();
+    visit(root, root, &mut entries);
+    SourceTree::new(entries)
+}
+
+fn workspace_fixture(root: &std::path::Path) -> Vec<String> {
+    fs::create_dir_all(root.join("packages/ui/src")).unwrap();
+    fs::create_dir_all(root.join("apps/web/src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["packages/*","apps/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["apps/web/src/*"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/ui/package.json"),
+        r#"{"name":"@fixture/ui","exports":{".":"./src/index.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/ui/src/index.ts"),
+        "export const ui = 1;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/web/package.json"),
+        r#"{"name":"web","dependencies":{"@fixture/ui":"workspace:*"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/web/src/page.ts"),
+        "export const page = 1;\n",
+    )
+    .unwrap();
+    vec![
+        "apps/web/src/page.ts".to_string(),
+        "packages/ui/src/index.ts".to_string(),
+    ]
+}
+
+#[test]
+fn tree_resolver_matches_worktree_resolution() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let files = workspace_fixture(root);
+    let config = EngineConfig::default();
+    let tree = std::sync::Arc::new(source_tree(root));
+    let worktree = Resolver::new(root, &files, &config);
+    let historical = Resolver::new_in_tree(root, &files, &config, tree);
+    assert_eq!(historical.resolver_hash, worktree.resolver_hash);
+
+    for (importer, specifier) in [
+        ("apps/web/src/page.ts", "@/page"),
+        ("apps/web/src/page.ts", "./page"),
+        ("apps/web/src/page.ts", "@fixture/ui"),
+        ("packages/ui/src/index.ts", "root"),
+        ("apps/web/src/page.ts", "react"),
+    ] {
+        let expected = worktree.resolve(importer, specifier);
+        let actual = historical.resolve(importer, specifier);
+        assert_eq!(actual, expected, "{importer} -> {specifier}");
+    }
+}
+
+#[test]
+fn tree_resolver_ignores_later_worktree_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let files = workspace_fixture(root);
+    let config = EngineConfig::default();
+    let tree = std::sync::Arc::new(source_tree(root));
+    let historical = Resolver::new_in_tree(root, &files, &config, tree);
+
+    // The base configuration and source change after the tree was captured.
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["packages/ui/src/*"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/ui/package.json"),
+        r#"{"name":"@fixture/ui-v2","exports":{".":"./src/index.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/web/src/page.ts"),
+        "export const page = 2;\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        historical
+            .resolve("apps/web/src/page.ts", "@/page")
+            .target
+            .as_deref(),
+        Some("apps/web/src/page.ts"),
+        "the historical tsconfig must win"
+    );
+    assert_eq!(
+        historical
+            .resolve("apps/web/src/page.ts", "@fixture/ui")
+            .target
+            .as_deref(),
+        Some("packages/ui/src/index.ts"),
+        "the historical manifest must win"
+    );
+    assert_eq!(
+        historical.source_text("apps/web/src/page.ts"),
+        Some("export const page = 1;\n".to_string()),
+        "source text comes from the tree"
+    );
+    assert!(historical.has_file("packages/ui/src/index.ts"));
 }
 
 #[test]

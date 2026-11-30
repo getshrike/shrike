@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use shrike_resolve::Resolver;
 use shrike_syntax::{BindingKind, FileSummary};
 
 use super::Builder;
@@ -65,12 +66,12 @@ pub(crate) fn next_config_references(source: &str) -> Vec<String> {
 /// Vercel functions live under a project's `api/` directory when that project
 /// opts in with a sibling `vercel.json`. They are HTTP endpoints executed by
 /// the platform, not imported by application code.
-pub(crate) fn is_vercel_function(root: &Path, path: &str) -> bool {
+pub(crate) fn is_vercel_function(resolver: &Resolver, path: &str) -> bool {
     let mut search = 0;
     while let Some(offset) = path[search..].find("api/") {
         let index = search + offset;
         let boundary = index == 0 || path.as_bytes()[index - 1] == b'/';
-        if boundary && root.join(&path[..index]).join("vercel.json").is_file() {
+        if boundary && resolver.has_file(&format!("{}vercel.json", &path[..index])) {
             return true;
         }
         search = index + 4;

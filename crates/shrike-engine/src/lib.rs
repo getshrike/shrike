@@ -5,6 +5,7 @@ mod analyze;
 mod cache;
 mod cleanup;
 mod dispatch;
+mod git;
 mod inputs;
 mod optin;
 mod payloads;

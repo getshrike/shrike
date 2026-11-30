@@ -13,6 +13,7 @@ mod glob;
 mod hash;
 mod ids;
 mod order;
+mod source_tree;
 mod span;
 
 pub use cleanup::{
@@ -33,6 +34,7 @@ pub use ids::{
     is_component_file, is_declaration_file, module_symbol_key, symbol_key,
 };
 pub use order::cmp_longest_first;
+pub use source_tree::SourceTree;
 pub use span::{LineIndex, Span};
 
 /// Product version reported by the engine and written into receipts.

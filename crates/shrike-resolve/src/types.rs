@@ -1,7 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use shrike_core::SourceTree;
+
+use crate::resolver::OverlayFs;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,5 +60,8 @@ pub struct Resolver {
     pub(crate) packages: BTreeMap<String, PackageInfo>,
     pub resolver_hash: String,
     pub packages_list: Vec<PackageInfo>,
-    pub(crate) oxc: oxc_resolver::Resolver,
+    /// The commit tree this resolver describes, or `None` for the working
+    /// tree. Configs, manifests, and resolved source read from it.
+    pub(crate) tree: Option<Arc<SourceTree>>,
+    pub(crate) oxc: oxc_resolver::ResolverGeneric<OverlayFs>,
 }

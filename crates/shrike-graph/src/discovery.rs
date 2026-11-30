@@ -1,10 +1,12 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use ignore::Match;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use shrike_core::is_included;
-use shrike_core::{EngineConfig, content_hash};
+use shrike_core::{EngineConfig, SourceTree, content_hash};
 use shrike_syntax::{FileSummary, parse_source};
 
 use crate::build_snapshot;
@@ -166,6 +168,100 @@ impl<'a> PathFilter<'a> {
     }
 }
 
+/// Directories that never contain analysis input. They are pruned by name at
+/// any depth by both the working-tree walker and the Git tree reader.
+const OUTPUT_DIRECTORIES: &[&str] = &[
+    "node_modules",
+    ".git",
+    ".next",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    ".turbo",
+    ".vercel",
+    ".shrike",
+];
+
+/// Hidden directories that hold executable project configuration.
+const ALLOWED_HIDDEN: &[&str] = &[".well-known", ".storybook", ".rnstorybook", ".ladle"];
+
+#[derive(Default)]
+struct Candidates {
+    files: Vec<String>,
+    cache_inputs: Vec<String>,
+    next_configs: Vec<String>,
+    markdown: Vec<String>,
+}
+
+/// Classify one file that already passed the walk filters.
+fn classify(relative: &str, filter: &PathFilter<'_>, candidates: &mut Candidates) {
+    if filter.ignored(relative) {
+        return;
+    }
+    if next::is_config_path(relative) {
+        candidates.next_configs.push(relative.to_string());
+    }
+    // Cosmos config is JSON and is not parsed as a module, but it decides
+    // which fixture files are entries. Its content must participate in the
+    // snapshot cache key even though it is not in the analysis set.
+    if relative == "cosmos.config.json" || relative.ends_with("/cosmos.config.json") {
+        candidates.cache_inputs.push(relative.to_string());
+    }
+    // Package manifests decide framework gates (Next.js, `@next/mdx`,
+    // Storybook, Gatsby, Metro, ...) and workspace boundaries. Without hashing
+    // them a dependency edit could reuse a snapshot from before the gate
+    // changed, so every manifest is a cache input.
+    if relative == "package.json" || relative.ends_with("/package.json") {
+        candidates.cache_inputs.push(relative.to_string());
+    }
+    if relative.ends_with(".md") || relative.ends_with(".mdx") {
+        candidates.markdown.push(relative.to_string());
+    }
+    if filter.included(relative) {
+        candidates.files.push(relative.to_string());
+    }
+}
+
+/// Apply `pageExtensions` and return the stable discovery result.
+fn finish(mut candidates: Candidates, read_config: impl Fn(&str) -> Option<String>) -> Discovery {
+    // Next.js `pageExtensions` makes additional suffixes routable. `.md` is not
+    // in the default include, so add only the files the configuration turns
+    // into routes. Scoping each config to its own directory keeps a root config
+    // from absorbing a nested app.
+    if !candidates.next_configs.is_empty() && !candidates.markdown.is_empty() {
+        let mut discovered: BTreeSet<String> = candidates.files.iter().cloned().collect();
+        for config_path in &candidates.next_configs {
+            let Some(source) = read_config(config_path) else {
+                continue;
+            };
+            let extensions = next::page_extensions(&source);
+            if !extensions.contains("md") && !extensions.contains("mdx") {
+                continue;
+            }
+            let prefix = config_path
+                .rsplit_once('/')
+                .map_or("", |(directory, _)| directory);
+            for path in &candidates.markdown {
+                if is_next_markdown_route(&extensions, prefix, path) {
+                    discovered.insert(path.clone());
+                }
+            }
+        }
+        candidates.files = discovered.into_iter().collect();
+    }
+    let mut files = candidates.files;
+    let mut cache_inputs = candidates.cache_inputs;
+    files.sort();
+    files.dedup();
+    cache_inputs.sort();
+    cache_inputs.dedup();
+    Discovery {
+        files,
+        cache_inputs,
+    }
+}
+
 /// Walk the configured include set. Deterministic order, ignores honoured.
 ///
 /// `.gitignore` is authoritative for generated output. A repository may put
@@ -175,18 +271,6 @@ impl<'a> PathFilter<'a> {
 /// still scanned.
 #[must_use]
 pub fn discover(root: &Path, config: &EngineConfig) -> Discovery {
-    const OUTPUT_DIRECTORIES: &[&str] = &[
-        "node_modules",
-        ".git",
-        ".next",
-        "dist",
-        "build",
-        "out",
-        "coverage",
-        ".turbo",
-        ".vercel",
-        ".shrike",
-    ];
     let mut builder = ignore::WalkBuilder::new(root);
     builder
         .hidden(false)
@@ -204,20 +288,12 @@ pub fn discover(root: &Path, config: &EngineConfig) -> Discovery {
         // Storybook and Ladle keep configuration and provider modules in a
         // hidden directory. They are executable project files, not editor or
         // tooling metadata, so the walker must descend into them.
-        if name.starts_with('.')
-            && name != ".well-known"
-            && name != ".storybook"
-            && name != ".rnstorybook"
-            && name != ".ladle"
-        {
+        if name.starts_with('.') && !ALLOWED_HIDDEN.contains(&name) {
             return false;
         }
         !OUTPUT_DIRECTORIES.contains(&name)
     });
-    let mut files = Vec::new();
-    let mut cache_inputs = Vec::new();
-    let mut next_configs = Vec::new();
-    let mut markdown = Vec::new();
+    let mut candidates = Candidates::default();
     let filter = PathFilter::new(&config.include, &config.ignore);
     for entry in builder.build().flatten() {
         let Ok(relative) = entry.path().strip_prefix(root) else {
@@ -230,65 +306,108 @@ pub fn discover(root: &Path, config: &EngineConfig) -> Discovery {
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
-        if filter.ignored(&relative) {
+        classify(&relative, &filter, &mut candidates);
+    }
+    finish(candidates, |path| fs::read_to_string(root.join(path)).ok())
+}
+
+/// Discover the analysis set of a Git tree instead of the working tree.
+///
+/// Git trees contain tracked files only, so untracked output is naturally
+/// absent. The walker's name filters and the commit's own `.gitignore` files
+/// are still applied so a committed build directory is treated exactly like
+/// the same directory in a clean checkout.
+#[must_use]
+pub fn discover_tree(tree: &SourceTree, config: &EngineConfig) -> Discovery {
+    let filter = PathFilter::new(&config.include, &config.ignore);
+    let ignores = TreeIgnores::new(tree);
+    let mut candidates = Candidates::default();
+    for path in tree.paths() {
+        if !walkable_tree_path(path, &ignores) {
             continue;
         }
-        if next::is_config_path(&relative) {
-            next_configs.push(relative.clone());
+        classify(path, &filter, &mut candidates);
+    }
+    finish(candidates, |path| {
+        tree.read_text(path).map(ToString::to_string)
+    })
+}
+
+fn walkable_tree_path(path: &str, ignores: &TreeIgnores) -> bool {
+    for segment in path.split('/') {
+        if segment.starts_with('.') && !ALLOWED_HIDDEN.contains(&segment) {
+            return false;
         }
-        // Cosmos config is JSON and is not parsed as a module, but it decides
-        // which fixture files are entries. Its content must participate in the
-        // snapshot cache key even though it is not in the analysis set.
-        if relative == "cosmos.config.json" || relative.ends_with("/cosmos.config.json") {
-            cache_inputs.push(relative.clone());
-        }
-        // Package manifests decide framework gates (Next.js, `@next/mdx`,
-        // Storybook, Gatsby, Metro, ...) and workspace boundaries. Without
-        // hashing them a dependency edit could reuse a snapshot from before the
-        // gate changed, so every manifest is a cache input.
-        if relative == "package.json" || relative.ends_with("/package.json") {
-            cache_inputs.push(relative.clone());
-        }
-        let markdown_file = relative.ends_with(".md") || relative.ends_with(".mdx");
-        if markdown_file {
-            markdown.push(relative.clone());
-        }
-        if filter.included(&relative) {
-            files.push(relative);
+        if OUTPUT_DIRECTORIES.contains(&segment) {
+            return false;
         }
     }
-    // Next.js `pageExtensions` makes additional suffixes routable. `.md` is not
-    // in the default include, so add only the files the configuration turns
-    // into routes. Scoping each config to its own directory keeps a root config
-    // from absorbing a nested app.
-    if !next_configs.is_empty() && !markdown.is_empty() {
-        let mut discovered: BTreeSet<String> = files.iter().cloned().collect();
-        for config_path in &next_configs {
-            let Ok(source) = fs::read_to_string(root.join(config_path)) else {
+    !ignores.ignored(path)
+}
+
+/// The `.gitignore` rules committed in a tree, matched like the walker.
+struct TreeIgnores {
+    /// Matchers keyed by the directory that owns each `.gitignore` file.
+    matchers: BTreeMap<String, Gitignore>,
+}
+
+impl TreeIgnores {
+    fn new(tree: &SourceTree) -> Self {
+        let mut matchers = BTreeMap::new();
+        for path in tree.paths() {
+            let directory = if path == ".gitignore" {
+                ""
+            } else if let Some(directory) = path.strip_suffix("/.gitignore") {
+                directory
+            } else {
                 continue;
             };
-            let extensions = next::page_extensions(&source);
-            if !extensions.contains("md") && !extensions.contains("mdx") {
+            let Some(text) = tree.read_text(path) else {
                 continue;
+            };
+            let mut builder = GitignoreBuilder::new(directory);
+            for line in text.lines() {
+                let _ = builder.add_line(Some(PathBuf::from(path)), line);
             }
-            let prefix = config_path
-                .rsplit_once('/')
-                .map_or("", |(directory, _)| directory);
-            for path in &markdown {
-                if is_next_markdown_route(&extensions, prefix, path) {
-                    discovered.insert(path.clone());
-                }
+            if let Ok(ignore) = builder.build() {
+                matchers.insert(directory.to_string(), ignore);
             }
         }
-        files = discovered.into_iter().collect();
+        Self { matchers }
     }
-    files.sort();
-    files.dedup();
-    cache_inputs.sort();
-    cache_inputs.dedup();
-    Discovery {
-        files,
-        cache_inputs,
+
+    /// Deeper `.gitignore` files win, then the walk continues to the root.
+    fn ignored(&self, path: &str) -> bool {
+        // A real walk prunes an ignored directory before reading its children,
+        // so a directory pattern like `/distribution` or `generated/` ignores
+        // every file below it. Check each ancestor as a directory first.
+        let mut offset = 0;
+        while let Some(index) = path[offset..].find('/') {
+            let end = offset + index;
+            if self.verdict(&path[..end], true) == Some(true) {
+                return true;
+            }
+            offset = end + 1;
+        }
+        self.verdict(path, false) == Some(true)
+    }
+
+    /// The nearest rule that matches, or `None` when no rule applies.
+    fn verdict(&self, path: &str, is_dir: bool) -> Option<bool> {
+        let mut directory = shrike_core::parent_dir(path).to_string();
+        loop {
+            if let Some(matcher) = self.matchers.get(&directory) {
+                match matcher.matched(path, is_dir) {
+                    Match::Ignore(_) => return Some(true),
+                    Match::Whitelist(_) => return Some(false),
+                    Match::None => {}
+                }
+            }
+            if directory.is_empty() {
+                return None;
+            }
+            directory = shrike_core::parent_dir(&directory).to_string();
+        }
     }
 }
 
@@ -732,5 +851,76 @@ mod tests {
             vec!["apps/web/package.json", "package.json"],
             "dependency edits must invalidate the entry-classification cache"
         );
+    }
+
+    /// Load every file under `root` into a tree, the way the engine does from
+    /// Git objects. Binary files are included as non-text entries.
+    fn tree_from(root: &Path) -> SourceTree {
+        fn visit(root: &Path, directory: &Path, entries: &mut Vec<(String, Vec<u8>)>) {
+            let Ok(children) = fs::read_dir(directory) else {
+                return;
+            };
+            for child in children.flatten() {
+                let path = child.path();
+                if path.is_dir() {
+                    visit(root, &path, entries);
+                    continue;
+                }
+                let Ok(relative) = path.strip_prefix(root) else {
+                    continue;
+                };
+                let relative = relative.to_string_lossy().replace('\\', "/");
+                if let Ok(bytes) = fs::read(&path) {
+                    entries.push((relative, bytes));
+                }
+            }
+        }
+        let mut entries = Vec::new();
+        visit(root, root, &mut entries);
+        SourceTree::new(entries)
+    }
+
+    #[test]
+    fn tree_discovery_matches_the_working_tree_walk() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        write(
+            root,
+            ".gitignore",
+            "/distribution\n*.generated.ts\n!src/keep.generated.ts\n",
+        );
+        write(root, "distribution/index.js", "export const built = 1;\n");
+        write(root, "src/generated.ts", "export const drop = 1;\n");
+        write(root, "src/keep.generated.ts", "export const keep = 1;\n");
+        write(root, "src/.gitignore", "generated/\n");
+        write(root, "src/generated/b.ts", "export const nested = 1;\n");
+        write(root, "src/a.ts", "export const a = 1;\n");
+        write(root, ".cache/hidden.ts", "export const hidden = 1;\n");
+        write(root, ".storybook/main.ts", "export const config = 1;\n");
+        write(root, "node_modules/pkg/index.ts", "export const dep = 1;\n");
+        write(root, "dist/out.ts", "export const out = 1;\n");
+        write(
+            root,
+            "next.config.ts",
+            "export default { pageExtensions: ['ts', 'tsx', 'md'] };\n",
+        );
+        write(root, "app/page.md", "# Home\n");
+
+        let expected = discover(root, &EngineConfig::default());
+        let actual = discover_tree(&tree_from(root), &EngineConfig::default());
+        assert_eq!(actual.files, expected.files);
+        assert_eq!(actual.cache_inputs, expected.cache_inputs);
+    }
+
+    #[test]
+    fn tree_discovery_matches_when_gitignore_is_absent() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        write(root, "src/a.ts", "export const a = 1;\n");
+        write(root, "dist/b.ts", "export const b = 1;\n");
+        write(root, ".github/workflow.ts", "export const c = 1;\n");
+        let expected = discover(root, &EngineConfig::default());
+        let actual = discover_tree(&tree_from(root), &EngineConfig::default());
+        assert_eq!(actual.files, expected.files);
     }
 }

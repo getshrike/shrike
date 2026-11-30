@@ -55,6 +55,10 @@ ignore = "0.4"
 globset = "0.4"
 blake3 = "1.8"
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
+gix-discover = { version = "0.57", default-features = false, features = ["sha1", "sha256"] }
+gix-hash = { version = "0.28", default-features = false, features = ["sha1", "sha256"] }
+gix-object = { version = "0.66", default-features = false, features = ["sha1", "sha256"] }
+gix-odb = { version = "0.87", default-features = false, features = ["sha1", "sha256"] }
 thiserror = "2.0"
 rayon = "1.11"
 tempfile = "3.23"

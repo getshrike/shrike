@@ -132,8 +132,13 @@ impl<'a> Builder<'a> {
             .map(|(index, summary)| (summary.path.clone(), index))
             .collect();
         let read_manifest = |directory: &str| {
-            std::fs::read_to_string(resolver.root().join(directory).join("package.json"))
-                .ok()
+            let path = if directory.is_empty() {
+                "package.json".to_string()
+            } else {
+                format!("{directory}/package.json")
+            };
+            resolver
+                .source_text(&path)
                 .and_then(|text| serde_json::from_str(&text).ok())
         };
         let mut package_manifests = BTreeMap::new();

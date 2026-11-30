@@ -26,6 +26,7 @@ fn analyzed(root: &str, config: EngineConfig, cache_dir: Option<String>) -> Shri
         root: root.to_string(),
         config,
         cache_dir,
+        git_commit: None,
     })
 }
 
