@@ -78,6 +78,13 @@ pub(crate) struct GuardPayload {
     pub(crate) git_commit: Option<String>,
 }
 
+/// Discover workspace package manifests under a repository root.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ManifestsPayload {
+    pub(crate) root: String,
+}
+
 /// Read source text for repository-relative paths from a commit tree.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

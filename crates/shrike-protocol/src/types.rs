@@ -27,6 +27,8 @@ pub const COMMANDS: &[&str] = &[
     "security",
     "guard",
     "sources",
+    "manifests",
+    "shutdown",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

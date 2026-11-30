@@ -3,12 +3,17 @@ import { relative, sep } from "node:path";
 
 import { SHRIKE_VERSION } from "@shrike/protocol";
 import { candidatesAt, candidatesToDiagnostics } from "./diagnostics.ts";
+import { EngineSession, runEngineScan } from "./engine.ts";
 import { encodeMessage, MessageReader, type JsonRpcMessage } from "./rpc.ts";
 import { runScan, type CleanupCandidate, type ScanResult } from "./scan.ts";
 
 export interface LspServerOptions {
   root: string;
+  /** Command-line entry point used when no engine binary is available. */
   cli?: string;
+  /** Engine binary; when set, one warm `serve` process serves every refresh. */
+  engine?: string;
+  timeoutMs?: number;
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
   debounceMs?: number;
@@ -125,6 +130,7 @@ export function startLspServer(options: LspServerOptions): LspServer {
   const reader = new MessageReader();
   const published = new Set<string>();
   let result: ScanResult | null = null;
+  let engineSession: EngineSession | null = null;
   let timer: NodeJS.Timeout | null = null;
   let closed = false;
   let running = false;
@@ -181,7 +187,12 @@ export function startLspServer(options: LspServerOptions): LspServer {
     }
     running = true;
     try {
-      const next = await runScan({ root: options.root, cli: options.cli });
+      if (options.engine) {
+        engineSession ??= new EngineSession(options.engine, options.timeoutMs);
+      }
+      const next = engineSession
+        ? await runEngineScan(engineSession, options.root)
+        : await runScan({ root: options.root, cli: options.cli });
       if (closed) return;
       result = next;
       publish(next);
@@ -337,6 +348,8 @@ export function startLspServer(options: LspServerOptions): LspServer {
     if (closed) return;
     closed = true;
     if (timer) clearTimeout(timer);
+    engineSession?.close();
+    engineSession = null;
     resolveDone();
   };
 

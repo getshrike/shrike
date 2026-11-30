@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use shrike_core::{
     EngineConfig, PROTOCOL_VERSION, SNAPSHOT_SCHEMA_VERSION, ShrikeResult, TOOL_VERSION,
@@ -28,6 +29,47 @@ const SUMMARY_FORMAT_VERSION: &str = "1";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// In-memory Tier-0 shards for a long-lived process.
+///
+/// The postcard shards already make a second CLI invocation warm. A persistent
+/// engine session (`serve`) also serves consecutive commands for the same
+/// checkout, and rereading and decoding thousands of shards between those
+/// commands is pure overhead. Entries are keyed by the cache directory and the
+/// same content-addressed shard key, so a different checkout or cache root
+/// cannot observe another session's summaries.
+const MEMORY_SHARD_LIMIT: usize = 65_536;
+
+fn memory_shards() -> &'static Mutex<BTreeMap<String, FileSummary>> {
+    static SHARDS: OnceLock<Mutex<BTreeMap<String, FileSummary>>> = OnceLock::new();
+    SHARDS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn memory_key(directory: &Path, shard: &str) -> String {
+    format!("{}\0{shard}", directory.display())
+}
+
+fn memory_take(directory: &Path, shard: &str) -> Option<FileSummary> {
+    let key = memory_key(directory, shard);
+    let shards = memory_shards().lock().ok()?;
+    shards.get(&key).cloned()
+}
+
+fn memory_store(directory: &Path, shard: &str, summary: &FileSummary) {
+    let Ok(mut shards) = memory_shards().lock() else {
+        return;
+    };
+    if !shards.contains_key(&memory_key(directory, shard)) && shards.len() >= MEMORY_SHARD_LIMIT {
+        // Bound a long-lived editor session. Eviction order is deterministic;
+        // an evicted shard simply falls back to the disk cache.
+        let keep_from = shards.len() / 4;
+        let evicted: Vec<String> = shards.keys().take(keep_from).cloned().collect();
+        for key in evicted {
+            shards.remove(&key);
+        }
+    }
+    shards.insert(memory_key(directory, shard), summary.clone());
+}
+
 /// Content-addressed per-file summary cache.
 ///
 /// A shard is keyed by the analysis version, the summary wire version, the
@@ -50,6 +92,10 @@ impl SummaryCache {
 
     pub(crate) fn load(&self, path: &str, content_hash: &str) -> Option<FileSummary> {
         let key = summary_cache_key(path, content_hash);
+        if let Some(mut summary) = memory_take(&self.directory, &key) {
+            relocate_summary(&mut summary, path);
+            return Some(summary);
+        }
         let target = self.shard_path(&key);
         let Ok(bytes) = fs::read(&target) else {
             return None;
@@ -64,17 +110,20 @@ impl SummaryCache {
             let _ = fs::remove_file(&target);
             return None;
         }
+        memory_store(&self.directory, &key, &summary);
         relocate_summary(&mut summary, path);
         Some(summary)
     }
 
     pub(crate) fn store(&self, path: &str, summary: &FileSummary) {
         let key = summary_cache_key(path, &summary.content_hash);
+        let canonical = canonical_summary(summary);
+        memory_store(&self.directory, &key, &canonical);
         let target = self.shard_path(&key);
         if target.exists() {
             return;
         }
-        let Ok(bytes) = postcard::to_stdvec(&canonical_summary(summary)) else {
+        let Ok(bytes) = postcard::to_stdvec(&canonical) else {
             return;
         };
         // Cache writes are an optimization. A read-only checkout or a

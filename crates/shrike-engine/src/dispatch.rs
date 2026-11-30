@@ -9,8 +9,8 @@ use shrike_syntax::ParseStatus;
 use crate::analyze::{Analyzed, analyze_payload};
 use crate::payloads::{
     AnalyzePayload, ArchPayload, BuildPayload, CleanupPayload, DeltaPayload, DupesPayload,
-    FlagsPayload, GuardPayload, HealthPayload, PlanPayload, ProofPayload, SecurityPayload,
-    SourcesPayload, StylePayload,
+    FlagsPayload, GuardPayload, HealthPayload, ManifestsPayload, PlanPayload, ProofPayload,
+    SecurityPayload, SourcesPayload, StylePayload,
 };
 
 /// A command result that can be serialized straight into the response.
@@ -48,7 +48,7 @@ pub fn write_response<W: std::io::Write>(
             id,
             &result.analyzed,
             Some(&result.candidates),
-            Some(&result.analyzed.snapshot),
+            Some((&result.analyzed.snapshot, &result.packages)),
         ),
         DispatchResult::Json(value) => {
             let line = shrike_protocol::encode_success_line(id, value);
@@ -62,7 +62,10 @@ fn write_snapshot_result<W: std::io::Write>(
     id: &str,
     analyzed: &Analyzed,
     candidates: Option<&[CandidateView]>,
-    dependency_input: Option<&shrike_graph::GraphSnapshot>,
+    dependency_input: Option<(
+        &shrike_graph::GraphSnapshot,
+        &[crate::manifests::PackageManifest],
+    )>,
 ) -> std::io::Result<()> {
     writer.write_all(b"{\"protocolVersion\":")?;
     serde_json::to_writer(&mut *writer, PROTOCOL_VERSION)?;
@@ -76,9 +79,11 @@ fn write_snapshot_result<W: std::io::Write>(
         writer.write_all(b",\"candidates\":")?;
         serde_json::to_writer(&mut *writer, candidates)?;
     }
-    if let Some(snapshot) = dependency_input {
+    if let Some((snapshot, packages)) = dependency_input {
+        let mut input = DependencyInput::from(snapshot);
+        input.packages = packages;
         writer.write_all(b",\"dependencyInput\":")?;
-        serde_json::to_writer(&mut *writer, &DependencyInput::from(snapshot))?;
+        serde_json::to_writer(&mut *writer, &input)?;
     }
     writer.write_all(b"},\"error\":null}\n")
 }
@@ -100,6 +105,9 @@ struct DependencyInput<'a> {
     entries: Vec<DependencyEntry<'a>>,
     module_keys: Vec<&'a str>,
     live_modules: Vec<&'a str>,
+    /// Parsed workspace manifests, so the host does not walk the repository
+    /// again for dependency analysis.
+    packages: &'a [crate::manifests::PackageManifest],
     diagnostics: &'a [Diagnostic],
     candidate_count: usize,
     unused_file_count: usize,
@@ -195,6 +203,7 @@ impl<'a> From<&'a shrike_graph::GraphSnapshot> for DependencyInput<'a> {
                 .collect(),
             module_keys,
             live_modules,
+            packages: &[],
             diagnostics: &snapshot.diagnostics,
             candidate_count: snapshot.candidates.len(),
             unused_file_count: snapshot.unused_files.len(),
@@ -211,6 +220,7 @@ pub struct AnalyzeResult {
 pub struct ScanResult {
     analyzed: Analyzed,
     candidates: Vec<CandidateView>,
+    packages: Vec<crate::manifests::PackageManifest>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -256,6 +266,9 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
         "ping" | "version" => Ok(DispatchResult::Json(
             json!({"version": TOOL_VERSION, "protocolVersion": PROTOCOL_VERSION}),
         )),
+        // A session control request: the transport loop stops after writing
+        // this response. One-shot callers may ignore it.
+        "shutdown" => Ok(DispatchResult::Json(json!({"shutdown": true}))),
         "analyze" => {
             let payload: AnalyzePayload = parse(&request.payload)?;
             let analyzed = analyze_payload(&payload)?;
@@ -287,9 +300,11 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                     })
                 })
                 .collect();
+            let packages = crate::manifests::discover(Path::new(&payload.root))?;
             Ok(DispatchResult::Scan(ScanResult {
                 analyzed,
                 candidates,
+                packages,
             }))
         }
         "delta" => {
@@ -328,6 +343,11 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                 &payload.paths,
             )?;
             Ok(DispatchResult::Json(json!({ "sources": sources })))
+        }
+        "manifests" => {
+            let payload: ManifestsPayload = parse(&request.payload)?;
+            let packages = crate::manifests::discover(Path::new(&payload.root))?;
+            Ok(DispatchResult::Json(json!({ "packages": packages })))
         }
         "plan" => {
             let payload: PlanPayload = parse(&request.payload)?;
@@ -492,6 +512,8 @@ mod command_contract_tests {
         "security",
         "guard",
         "sources",
+        "manifests",
+        "shutdown",
     ];
 
     fn request(command: &str) -> Request {

@@ -417,6 +417,32 @@ mod tests {
     }
 
     #[test]
+    fn a_session_reuses_summaries_after_the_disk_cache_is_removed() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        write(&root, "package.json", r#"{"name":"session-app"}"#);
+        write(&root, "src/a.ts", "export const a = 1;\n");
+        write(
+            &root,
+            "src/page.ts",
+            "import { a } from \"./a\";\nexport const page = a;\n",
+        );
+        let files = shrike_graph::discover_files(&root, &EngineConfig::default());
+        let cold = analyze_payload(&payload(&root, &cache)).expect("cold analysis");
+        assert_eq!(cold.stats.summary_misses, files.len());
+
+        // A persistent engine serves the next command from memory even when a
+        // separate process removed every on-disk shard.
+        fs::remove_dir_all(&cache).expect("remove cache");
+        let warm = analyze_payload(&payload(&root, &cache)).expect("session analysis");
+        assert!(!warm.stats.snapshot_hit);
+        assert_eq!(warm.stats.summary_hits, files.len());
+        assert_eq!(warm.stats.summary_misses, 0);
+        assert_eq!(warm.snapshot_json, cold.snapshot_json);
+    }
+
+    #[test]
     fn renamed_file_reuses_summary_and_relocates_paths() {
         let temp = tempdir().expect("tempdir");
         let root = temp.path().join("repo");

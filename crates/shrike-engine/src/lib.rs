@@ -7,6 +7,7 @@ mod cleanup;
 mod dispatch;
 mod git;
 mod inputs;
+mod manifests;
 mod optin;
 mod payloads;
 

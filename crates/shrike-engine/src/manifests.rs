@@ -1,0 +1,137 @@
+//! Workspace package discovery for the host's dependency analysis.
+//!
+//! The host used to walk the repository in JavaScript and read every
+//! `package.json` itself. That duplicated the engine's traversal rules and
+//! reread manifests for every command. This bounded walk returns the parsed
+//! manifests once, with the same ignore rules the source discovery uses;
+//! dependency declarations, scripts, and `bin` names still stay host-side.
+
+use std::path::Path;
+
+use serde::Serialize;
+use serde_json::Value;
+use shrike_core::ShrikeResult;
+
+const MAX_DEPTH: usize = 3;
+
+const IGNORED_DIRECTORIES: &[&str] = &[
+    "node_modules",
+    ".git",
+    ".next",
+    ".shrike",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    ".turbo",
+    ".vercel",
+    "vendor",
+];
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PackageManifest {
+    /// Repository-relative directory, `""` for the root package.
+    directory: String,
+    json: Value,
+}
+
+/// Discover package manifests under `root`, sorted by directory.
+pub(crate) fn discover(root: &Path) -> ShrikeResult<Vec<PackageManifest>> {
+    let mut manifests = Vec::new();
+    collect(root, "", 0, &mut manifests)?;
+    manifests.sort_by(|left, right| left.directory.cmp(&right.directory));
+    Ok(manifests)
+}
+
+fn collect(
+    root: &Path,
+    directory: &str,
+    depth: usize,
+    manifests: &mut Vec<PackageManifest>,
+) -> ShrikeResult<()> {
+    let current = if directory.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(directory)
+    };
+    if let Some(json) = read_manifest(&current.join("package.json")) {
+        manifests.push(PackageManifest {
+            directory: directory.to_string(),
+            json,
+        });
+    }
+    if depth >= MAX_DEPTH {
+        return Ok(());
+    }
+    // Directory order is normalized before the caller sees it. Reading is
+    // nested up to the same depth as the host's previous walk.
+    let entries = match std::fs::read_dir(&current) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(()),
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with('.') || IGNORED_DIRECTORIES.contains(&name) {
+            continue;
+        }
+        let child = if directory.is_empty() {
+            name.to_string()
+        } else {
+            format!("{directory}/{name}")
+        };
+        collect(root, &child, depth + 1, manifests)?;
+    }
+    Ok(())
+}
+
+fn read_manifest(path: &Path) -> Option<Value> {
+    let bytes = std::fs::read(path).ok()?;
+    let parsed: Value = serde_json::from_slice(&bytes).ok()?;
+    parsed.is_object().then_some(parsed)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::discover;
+
+    fn write(root: &std::path::Path, path: &str, source: &str) {
+        let full = root.join(path);
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent).expect("create parents");
+        }
+        fs::write(full, source).expect("write fixture");
+    }
+
+    #[test]
+    fn discovers_bounded_sorted_manifests_and_skips_ignored_directories() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path();
+        write(root, "package.json", r#"{"name":"root"}"#);
+        write(root, "packages/ui/package.json", r#"{"name":"ui"}"#);
+        write(root, "apps/web/package.json", r#"{"name":"web"}"#);
+        write(root, "node_modules/dep/package.json", r#"{"name":"dep"}"#);
+        write(root, "packages/ui/dist/package.json", r#"{"name":"dist"}"#);
+        write(root, "packages/broken/package.json", "not json");
+
+        let manifests = discover(root).expect("discover");
+        let directories: Vec<&str> = manifests
+            .iter()
+            .map(|manifest| manifest.directory.as_str())
+            .collect();
+        assert_eq!(directories, ["", "apps/web", "packages/ui"]);
+    }
+}

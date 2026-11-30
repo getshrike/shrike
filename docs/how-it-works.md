@@ -386,13 +386,23 @@ The snapshot cache key hashes the analysis version, snapshot schema, tool and
 protocol versions, config, resolver, and file hashes. **Any change to analysis output must bump `ANALYSIS_VERSION` in
 `crates/shrike-engine/src/cache.rs`**, otherwise a stale snapshot can survive.
 
-The engine reads newline-delimited JSON in a loop and exits on stdin EOF. The
-CLI keeps one engine process for the whole invocation and serializes requests
-on it, so a report that analyzes a base and head and then asks for a delta,
-guard, and cleanup starts the engine once. Request ids match
+The engine reads newline-delimited JSON in a loop and exits on stdin EOF.
+`shrike-engine serve` selects that loop explicitly; no argument keeps the same
+loop for one-shot callers, and a `shutdown` request ends it after its response.
+The CLI keeps one engine process for the whole invocation and serializes
+requests on it, so a report that analyzes a base and head and then asks for a
+delta, guard, and cleanup starts the engine once. Request ids match
 `^req_[A-Za-z0-9_-]{1,64}$`. If the process crashes or times out, the pending
 request fails closed and the next request starts a fresh process; stdout
 carries protocol frames only and diagnostics stay on stderr.
+
+A persistent session also keeps parsed file summaries in memory, keyed by the
+cache directory and the same content-addressed shard key as the postcard
+cache. Consecutive commands for one checkout therefore skip both parsing and
+shard reads. Workspace manifests come from the engine's bounded `manifests`
+walk, so the host does not repeat the directory traversal. The LSP server holds
+one warm engine session and re-runs `scan` plus `cleanup` on debounced edits
+instead of spawning a new CLI process.
 
 Whole-snapshot entries are backed by a content-addressed per-file summary
 cache under `.shrike/cache/v<ANALYSIS_VERSION>/summaries/<xx>/<hash>.pc`.
