@@ -79,9 +79,9 @@ const faqSchema = {
     <div class="grid gap-10 lg:grid-cols-[180px_1fr] lg:gap-8">
       <div class="hidden lg:block">
         <p
-          class="sticky top-[96px] font-mono text-[10px] tracking-[0.18em] text-[#787C85]"
+          class="sticky top-[96px] font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#787C85]"
         >
-          DEAD CODE
+          Dead code
         </p>
       </div>
 
@@ -89,9 +89,9 @@ const faqSchema = {
         class="min-w-0 border-t border-neutral-200 pt-10 lg:border-t-0 lg:border-l lg:border-neutral-200 lg:pt-0 lg:pl-8"
       >
         <p
-          class="font-mono text-[10px] tracking-[0.18em] text-[#787C85] lg:hidden"
+          class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#787C85] lg:hidden"
         >
-          DEAD CODE
+          Dead code
         </p>
 
         <h2
@@ -239,7 +239,7 @@ const faqSchema = {
           >
             {
               faqs.map((faq) => (
-                <details class="faq-item group py-5">
+                <details class="faq-item group py-5" data-faq-item>
                   <summary class="flex cursor-pointer list-none items-start justify-between gap-6 text-[17px] leading-[1.45] font-medium text-[#252525] [&::-webkit-details-marker]:hidden">
                     {faq.question}
                     <span
@@ -249,9 +249,11 @@ const faqSchema = {
                       +
                     </span>
                   </summary>
-                  <p class="mt-3 max-w-[640px] text-[16px] leading-[1.65] text-[#52525B]">
-                    {faq.answer}
-                  </p>
+                  <div class="faq-answer" data-faq-answer>
+                    <p class="mt-3 max-w-[640px] text-[16px] leading-[1.65] text-[#52525B]">
+                      {faq.answer}
+                    </p>
+                  </div>
                 </details>
               ))
             }
@@ -261,6 +263,60 @@ const faqSchema = {
     </div>
   </div>
 
+  <script>
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    for (const item of document.querySelectorAll<HTMLDetailsElement>("[data-faq-item]")) {
+      const answer = item.querySelector<HTMLElement>("[data-faq-answer]");
+      const summary = item.querySelector<HTMLElement>("summary");
+      if (!answer || !summary) continue;
+
+      let isOpen = item.open;
+      let animation: Animation | null = null;
+
+      const animateTo = (from: number, to: number, onDone?: () => void) => {
+        animation?.cancel();
+        if (reduceMotion.matches) {
+          onDone?.();
+          return;
+        }
+        answer.style.height = `${from}px`;
+        animation = answer.animate(
+          [
+            { height: `${from}px`, opacity: from === 0 ? 0 : 1 },
+            { height: `${to}px`, opacity: to === 0 ? 0 : 1 },
+          ],
+          {
+            duration: 260,
+            easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+            fill: "both",
+          },
+        );
+        void animation.finished
+          .then(() => {
+            answer.style.height = "";
+            animation?.cancel();
+            onDone?.();
+          })
+          .catch(() => {});
+      };
+
+      summary.addEventListener("click", (event) => {
+        if (reduceMotion.matches) return;
+        event.preventDefault();
+        isOpen = !isOpen;
+        if (isOpen) {
+          item.open = true;
+          animateTo(0, answer.scrollHeight);
+        } else {
+          animateTo(answer.scrollHeight, 0, () => {
+            item.open = false;
+          });
+        }
+      });
+    }
+  </script>
+
   <script
     type="application/ld+json"
     is:inline
@@ -269,6 +325,10 @@ const faqSchema = {
 </section>
 
 <style>
+  .faq-answer {
+    overflow: hidden;
+  }
+
   .faq-item[open] .faq-icon {
     transform: rotate(45deg);
   }

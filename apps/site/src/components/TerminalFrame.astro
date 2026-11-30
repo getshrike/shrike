@@ -1,0 +1,91 @@
+---
+interface Props {
+  variant: "hero" | "preview";
+  label: string;
+  command: string;
+  id?: string;
+}
+
+const { variant, label, command, id } = Astro.props;
+const hero = variant === "hero";
+
+const outer = hero
+  ? "absolute inset-0 flex p-3 sm:p-6 lg:p-9 xl:p-12 xl:pb-8"
+  : "absolute inset-0 flex p-3 sm:p-5 lg:p-8";
+const chrome = hero
+  ? "relative flex h-10 shrink-0 items-center justify-center border-b border-white/[0.07] sm:h-11"
+  : "relative flex h-9 shrink-0 items-center justify-center border-b border-white/[0.07] sm:h-10";
+const dots = hero
+  ? "absolute top-1/2 left-3 flex -translate-y-1/2 items-center gap-1.5 sm:left-4 sm:gap-2 xl:left-5 xl:gap-2.5"
+  : "absolute top-1/2 left-3 flex -translate-y-1/2 items-center gap-1.5 sm:left-4";
+const sizeText = hero
+  ? "font-sans text-[11px] font-medium text-white/50 sm:text-[13px] lg:text-[14px] xl:text-[16px]"
+  : "font-sans text-[10px] font-medium text-white/50 sm:text-[11px]";
+const tabRow = hero
+  ? "flex h-[38px] shrink-0 border-b border-white/[0.07]"
+  : "flex h-8 shrink-0 border-b border-white/[0.07] sm:h-9";
+const tabText = hero
+  ? "font-sans text-[12px] font-medium text-[#EDEDED] sm:text-[14px] lg:text-[15px] xl:text-[17px]"
+  : "font-sans text-[11px] font-medium text-[#EDEDED] sm:text-[12px]";
+const plusBox = hero
+  ? "flex w-9 shrink-0 items-center justify-center border-l border-white/[0.07] text-white/40 sm:w-10"
+  : "flex w-8 shrink-0 items-center justify-center border-l border-white/[0.07] text-white/40";
+const topFade = hero
+  ? "pointer-events-none absolute inset-x-0 top-0 h-6 bg-gradient-to-b from-[#0A0A0A] to-transparent"
+  : "pointer-events-none absolute inset-x-0 top-0 h-5 bg-gradient-to-b from-[#0A0A0A] to-transparent";
+const bottomFade = hero
+  ? "pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#0A0A0A] to-transparent"
+  : "pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-[#0A0A0A] to-transparent";
+---
+
+<div class={outer}>
+  <div
+    class="relative flex h-full w-full flex-col overflow-hidden rounded-lg border border-white/10 bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.45)] sm:rounded-xl"
+    data-variant={variant}
+    {...hero ? { "data-terminal": "" } : { "data-feature-terminal": id, "data-terminal-initial": command, "aria-hidden": "true" }}
+  >
+    <div class={chrome}>
+      <div class={dots}>
+        <span class="terminal-dot"></span>
+        <span class="terminal-dot"></span>
+        <span class="terminal-dot"></span>
+      </div>
+      <span class={sizeText} data-terminal-size>{label}</span>
+    </div>
+
+    <div class={tabRow}>
+      <div class="relative flex flex-1 items-center justify-center overflow-hidden">
+        <span class={tabText} data-terminal-tab>~</span>
+      </div>
+      <div class={plusBox}>
+        <svg
+          width={hero ? 20 : 16}
+          height={hero ? 20 : 16}
+          viewBox="0 0 24 24"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+        >
+          <path
+            fill-rule="evenodd"
+            clip-rule="evenodd"
+            d="M13 6C13 5.448 12.552 5 12 5C11.448 5 11 5.448 11 6V11H6C5.448 11 5 11.448 5 12C5 12.552 5.448 13 6 13H11V18C11 18.552 11.448 19 12 19C12.552 19 13 18.552 13 18V13H18C18.552 13 19 12.552 19 12C19 11.448 18.552 11 18 11H13V6Z"
+            fill="currentColor"></path>
+        </svg>
+      </div>
+    </div>
+
+    <div class="relative min-h-0 flex-1">
+      <div class="terminal-screen" data-terminal-screen>
+        <div class="terminal-line">
+          <span class="terminal-dim">$ </span><span>{command}</span><span
+            class="terminal-cursor"></span
+          >
+        </div>
+      </div>
+      <div class={topFade}></div>
+      <div class={bottomFade}></div>
+    </div>
+  </div>
+</div>
+

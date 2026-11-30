@@ -60,7 +60,7 @@ body {
 }
 
 /*
- * Hero blur reveal, mirrored from the reference implementation:
+ * Hero blur reveal:
  * each word blurs and rises in sequence, then the supporting blocks follow.
  */
 @keyframes hero-blur-in {
@@ -146,8 +146,8 @@ body {
 }
 
 /*
- * Terminal preview. The chrome follows the react.doctor terminal; the
- * backdrop is Polar's landing texture behind a dark, inset surface.
+ * Terminal preview. The chrome and textured backdrop frame a dark, inset
+ * surface.
  */
 .terminal-dot {
   width: 10px;

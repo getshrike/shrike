@@ -7,10 +7,11 @@ import Hero from "../components/Hero.astro";
 import SiteFooter from "../components/SiteFooter.astro";
 import SiteHeader from "../components/SiteHeader.astro";
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { TAGLINE } from "../consts";
 ---
 
 <BaseLayout
-  title="Shrike: Delete dead code with proof"
+  title={`Shrike: ${TAGLINE}`}
   description="Shrike is an open-source CLI that finds dead code left by PRs and AI agents, deletes it in verified batches, and leaves a receipt. It runs locally."
 >
   <AnnouncementBar />

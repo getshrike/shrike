@@ -1,23 +1,23 @@
 ---
 interface Props {
   shape: "square" | "circle" | "triangle";
-  delay?: number;
+  seed: number;
 }
 
-const { shape, delay = 0 } = Astro.props;
+const { shape, seed } = Astro.props;
 
 // One shader, three mappings. The seed shifts the FBM field so the cards do
 // not read as copies of the same frame.
 const variantByShape = { square: 0, circle: 1, triangle: 2 } as const;
 const seedByShape = { square: 0, circle: 3.7, triangle: 7.9 } as const;
 const variant = variantByShape[shape];
-const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
+const orbSeed = (seedByShape[shape] + seed * 0.9).toFixed(2);
 ---
 
 <div
   class:list={["how-orb", `how-orb--${shape}`]}
   data-how-orb
-  data-how-orb-seed={seed}
+  data-how-orb-seed={orbSeed}
   data-how-orb-variant={variant}
   aria-hidden="true"
 >
@@ -36,11 +36,10 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
    * keeps flowing when the pointer is still. Lighting comes from the dye's
    * own luminance gradient, so highlights follow the moving liquid.
    *
-   * The original ElevenLabs reference samples a static gradient through
-   * animated FBM UVs. That mapping is preserved as the dye source: the
-   * square uses a planar chrome shear, the circle the sphere warp, and the
-   * triangle a prism fan. A 1024px source texture, mipmaps, and a DPR-aware
-   * canvas keep the silver smooth at display size.
+   * A static silver gradient sampled through animated FBM UVs supplies the
+   * dye source. The square uses a planar chrome shear, the circle a sphere
+   * warp, and the triangle a prism fan. A 1024px source texture, mipmaps, and
+   * a DPR-aware canvas keep the silver smooth at display size.
    */
   const VERTEX_SHADER = `
     attribute vec2 aPos;
@@ -114,7 +113,7 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
         flow = seconds * 1.65;
         amplitude = 0.58;
       } else if (uVariant < 1.5) {
-        // Circle: the reference's sphere warp.
+        // Circle: spherical projection.
         vec2 centered = (uv - 0.5) * 2.0;
         float depth = sqrt(1.0 - clamp(dot(centered, centered), 0.0, 1.0));
         depth = pow(depth, 1.1);
@@ -132,7 +131,7 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
         detailAmount = 0.05;
       }
 
-      // Reference recipe: fbmScale 3.25, fbmPower 2.75, fbmAmplitude 0.65.
+      // FBM settings: scale 3.25, power 2.75, amplitude 0.65.
       vec2 field = base * scale + uSeed;
       vec2 q = vec2(fbm(field), fbm(field + vec2(1.0)));
       vec2 r = vec2(
@@ -148,7 +147,7 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
       displacement = mix(displacement, 0.0, clamp(length(q), 0.0, 1.0));
       displacement = mix(displacement, 1.0, clamp(length(r.x), 0.0, 1.0));
 
-      // Fine wobble, standing in for the reference's simplex noise layer.
+      // Fine-scale wobble adds subtle distortion.
       vec2 wobble = vec2(
         noise(uv * 1.6 + vec2(0.12 * seconds, 0.0)),
         noise(uv * 1.6 + vec2(31.0, 0.18 * seconds))
@@ -529,6 +528,7 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
     splatStrength: number;
     accumulator: number;
     idle: number;
+    lastPattern: number;
   };
 
   type Orb = {
@@ -1169,6 +1169,7 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
       splatStrength: 0,
       accumulator: 0,
       idle: 0,
+      lastPattern: 0,
     };
   };
 
@@ -1187,6 +1188,7 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
     gl.bindTexture(gl.TEXTURE_2D, orb.texture);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    fluid.lastPattern = performance.now();
   };
 
   const fillDye = (orb: Orb, seconds: number) => {
@@ -1457,17 +1459,16 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
   };
 
   const createOrb = (canvas: HTMLCanvasElement): Orb | null => {
-    const gl2 = canvas.getContext("webgl2", {
+    const options: WebGLContextAttributes = {
       alpha: true,
       antialias: false,
+      depth: false,
+      stencil: false,
       powerPreference: "high-performance",
-    });
+    };
+    const gl2 = canvas.getContext("webgl2", options);
     const gl = (gl2 ??
-      canvas.getContext("webgl", {
-        alpha: true,
-        antialias: false,
-        powerPreference: "high-performance",
-      })) as WebGLRenderingContext | null;
+      canvas.getContext("webgl", options)) as WebGLRenderingContext | null;
     if (!gl) return null;
 
     const program = link(gl, VERTEX_SHADER, PATTERN_FRAGMENT_SHADER);
@@ -1580,7 +1581,15 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
 
       const seconds = orb.seed + (now - orb.start) / 1000;
       if (orb.fluid) {
-        renderPattern(orb, seconds);
+        // The source pattern drifts slowly and is blended into the dye at
+        // 0.15% per frame, so refreshing it at 10 Hz while the liquid, grain,
+        // and tilt still run every frame is visually the same flow for a
+        // third of the fragment work. Keep full rate while the pointer is in.
+        const patternInterval =
+          orb.pointerInside || orb.hoverTarget > 0 ? 0 : 1000 / 10;
+        if (now - orb.fluid.lastPattern >= patternInterval) {
+          renderPattern(orb, seconds);
+        }
         // Fixed-step substepping keeps the liquid moving at real time even
         // when the page drops frames; a single clamped step would make the
         // stir sluggish on slow devices.
@@ -1617,22 +1626,14 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
     if (initialized) return;
     initialized = true;
 
-    for (const canvas of document.querySelectorAll<HTMLCanvasElement>(
-      "[data-how-orb-canvas]",
-    )) {
-      const orb = createOrb(canvas);
-      if (!orb) {
-        canvas.remove();
-        continue;
-      }
+    const pending = Array.from(
+      document.querySelectorAll<HTMLCanvasElement>("[data-how-orb-canvas]"),
+    );
 
-      drawInitial(orb, orb.seed);
-      orbs.push(orb);
-    }
-
-    for (const orb of orbs) {
+    const attachInteractions = (orb: Orb) => {
       const wrapper = orb.canvas.closest<HTMLElement>("[data-how-orb]");
-      if (!wrapper) continue;
+      if (!wrapper) return;
+      if (!wrapper) return;
 
       const updatePointer = (event: PointerEvent) => {
         const rect = wrapper.getBoundingClientRect();
@@ -1704,8 +1705,9 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
         orb.pointerInside = false;
         orb.pointerReady = false;
       });
-    }
+    };
 
+    const finish = () => {
     const resetInteraction = () => {
       for (const orb of orbs) {
         orb.hoverTarget = 0;
@@ -1812,6 +1814,28 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
         if (wrapper) resizeObserver.observe(wrapper);
       }
     }
+    };
+
+    // One context and source texture per frame, not three in a single task.
+    // The static fallback keeps each card painted while the others initialize.
+    const createNext = () => {
+      const canvas = pending.shift();
+      if (!canvas) {
+        finish();
+        return;
+      }
+      const orb = createOrb(canvas);
+      if (!orb) {
+        canvas.remove();
+      } else {
+        drawInitial(orb, orb.seed);
+        orbs.push(orb);
+        attachInteractions(orb);
+      }
+      window.requestAnimationFrame(createNext);
+    };
+
+    createNext();
   };
 
   const canvases = Array.from(
@@ -1843,10 +1867,9 @@ const seed = (seedByShape[shape] + (delay / 900) * 0.9).toFixed(2);
 
 <style>
   /*
-   * ElevenLabs-style orbs: a silver gradient sampled through animated FBM
-   * displacement, a soft sheen, and a fine grain. The circle keeps the
-   * reference's sphere warp; the square and triangle use their own mappings so
-   * the texture fills the shape instead of reading as a clipped circle.
+   * Silver orbs use a gradient sampled through animated FBM displacement, a
+   * soft sheen, and fine grain. The circle uses a sphere warp; the square and
+   * triangle use their own mappings so the texture fills each shape.
    */
   .how-orb {
     position: relative;
