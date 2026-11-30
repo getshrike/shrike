@@ -333,23 +333,20 @@ fn eval_path(bindings: &Bindings, expression: &Expression<'_>) -> Option<String>
 }
 
 fn eval_call(bindings: &Bindings, call: &CallExpression<'_>) -> Option<String> {
-    if let Expression::StaticMemberExpression(member) = &call.callee {
-        if let Expression::Identifier(object) = &member.object {
-            if object.name == "require" && member.property.name == "resolve" {
-                let argument = call.arguments.first()?.as_expression()?;
-                return eval_path(bindings, argument);
-            }
-            if bindings.path_objects.contains(object.name.as_str())
-                && matches!(member.property.name.as_str(), "resolve" | "join")
-            {
-                return eval_path_call(bindings, call);
-            }
-            if object.name == "process"
-                && member.property.name == "cwd"
-                && call.arguments.is_empty()
-            {
-                return Some(String::new());
-            }
+    if let Expression::StaticMemberExpression(member) = &call.callee
+        && let Expression::Identifier(object) = &member.object
+    {
+        if object.name == "require" && member.property.name == "resolve" {
+            let argument = call.arguments.first()?.as_expression()?;
+            return eval_path(bindings, argument);
+        }
+        if bindings.path_objects.contains(object.name.as_str())
+            && matches!(member.property.name.as_str(), "resolve" | "join")
+        {
+            return eval_path_call(bindings, call);
+        }
+        if object.name == "process" && member.property.name == "cwd" && call.arguments.is_empty() {
+            return Some(String::new());
         }
     }
     if let Expression::Identifier(callee) = &call.callee

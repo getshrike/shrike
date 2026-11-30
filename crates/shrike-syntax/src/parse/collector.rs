@@ -360,33 +360,33 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
                     binding: None,
                 });
             }
-        } else if let Expression::Identifier(callee) = &it.callee {
-            if callee.name == "require" && !self.handled_dynamic_spans.contains(&it.span) {
-                if let Some(argument) = it.arguments.first() {
-                    self.dynamic.push(DynamicRecord {
-                        kind: DynamicKind::Require,
-                        specifier: argument_specifier(argument),
-                        span: Span::default(),
-                        imported: None,
-                        binding: None,
-                    });
-                }
-            }
+        } else if let Expression::Identifier(callee) = &it.callee
+            && callee.name == "require"
+            && !self.handled_dynamic_spans.contains(&it.span)
+            && let Some(argument) = it.arguments.first()
+        {
+            self.dynamic.push(DynamicRecord {
+                kind: DynamicKind::Require,
+                specifier: argument_specifier(argument),
+                span: Span::default(),
+                imported: None,
+                binding: None,
+            });
         }
         walk_call_expression(self, it);
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
-        if worker_constructor(&it.callee) {
-            if let Some(argument) = it.arguments.first().and_then(|arg| arg.as_expression()) {
-                self.dynamic.push(DynamicRecord {
-                    kind: DynamicKind::Worker,
-                    specifier: worker_specifier(argument),
-                    span: Span::default(),
-                    imported: None,
-                    binding: None,
-                });
-            }
+        if worker_constructor(&it.callee)
+            && let Some(argument) = it.arguments.first().and_then(|arg| arg.as_expression())
+        {
+            self.dynamic.push(DynamicRecord {
+                kind: DynamicKind::Worker,
+                specifier: worker_specifier(argument),
+                span: Span::default(),
+                imported: None,
+                binding: None,
+            });
         }
         walk_new_expression(self, it);
     }
@@ -772,23 +772,23 @@ impl<'a> Visit<'a> for ThenCallbackUses<'_> {
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-        if let Expression::Identifier(object) = &it.object {
-            if object.name == self.parameter {
-                self.names.push(it.property.name.to_string());
-                return;
-            }
+        if let Expression::Identifier(object) = &it.object
+            && object.name == self.parameter
+        {
+            self.names.push(it.property.name.to_string());
+            return;
         }
         walk_static_member_expression(self, it);
     }
 
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
-        if let Expression::Identifier(object) = &it.object {
-            if object.name == self.parameter {
-                self.widened = true;
-                // The key expression can contain other references.
-                self.visit_expression(&it.expression);
-                return;
-            }
+        if let Expression::Identifier(object) = &it.object
+            && object.name == self.parameter
+        {
+            self.widened = true;
+            // The key expression can contain other references.
+            self.visit_expression(&it.expression);
+            return;
         }
         walk_computed_member_expression(self, it);
     }

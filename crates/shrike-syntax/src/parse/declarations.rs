@@ -31,19 +31,18 @@ pub(super) fn function_implementation_spans(program: &Program<'_>) -> BTreeSet<(
                 }
             }
             Statement::ExportNamedDeclaration(export) => {
-                if let Some(Declaration::FunctionDeclaration(function)) = &export.declaration {
-                    if function.body.is_some() {
-                        spans.insert((export.span.start, export.span.end));
-                    }
+                if let Some(Declaration::FunctionDeclaration(function)) = &export.declaration
+                    && function.body.is_some()
+                {
+                    spans.insert((export.span.start, export.span.end));
                 }
             }
             Statement::ExportDefaultDeclaration(export) => {
                 if let ExportDefaultDeclarationKind::FunctionDeclaration(function) =
                     &export.declaration
+                    && function.body.is_some()
                 {
-                    if function.body.is_some() {
-                        spans.insert((export.span.start, export.span.end));
-                    }
+                    spans.insert((export.span.start, export.span.end));
                 }
             }
             _ => {}

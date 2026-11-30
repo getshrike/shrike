@@ -59,12 +59,12 @@ impl<'a> Builder<'a> {
                     }
                 }
                 "module" => {
-                    if let Some(file) = self.files.iter().find(|file| file.path == unknown.file) {
-                        if let Some(exports) = self.exports.get(&file.path) {
-                            for key in exports.values() {
-                                if live.insert(key.clone()) {
-                                    queue.push_back(key.as_str());
-                                }
+                    if let Some(file) = self.files.iter().find(|file| file.path == unknown.file)
+                        && let Some(exports) = self.exports.get(&file.path)
+                    {
+                        for key in exports.values() {
+                            if live.insert(key.clone()) {
+                                queue.push_back(key.as_str());
                             }
                         }
                     }

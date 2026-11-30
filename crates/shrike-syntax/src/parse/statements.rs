@@ -94,16 +94,16 @@ pub(super) fn extract_statement(
                     scoping,
                 );
                 record.type_only = record.type_only || export.export_kind.is_type();
-                if let Declaration::TSModuleDeclaration(module) = declaration {
-                    if module.declare || module.kind == TSModuleDeclarationKind::Global {
-                        let name = match &module.id {
-                            TSModuleDeclarationName::Identifier(id) => id.name.to_string(),
-                            TSModuleDeclarationName::StringLiteral(literal) => {
-                                literal.value.to_string()
-                            }
-                        };
-                        summary.ambient_modules.push(name);
-                    }
+                if let Declaration::TSModuleDeclaration(module) = declaration
+                    && (module.declare || module.kind == TSModuleDeclarationKind::Global)
+                {
+                    let name = match &module.id {
+                        TSModuleDeclarationName::Identifier(id) => id.name.to_string(),
+                        TSModuleDeclarationName::StringLiteral(literal) => {
+                            literal.value.to_string()
+                        }
+                    };
+                    summary.ambient_modules.push(name);
                 }
                 summary.dynamic.extend(dynamic);
                 summary.unknown.extend(unknown);

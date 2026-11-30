@@ -867,18 +867,14 @@ pub(crate) fn route_helper_aliases(tokens: &[RouteToken]) -> BTreeMap<String, Ro
         }
         let mut position = index + 1;
         while position < cursor {
-            if let RouteToken::Ident(original) = &tokens[position] {
-                if original == "as" {
-                    if let Some(RouteToken::Ident(local)) = tokens.get(position + 1) {
-                        if let Some(RouteToken::Ident(imported)) =
-                            position.checked_sub(1).and_then(|at| tokens.get(at))
-                        {
-                            if let Some(helper) = route_helper(imported) {
-                                aliases.insert(local.clone(), helper);
-                            }
-                        }
-                    }
-                }
+            if let RouteToken::Ident(original) = &tokens[position]
+                && original == "as"
+                && let Some(RouteToken::Ident(local)) = tokens.get(position + 1)
+                && let Some(RouteToken::Ident(imported)) =
+                    position.checked_sub(1).and_then(|at| tokens.get(at))
+                && let Some(helper) = route_helper(imported)
+            {
+                aliases.insert(local.clone(), helper);
             }
             position += 1;
         }
@@ -945,20 +941,20 @@ pub(crate) fn react_router_route_targets(source: &str) -> BTreeSet<String> {
             index += 1;
             continue;
         };
-        if identifier == "file" && matches!(tokens.get(index + 1), Some(RouteToken::Punct(':'))) {
-            if let Some(RouteToken::Text(value)) = tokens.get(index + 2) {
-                targets.insert(value.clone());
-            }
+        if identifier == "file"
+            && matches!(tokens.get(index + 1), Some(RouteToken::Punct(':')))
+            && let Some(RouteToken::Text(value)) = tokens.get(index + 2)
+        {
+            targets.insert(value.clone());
         }
         let helper = route_helper(identifier).or_else(|| aliases.get(identifier).copied());
-        if let Some(helper) = helper {
-            if matches!(tokens.get(index + 1), Some(RouteToken::Punct('('))) {
-                if let Some(arguments) = route_call_arguments(&tokens, index + 1) {
-                    let position = usize::from(helper == RouteHelper::Route);
-                    if let Some(Some(value)) = arguments.get(position) {
-                        targets.insert(value.clone());
-                    }
-                }
+        if let Some(helper) = helper
+            && matches!(tokens.get(index + 1), Some(RouteToken::Punct('(')))
+            && let Some(arguments) = route_call_arguments(&tokens, index + 1)
+        {
+            let position = usize::from(helper == RouteHelper::Route);
+            if let Some(Some(value)) = arguments.get(position) {
+                targets.insert(value.clone());
             }
         }
         index += 1;

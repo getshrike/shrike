@@ -81,13 +81,13 @@ pub(super) fn next_segment_exports(
                     // Next.js checks only the first declarator for the
                     // special-export flags, even though it reads config values
                     // from every declarator.
-                    if let Some(declarator) = variable.declarations.first() {
-                        if let BindingPatternKind::BindingIdentifier(id) = &declarator.id.kind {
-                            record(
-                                id.name.to_string(),
-                                span_of(line_index, source, declarator.span),
-                            );
-                        }
+                    if let Some(declarator) = variable.declarations.first()
+                        && let BindingPatternKind::BindingIdentifier(id) = &declarator.id.kind
+                    {
+                        record(
+                            id.name.to_string(),
+                            span_of(line_index, source, declarator.span),
+                        );
                     }
                 }
                 _ => {}

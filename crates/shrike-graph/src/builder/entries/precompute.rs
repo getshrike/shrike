@@ -116,10 +116,10 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
             // Expo resolves local config plugins when it loads the app
             // config. They are entries even when nothing imports them.
             for specifier in expo_config_plugin_paths(&source) {
-                if let Some(target) = builder.resolver.resolve(&relative, &specifier).target {
-                    if analyzed.contains(target.as_str()) {
-                        expo_config_modules.insert(target);
-                    }
+                if let Some(target) = builder.resolver.resolve(&relative, &specifier).target
+                    && analyzed.contains(target.as_str())
+                {
+                    expo_config_modules.insert(target);
                 }
             }
             let Some(root) = expo_router_root(&source) else {
@@ -251,10 +251,10 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         };
         for specifier in next_config_references(&source) {
             let resolved = builder.resolver.resolve(&summary.path, &specifier);
-            if let Some(target) = resolved.target {
-                if analyzed.contains(target.as_str()) {
-                    next_config_modules.insert(target);
-                }
+            if let Some(target) = resolved.target
+                && analyzed.contains(target.as_str())
+            {
+                next_config_modules.insert(target);
             }
         }
     }
@@ -291,10 +291,10 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
                 format!("./{specifier}")
             };
             let resolved = builder.resolver.resolve(&importer, &specifier);
-            if let Some(target) = resolved.target {
-                if analyzed.contains(target.as_str()) {
-                    webpack_entry_modules.insert(target);
-                }
+            if let Some(target) = resolved.target
+                && analyzed.contains(target.as_str())
+            {
+                webpack_entry_modules.insert(target);
             }
         }
     }

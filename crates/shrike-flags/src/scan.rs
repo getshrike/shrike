@@ -516,10 +516,10 @@ fn scan_file(
             };
             let end = cursor + if value.is_some() { 4 } else { name.len() };
             let span = index.span(source, position as u32, end as u32);
-            if let Some(value) = value {
-                if line_prefix_is_whitespace(source, position) {
-                    local_literals.insert(name.clone(), (value, span));
-                }
+            if let Some(value) = value
+                && line_prefix_is_whitespace(source, position)
+            {
+                local_literals.insert(name.clone(), (value, span));
             }
             declarations.insert(name, (value, input.path.clone(), span));
         }

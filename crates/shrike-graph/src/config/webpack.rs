@@ -136,20 +136,20 @@ impl<'a> Visit<'a> for Bindings {
     }
 
     fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
-        if matches!(declaration.source.value.as_str(), "path" | "node:path") {
-            if let Some(specifiers) = &declaration.specifiers {
-                for specifier in specifiers {
-                    match specifier {
-                        ImportDeclarationSpecifier::ImportDefaultSpecifier(specifier) => {
-                            self.path_objects.insert(specifier.local.name.to_string());
-                        }
-                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(specifier) => {
-                            self.path_objects.insert(specifier.local.name.to_string());
-                        }
-                        ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
-                            if matches!(specifier.imported.name().as_str(), "resolve" | "join") {
-                                self.path_functions.insert(specifier.local.name.to_string());
-                            }
+        if matches!(declaration.source.value.as_str(), "path" | "node:path")
+            && let Some(specifiers) = &declaration.specifiers
+        {
+            for specifier in specifiers {
+                match specifier {
+                    ImportDeclarationSpecifier::ImportDefaultSpecifier(specifier) => {
+                        self.path_objects.insert(specifier.local.name.to_string());
+                    }
+                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(specifier) => {
+                        self.path_objects.insert(specifier.local.name.to_string());
+                    }
+                    ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
+                        if matches!(specifier.imported.name().as_str(), "resolve" | "join") {
+                            self.path_functions.insert(specifier.local.name.to_string());
                         }
                     }
                 }
@@ -320,19 +320,16 @@ fn eval_path(bindings: &Bindings, expression: &Expression<'_>) -> Option<PathVal
 }
 
 fn eval_call(bindings: &Bindings, call: &CallExpression<'_>) -> Option<PathValue> {
-    if let Expression::StaticMemberExpression(member) = &call.callee {
-        if let Expression::Identifier(object) = &member.object {
-            if bindings.path_objects.contains(object.name.as_str())
-                && matches!(member.property.name.as_str(), "resolve" | "join")
-            {
-                return eval_path_call(bindings, call);
-            }
-            if object.name == "process"
-                && member.property.name == "cwd"
-                && call.arguments.is_empty()
-            {
-                return Some(PathValue::PackageDir(String::new()));
-            }
+    if let Expression::StaticMemberExpression(member) = &call.callee
+        && let Expression::Identifier(object) = &member.object
+    {
+        if bindings.path_objects.contains(object.name.as_str())
+            && matches!(member.property.name.as_str(), "resolve" | "join")
+        {
+            return eval_path_call(bindings, call);
+        }
+        if object.name == "process" && member.property.name == "cwd" && call.arguments.is_empty() {
+            return Some(PathValue::PackageDir(String::new()));
         }
     }
     if let Expression::Identifier(callee) = &call.callee

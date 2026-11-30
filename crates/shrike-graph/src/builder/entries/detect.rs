@@ -487,10 +487,10 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             }
             // The root route alone may export `Layout`, the document shell
             // React Router wraps around the default component.
-            if router_root {
-                if let Some(key) = builder.resolve_export(path, "Layout", &mut BTreeSet::new()) {
-                    add(builder, key, "remix", "route-export", route.clone(), "both");
-                }
+            if router_root
+                && let Some(key) = builder.resolve_export(path, "Layout", &mut BTreeSet::new())
+            {
+                add(builder, key, "remix", "route-export", route.clone(), "both");
             }
         }
 

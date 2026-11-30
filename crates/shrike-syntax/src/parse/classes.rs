@@ -166,10 +166,10 @@ fn harvest_classes(
                 _ => {}
             },
             Statement::ExportDefaultDeclaration(export) => {
-                if let ExportDefaultDeclarationKind::ClassDeclaration(class) = &export.declaration {
-                    if let Some(record) = record_class(class, None, true, source, line_index) {
-                        classes.push(record);
-                    }
+                if let ExportDefaultDeclarationKind::ClassDeclaration(class) = &export.declaration
+                    && let Some(record) = record_class(class, None, true, source, line_index)
+                {
+                    classes.push(record);
                 }
             }
             Statement::VariableDeclaration(variable) => {
@@ -214,10 +214,10 @@ fn record_class(
     let internal_name = class.id.as_ref().map(|id| id.name.to_string());
     let name = binding_name.clone().or(internal_name.clone())?;
     let mut class_names = vec![name.clone()];
-    if let Some(internal) = internal_name {
-        if internal != name {
-            class_names.push(internal);
-        }
+    if let Some(internal) = internal_name
+        && internal != name
+    {
+        class_names.push(internal);
     }
 
     let (extends, extends_member, extends_opaque) = super_class(class.super_class.as_ref());
@@ -833,10 +833,9 @@ impl<'a> Visit<'a> for Usage<'_> {
         // `const { x } = instance` reads one member of the instance.
         if let (BindingPatternKind::ObjectPattern(_), Some(Expression::Identifier(identifier))) =
             (&declarator.id.kind, &declarator.init)
+            && self.binding_names.contains(identifier.name.as_str())
         {
-            if self.binding_names.contains(identifier.name.as_str()) {
-                self.mark_safe(identifier.name.as_str());
-            }
+            self.mark_safe(identifier.name.as_str());
         }
         let previous = self.new_safe;
         self.new_safe = true;
@@ -872,15 +871,15 @@ impl<'a> Visit<'a> for Usage<'_> {
         &mut self,
         member: &oxc_ast::ast::ComputedMemberExpression<'a>,
     ) {
-        if let Expression::Identifier(identifier) = &member.object {
-            if self.is_tracked(identifier.name.as_str()) {
-                if literal_member_name(&member.expression).is_some() {
-                    self.mark_safe(identifier.name.as_str());
-                } else if self.class_names.contains(identifier.name.as_str()) {
-                    self.opaque_classes.insert(identifier.name.to_string());
-                } else {
-                    self.escaped_bindings.insert(identifier.name.to_string());
-                }
+        if let Expression::Identifier(identifier) = &member.object
+            && self.is_tracked(identifier.name.as_str())
+        {
+            if literal_member_name(&member.expression).is_some() {
+                self.mark_safe(identifier.name.as_str());
+            } else if self.class_names.contains(identifier.name.as_str()) {
+                self.opaque_classes.insert(identifier.name.to_string());
+            } else {
+                self.escaped_bindings.insert(identifier.name.to_string());
             }
         }
         let previous = self.new_safe;

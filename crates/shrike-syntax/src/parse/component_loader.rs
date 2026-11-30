@@ -242,23 +242,23 @@ struct ComponentLoaderVisitor<'c> {
 
 impl<'a> Visit<'a> for ComponentLoaderVisitor<'_> {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if self.is_loader_call(it) {
-            if let Some(argument) = it.arguments.first() {
-                let mut imports = Vec::new();
-                collect_loader_imports(argument, &mut imports);
-                for import in imports {
-                    self.spans.push((import.span.start, import.span.end));
-                }
-                if let Some(expression) = argument.as_expression() {
-                    if let Expression::Identifier(identifier) = expression.get_inner_expression() {
-                        let name = identifier.name.as_str();
-                        if self.local_loaders.contains_key(name) && !self.is_shadowed(name) {
-                            *self
-                                .local_loader_credited
-                                .entry(name.to_string())
-                                .or_default() += 1;
-                        }
-                    }
+        if self.is_loader_call(it)
+            && let Some(argument) = it.arguments.first()
+        {
+            let mut imports = Vec::new();
+            collect_loader_imports(argument, &mut imports);
+            for import in imports {
+                self.spans.push((import.span.start, import.span.end));
+            }
+            if let Some(expression) = argument.as_expression()
+                && let Expression::Identifier(identifier) = expression.get_inner_expression()
+            {
+                let name = identifier.name.as_str();
+                if self.local_loaders.contains_key(name) && !self.is_shadowed(name) {
+                    *self
+                        .local_loader_credited
+                        .entry(name.to_string())
+                        .or_default() += 1;
                 }
             }
         }

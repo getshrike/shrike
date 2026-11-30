@@ -143,10 +143,10 @@ impl<'a> Builder<'a> {
         }
         // The root can have a package.json without a `name`, which the resolver
         // does not surface as a package but dependency checks still consult.
-        if !package_manifests.contains_key("") {
-            if let Some(manifest) = read_manifest("") {
-                package_manifests.insert(String::new(), Some(manifest));
-            }
+        if !package_manifests.contains_key("")
+            && let Some(manifest) = read_manifest("")
+        {
+            package_manifests.insert(String::new(), Some(manifest));
         }
         Self {
             config,
