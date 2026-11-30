@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -1163,6 +1164,54 @@ test("a --base delta reads the base commit without a worktree", { skip: !hasEngi
       existsSync(join(directory, ".shrike", "worktrees")),
       false,
       "the base commit was analyzed through a worktree",
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a --base delta reuses one engine process for every request", { skip: !hasEngine }, () => {
+  const directory = makeRepo("engine-reuse");
+  try {
+    write(
+      directory,
+      "package.json",
+      JSON.stringify({ name: "engine-reuse", private: true, main: "src/page.ts" }),
+    );
+    write(directory, "src/a.ts", "export function kept() {\n  return 1;\n}\n");
+    write(
+      directory,
+      "src/page.ts",
+      "import { kept } from \"./a\";\nexport default function Page() {\n  return kept();\n}\n",
+    );
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    write(directory, "src/page.ts", "export default function Page() {\n  return null;\n}\n");
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "head"]);
+
+    const log = join(directory, "engine-starts.log");
+    const wrapper = join(directory, "engine-wrapper");
+    writeFileSync(wrapper, `#!/usr/bin/env node
+require("node:fs").appendFileSync(${JSON.stringify(log)}, "start\\n");
+const result = require("node:child_process").spawnSync(
+  process.env.SHRIKE_REAL_ENGINE,
+  [],
+  { stdio: "inherit" },
+);
+process.exit(result.status === null ? 1 : result.status);
+`);
+    chmodSync(wrapper, 0o755);
+
+    const delta = run(directory, ["delta", "--base", "HEAD~1", "--allow-dirty", "--json"], {
+      SHRIKE_ENGINE: wrapper,
+      SHRIKE_REAL_ENGINE: engine,
+    });
+    assert.equal(delta.status, 1, delta.stderr);
+    assert.equal(
+      readFileSync(log, "utf8").trim().split("\n").length,
+      1,
+      `engine started more than once: ${delta.stderr}`,
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });

@@ -45,18 +45,18 @@ export function writeFakeEngine(
   const source = `#!/usr/bin/env node
 const config = ${payload};
 let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => { buffer += chunk; });
-process.stdin.on("end", async () => {
-  const lines = buffer.split(/\\r?\\n/).filter((line) => line.trim().length > 0);
-  if (lines.length === 0) process.exit(1);
-  const request = JSON.parse(lines[0]);
+let handled = false;
+let chain = Promise.resolve();
+async function respond(line) {
+  const request = JSON.parse(line);
   const canned = config.responses[request.command];
   const delay = canned && typeof canned.delayMs === "number" ? canned.delayMs : 0;
   if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  handled = true;
   if (canned && typeof canned.raw === "string") {
+    if (canned.raw.length === 0) process.exit(config.exitCode);
     process.stdout.write(canned.raw);
-    process.exit(config.exitCode);
+    return;
   }
   if (canned && canned.error) {
     process.stdout.write(JSON.stringify({
@@ -65,7 +65,7 @@ process.stdin.on("end", async () => {
       ok: false,
       error: canned.error,
     }) + "\\n");
-    process.exit(config.exitCode);
+    return;
   }
   if (!canned && config.defaultResult === undefined) {
     process.stdout.write(JSON.stringify({
@@ -74,7 +74,6 @@ process.stdin.on("end", async () => {
       ok: false,
       error: { code: "unknown_command", message: "no fake response for " + request.command, details: [] },
     }) + "\\n");
-    process.exit(config.exitCode);
     return;
   }
   const result = canned && "result" in canned ? canned.result : config.defaultResult;
@@ -85,7 +84,20 @@ process.stdin.on("end", async () => {
     ...(config.omitResult ? {} : { result }),
   };
   process.stdout.write(JSON.stringify(envelope) + "\\n");
-  process.exit(config.exitCode);
+}
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  for (;;) {
+    const newline = buffer.indexOf("\\n");
+    if (newline < 0) break;
+    const line = buffer.slice(0, newline).trim();
+    buffer = buffer.slice(newline + 1);
+    if (line.length > 0) chain = chain.then(() => respond(line));
+  }
+});
+process.stdin.on("end", () => {
+  chain.then(() => process.exit(handled ? config.exitCode : 1));
 });
 `;
   writeFileSync(path, source, "utf8");
