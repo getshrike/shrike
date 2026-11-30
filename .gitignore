@@ -25,3 +25,6 @@ coverage/
 fixtures/**/.shrike/
 .DS_Store
 *.log
+
+# Playwright CLI local captures
+.playwright-cli/
