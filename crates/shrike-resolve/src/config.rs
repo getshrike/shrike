@@ -6,119 +6,59 @@ use shrike_core::{EngineConfig, normalize_relative};
 use crate::path::{normalize_path, parent_dir};
 use crate::types::PackageInfo;
 
-pub(crate) fn load_tsconfig(
-    root: &Path,
-    relative: Option<&str>,
-) -> (Option<String>, Vec<(String, Vec<String>)>) {
-    let Some(relative) = relative else {
-        return (None, Vec::new());
-    };
-    let path = root.join(relative);
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return (None, Vec::new());
-    };
-    let stripped = strip_json_comments(&text);
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&stripped) else {
-        return (None, Vec::new());
-    };
-    let options = value.get("compilerOptions").cloned().unwrap_or_default();
-    let base_url = options
-        .get("baseUrl")
-        .and_then(serde_json::Value::as_str)
-        .map(|value| {
-            let config_dir = relative.rsplit_once('/').map_or("", |(dir, _)| dir);
-            normalize_relative(&format!("{config_dir}/{value}"))
-        });
-    let mut paths = Vec::new();
-    if let Some(map) = options.get("paths").and_then(serde_json::Value::as_object) {
-        let config_dir = relative.rsplit_once('/').map_or("", |(dir, _)| dir);
-        for (pattern, targets) in map {
-            let Some(targets) = targets.as_array() else {
+/// Read every `tsconfig*.json` under the repository root for the resolver
+/// hash. The contents are included so a cache key changes when a config's
+/// `paths`, `baseUrl`, or `extends` chain changes.
+pub(crate) fn discover_tsconfigs(root: &Path) -> Vec<(String, String)> {
+    fn walk(root: &Path, directory: &Path, depth: usize, output: &mut BTreeMap<String, String>) {
+        if depth > 8 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        let mut children = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if path.is_dir() {
+                if matches!(
+                    name.as_str(),
+                    "node_modules"
+                        | ".git"
+                        | ".next"
+                        | "dist"
+                        | "build"
+                        | "out"
+                        | "coverage"
+                        | ".shrike"
+                ) {
+                    continue;
+                }
+                children.push(path);
+                continue;
+            }
+            let is_tsconfig = name == "tsconfig.json"
+                || name == "jsconfig.json"
+                || (name.starts_with("tsconfig.") && name.ends_with(".json"));
+            if !is_tsconfig {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let replacements: Vec<String> = targets
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(|target| {
-                    if target.starts_with('.') {
-                        normalize_relative(&format!("{config_dir}/{target}"))
-                    } else {
-                        normalize_relative(target)
-                    }
-                })
-                .collect();
-            if !replacements.is_empty() {
-                paths.push((pattern.clone(), replacements));
+            if let Ok(relative) = path.strip_prefix(root) {
+                output.insert(normalize_path(relative), text);
             }
         }
-        // Longest literal prefix wins.
-        paths.sort_by(|a, b| shrike_core::cmp_longest_first(&a.0, &b.0));
+        for child in children {
+            walk(root, &child, depth + 1, output);
+        }
     }
-    (base_url, paths)
-}
 
-pub(crate) fn strip_json_comments(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    let mut in_string = false;
-    let mut escaped = false;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if in_string {
-            output.push(byte as char);
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-            index += 1;
-            continue;
-        }
-        if byte == b'"' {
-            in_string = true;
-            output.push('"');
-            index += 1;
-            continue;
-        }
-        if byte == b'/' && index + 1 < bytes.len() && bytes[index + 1] == b'/' {
-            while index < bytes.len() && bytes[index] != b'\n' {
-                index += 1;
-            }
-            continue;
-        }
-        if byte == b'/' && index + 1 < bytes.len() && bytes[index + 1] == b'*' {
-            index += 2;
-            while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
-                index += 1;
-            }
-            index = (index + 2).min(bytes.len());
-            continue;
-        }
-        output.push(byte as char);
-        index += 1;
-    }
-    // Remove trailing commas, which tsconfig permits but JSON does not.
-    let mut cleaned = String::with_capacity(output.len());
-    let chars: Vec<char> = output.chars().collect();
-    let mut index = 0;
-    while index < chars.len() {
-        if chars[index] == ',' {
-            let mut lookahead = index + 1;
-            while lookahead < chars.len() && chars[lookahead].is_whitespace() {
-                lookahead += 1;
-            }
-            if lookahead < chars.len() && (chars[lookahead] == '}' || chars[lookahead] == ']') {
-                index += 1;
-                continue;
-            }
-        }
-        cleaned.push(chars[index]);
-        index += 1;
-    }
-    cleaned
+    let mut configs = BTreeMap::new();
+    walk(root, root, 0, &mut configs);
+    configs.into_iter().collect()
 }
 
 pub(crate) fn load_workspaces(

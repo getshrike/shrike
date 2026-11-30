@@ -2,9 +2,12 @@
 //! Module resolution: relative paths, tsconfig `paths`/`baseUrl`, workspace
 //! packages, package entry points, framework aliases, and extension probing.
 //!
-//! Resolution is pure: it is given the repository root and the canonical file
-//! list, and never walks outside that list. Unknown bare specifiers are
-//! classified as external rather than guessed.
+//! `oxc_resolver` performs filesystem-backed resolution (nearest tsconfig
+//! discovery, `extends` chains, project references, package `exports` and
+//! `imports`, symlinks, extension aliases). Its result is accepted only when
+//! it names a file in the analyzed set, so output stays deterministic and
+//! repository-relative. Unknown bare specifiers are classified as external
+//! rather than guessed.
 
 mod config;
 mod path;

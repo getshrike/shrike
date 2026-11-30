@@ -434,6 +434,16 @@ mod tests {
     }
 
     #[test]
+    fn discovers_modern_module_files() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        write(root, "src/a.mts", "export const a = 1;\n");
+        write(root, "src/b.cts", "export const b = 2;\n");
+        let files = discover_files(root, &EngineConfig::default());
+        assert_eq!(files, vec!["src/a.mts", "src/b.cts"]);
+    }
+
+    #[test]
     fn honors_nested_gitignore_and_negation() {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();

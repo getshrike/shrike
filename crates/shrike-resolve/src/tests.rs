@@ -3,7 +3,6 @@ use std::fs;
 use shrike_core::EngineConfig;
 
 use super::*;
-use crate::config::strip_json_comments;
 
 #[test]
 fn resolves_relative_and_alias() {
@@ -282,10 +281,127 @@ fn package_scripts_and_bin_mark_script_files() {
 }
 
 #[test]
-fn strips_comments_and_trailing_commas() {
-    let input = r#"{"a":1, // x
-    "b":"// not a comment", /* y */}"#;
-    let output = strip_json_comments(input);
-    let value: serde_json::Value = serde_json::from_str(&output).unwrap();
-    assert_eq!(value["b"], "// not a comment");
+fn resolves_paths_from_jsonc_tsconfig() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("src/lib")).unwrap();
+    fs::write(
+        temp.path().join("tsconfig.json"),
+        r#"{
+            // JSONC comments and trailing commas are valid in tsconfig.
+            "compilerOptions": {
+                "baseUrl": ".",
+                "paths": {"@/*": ["src/*"]},
+                "note": "https://example.com // not a comment; literal ,} stays",
+            },
+        }"#,
+    )
+    .unwrap();
+    fs::write(temp.path().join("src/lib/a.ts"), "export const a = 1;").unwrap();
+    let files = vec!["src/lib/a.ts".to_string()];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    let resolved = resolver.resolve("src/app/page.ts", "@/lib/a");
+    assert_eq!(resolved.target.as_deref(), Some("src/lib/a.ts"));
+}
+
+#[test]
+fn resolves_tsconfig_paths_from_an_mdx_importer() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("docs")).unwrap();
+    fs::create_dir_all(temp.path().join("src/components")).unwrap();
+    fs::write(
+        temp.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","jsx":"react-jsx","paths":{"@site/*":["./*"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("docs/intro.mdx"),
+        "import Callout from \"@site/src/components/Callout\";\n\n# Introduction\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("src/components/Callout.tsx"),
+        "export default function Callout() { return null; }\n",
+    )
+    .unwrap();
+    let files = vec![
+        "docs/intro.mdx".to_string(),
+        "src/components/Callout.tsx".to_string(),
+    ];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    let resolved = resolver.resolve("docs/intro.mdx", "@site/src/components/Callout");
+    assert_eq!(
+        resolved.target.as_deref(),
+        Some("src/components/Callout.tsx"),
+        "{resolved:?}"
+    );
+}
+
+#[test]
+fn resolves_type_script_extension_aliases() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    for (name, body) in [
+        ("src/a.mts", "export const a = 1;\n"),
+        ("src/b.cts", "export const b = 2;\n"),
+        ("src/c.tsx", "export const c = 3;\n"),
+        ("src/page.ts", "export const page = 4;\n"),
+    ] {
+        fs::write(temp.path().join(name), body).unwrap();
+    }
+    let files = vec![
+        "src/a.mts".to_string(),
+        "src/b.cts".to_string(),
+        "src/c.tsx".to_string(),
+        "src/page.ts".to_string(),
+    ];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    for (specifier, target) in [
+        ("./a.mjs", "src/a.mts"),
+        ("./b.cjs", "src/b.cts"),
+        ("./c.jsx", "src/c.tsx"),
+    ] {
+        let resolved = resolver.resolve("src/page.ts", specifier);
+        assert_eq!(resolved.target.as_deref(), Some(target), "{resolved:?}");
+    }
+}
+
+#[test]
+fn resolver_hash_tracks_tsconfig_contents() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    fs::write(temp.path().join("src/a.ts"), "export const a = 1;\n").unwrap();
+    let files = vec!["src/a.ts".to_string()];
+    let tsconfig = temp.path().join("tsconfig.json");
+    fs::write(
+        &tsconfig,
+        r#"{"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#,
+    )
+    .unwrap();
+    let first = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    let repeat = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    assert_eq!(first.resolver_hash, repeat.resolver_hash);
+
+    fs::write(
+        &tsconfig,
+        r#"{"compilerOptions":{"paths":{"@/*":["src/lib/*"]}}}"#,
+    )
+    .unwrap();
+    let changed = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    assert_ne!(first.resolver_hash, changed.resolver_hash);
+}
+
+#[test]
+fn resolves_windows_style_tsconfig_path_targets() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    fs::write(
+        temp.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@win/*":["src\\*"]}}}"#,
+    )
+    .unwrap();
+    fs::write(temp.path().join("src/a.ts"), "export const a = 1;\n").unwrap();
+    let files = vec!["src/a.ts".to_string(), "src/page.ts".to_string()];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    let resolved = resolver.resolve("src/page.ts", "@win/a");
+    assert_eq!(resolved.target.as_deref(), Some("src/a.ts"), "{resolved:?}");
 }

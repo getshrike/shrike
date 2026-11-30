@@ -107,6 +107,8 @@ impl Default for EngineConfig {
                 "**/*.d.mts".into(),
                 "**/*.d.cts".into(),
                 "**/*.tsx".into(),
+                "**/*.mts".into(),
+                "**/*.cts".into(),
                 "**/*.js".into(),
                 "**/*.jsx".into(),
                 "**/*.mjs".into(),
