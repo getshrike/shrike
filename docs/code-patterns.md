@@ -6,7 +6,7 @@ go?" (see [architecture.md](architecture.md)) or "what does the tool do?"
 (see [features.md](features.md)).
 
 The rules below are derived from the existing crates and packages, the
-always-on rules in [`.agent/rules/`](../.agent/rules/), and the
+always-on rules in [`.agents/rules/`](../.agents/rules/), and the
 [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/) plus
 [idiomatic Rust module and crate organization](https://softwarepatternslexicon.com/rust/idiomatic-rust-patterns/module-and-crate-organization-best-practices/).
 When a new pattern conflicts with an existing file, match the existing file;
@@ -171,7 +171,7 @@ exceptions:
 - Schema'd analysis artifacts contain no wall-clock fields. Per-check timing
   stays in the in-memory receipt path; root-relative paths are hashed before
   content-addressed IDs are derived (see `type-aware`).
-- Installed third-party skill trees under `.agents/skills/` are ignored; the
+- Installed product skill trees under `.agents/skills/shrike/` are ignored; the
   canonical public skill source is `skills/shrike/`. Generated trees are
   excluded from the link gate.
 - Fixture directories carry a `manifest.json`, and where the gate expects a

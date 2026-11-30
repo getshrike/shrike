@@ -1,7 +1,7 @@
 target/
 node_modules/
 dist/
-.agents/skills/
+.agents/skills/shrike/
 !packages/action/dist/
 !packages/action/dist/main.cjs
 packages/platform/*/bin/

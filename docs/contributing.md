@@ -52,12 +52,12 @@ repeatable procedure.
 
 ## Code quality rules
 
-The always-on rules in [`.agent/rules/`](../.agent/rules/) apply to every change:
+The always-on rules in [`.agents/rules/`](../.agents/rules/) apply to every change:
 
-- [code-quality.md](../.agent/rules/code-quality.md) — formatting, types,
+- [code-quality.md](../.agents/rules/code-quality.md) — formatting, types,
   error handling, generated files, determinism.
-- [testing.md](../.agent/rules/testing.md) — regression coverage and gate runs.
-- [git-and-pr.md](../.agent/rules/git-and-pr.md) — commits, scope, PR template.
+- [testing.md](../.agents/rules/testing.md) — regression coverage and gate runs.
+- [git-and-pr.md](../.agents/rules/git-and-pr.md) — commits, scope, PR template.
 
 They are advisory prose for humans and loaded instructions for agents via
 `opencode.jsonc`; keep them short and in sync with this page.

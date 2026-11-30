@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Repository check: the thin AGENTS.md, development docs, and .agent guidance exist. */
+/** Repository check: the thin AGENTS.md, development docs, and .agents guidance exist. */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -25,24 +25,24 @@ if (!existsSync(agentsPath)) {
   }
 }
 
-const rulesDir = join(root, ".agent", "rules");
+const rulesDir = join(root, ".agents", "rules");
 const rules = existsSync(rulesDir) ? readdirSync(rulesDir).filter((name) => name.endsWith(".md")) : [];
-if (rules.length < 3) failures.push(".agent/rules: expected at least 3 rule files");
+if (rules.length < 3) failures.push(".agents/rules: expected at least 3 rule files");
 
-const skillsDir = join(root, ".agent", "skills");
+const skillsDir = join(root, ".agents", "skills");
 const skills = existsSync(skillsDir)
   ? readdirSync(skillsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
   : [];
-if (skills.length < 3) failures.push(".agent/skills: expected at least 3 skills");
+if (skills.length < 3) failures.push(".agents/skills: expected at least 3 skills");
 for (const name of skills) {
   const path = join(skillsDir, name, "SKILL.md");
   if (!existsSync(path)) {
-    failures.push(`.agent/skills/${name}/SKILL.md is missing`);
+    failures.push(`.agents/skills/${name}/SKILL.md is missing`);
     continue;
   }
   const body = readFileSync(path, "utf8");
   if (!body.startsWith("---\n") || !body.includes("name:") || !body.includes("description:")) {
-    failures.push(`.agent/skills/${name}/SKILL.md is missing frontmatter`);
+    failures.push(`.agents/skills/${name}/SKILL.md is missing frontmatter`);
   }
 }
 
