@@ -4,6 +4,39 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] — 2026-11-30
+
+The harden-and-polish release: a refreshed landing page, clearer agent guidance,
+and security and release-tooling fixes. No analysis behavior or schema changed.
+
+### Added
+
+- Shrike logo and favicon for the Mintlify docs site.
+- A redesigned landing page built from shared, variant-driven components, with
+  deterministic terminal playback, a site design system, and contributor docs
+  in `apps/site/AGENTS.md` and `apps/site/DESIGN.md`.
+- A regression test that keeps release workspace dependency pins in sync with
+  the version setter.
+
+### Changed
+
+- Repository agent guidance moved from `.agent/` to `.agents/`, with matching
+  `opencode.jsonc`, docs, and gate updates.
+- The full CI matrix now runs on every push and pull request so required checks
+  are always present.
+- The landing site points documentation links at `docs.getshrike.dev`.
+- `Cargo.lock` and the workspace dependency pins now follow the release version
+  in the same change as `Cargo.toml`.
+
+### Fixed
+
+- CodeQL findings: ReDoS patterns, option-injection through caller-supplied git
+  refs, and incomplete `$schema` URL validation, without changing analysis
+  results.
+- The 1.2.0 exit-code reference and cleanup-actions guide now describe the
+  actual command exit codes.
+- Local Playwright CLI captures are ignored instead of showing up in `git status`.
+
 ## [1.2.0] — 2026-11-29
 
 The cleanup-engine release: one candidate model for every finding, verified

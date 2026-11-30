@@ -20,26 +20,26 @@ default-members = [
 ]
 
 [workspace.package]
-version = "1.2.0"
+version = "1.3.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.85"
 
 [workspace.dependencies]
-shrike-core = { version = "1.2.0", path = "crates/shrike-core" }
-shrike-protocol = { version = "1.2.0", path = "crates/shrike-protocol" }
-shrike-syntax = { version = "1.2.0", path = "crates/shrike-syntax" }
-shrike-resolve = { version = "1.2.0", path = "crates/shrike-resolve" }
-shrike-graph = { version = "1.2.0", path = "crates/shrike-graph" }
-shrike-delta = { version = "1.2.0", path = "crates/shrike-delta" }
-shrike-plan = { version = "1.2.0", path = "crates/shrike-plan" }
-shrike-evidence = { version = "1.2.0", path = "crates/shrike-evidence" }
-shrike-clones = { version = "1.2.0", path = "crates/shrike-clones" }
-shrike-health = { version = "1.2.0", path = "crates/shrike-health" }
-shrike-arch = { version = "1.2.0", path = "crates/shrike-arch" }
-shrike-flags = { version = "1.2.0", path = "crates/shrike-flags" }
-shrike-css = { version = "1.2.0", path = "crates/shrike-css" }
-shrike-security = { version = "1.2.0", path = "crates/shrike-security" }
+shrike-core = { version = "1.3.0", path = "crates/shrike-core" }
+shrike-protocol = { version = "1.3.0", path = "crates/shrike-protocol" }
+shrike-syntax = { version = "1.3.0", path = "crates/shrike-syntax" }
+shrike-resolve = { version = "1.3.0", path = "crates/shrike-resolve" }
+shrike-graph = { version = "1.3.0", path = "crates/shrike-graph" }
+shrike-delta = { version = "1.3.0", path = "crates/shrike-delta" }
+shrike-plan = { version = "1.3.0", path = "crates/shrike-plan" }
+shrike-evidence = { version = "1.3.0", path = "crates/shrike-evidence" }
+shrike-clones = { version = "1.3.0", path = "crates/shrike-clones" }
+shrike-health = { version = "1.3.0", path = "crates/shrike-health" }
+shrike-arch = { version = "1.3.0", path = "crates/shrike-arch" }
+shrike-flags = { version = "1.3.0", path = "crates/shrike-flags" }
+shrike-css = { version = "1.3.0", path = "crates/shrike-css" }
+shrike-security = { version = "1.3.0", path = "crates/shrike-security" }
 
 oxc_allocator = "0.90.0"
 oxc_ast = "0.90.0"
