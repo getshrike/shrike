@@ -28,3 +28,6 @@ fixtures/**/.shrike/
 
 # Playwright CLI local captures
 .playwright-cli/
+
+# Local planning notes (never tracked)
+.plan/
