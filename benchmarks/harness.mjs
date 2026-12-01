@@ -58,6 +58,28 @@ function run(id) {
   }));
 }
 
+/** Analyze the tree of a Git commit through the object database. */
+function runCommit(id, commit) {
+  const payload = { root: directory, config: {}, gitCommit: commit };
+  return invoke(request(id, "analyze", payload), id).then(({ ms, rssKb, response }) => ({
+    ms,
+    rssKb,
+    snapshot: response.result.snapshot,
+  }));
+}
+
+function git(args) {
+  const result = spawnSync("git", args, { cwd: directory, encoding: "utf8" });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
+  }
+  return result.stdout.trim();
+}
+
+function hasGit() {
+  return spawnSync("git", ["--version"], { encoding: "utf8" }).status === 0;
+}
+
 function runDelta(id, baseSnapshot, headSnapshot) {
   const payload = {
     baseSnapshot,
@@ -184,8 +206,10 @@ try {
   const warm = [];
   for (let index = 0; index < runs; index += 1) warm.push(await run(`warm-${index}`));
 
-  // Delta: keep the base snapshot, remove the only use of the dashboard
-  // component, then measure the warm delta command. The package barrels stay
+  // Delta and --base: commit the generated tree, remove the only use of the
+  // dashboard component, then measure the snapshot delta and the pipeline
+  // `delta --base` runs: analyze the base commit from the object database,
+  // analyze the edited working tree, and diff. The package barrels stay
   // imported, so only the local component becomes newly dead. Restore the
   // source so the benchmark repo remains deterministic.
   const page = join(directory, "apps", "web", "app", "page.tsx");
@@ -194,7 +218,17 @@ try {
   let deltaRuns = [];
   let deltaFindings = 0;
   let deltaHit = null;
+  let baseCommit = null;
+  const baseRuns = [];
+  let baseDeltaFindings = 0;
+  let baseDeltaHit = null;
   try {
+    if (hasGit()) {
+      git(["init", "--quiet"]);
+      git(["add", "-A"]);
+      git(["-c", "user.name=Shrike Benchmark", "-c", "user.email=bench@example.invalid", "commit", "--quiet", "-m", "benchmark base"]);
+      baseCommit = git(["rev-parse", "HEAD"]);
+    }
     const edited = pageSource
       .split("\n")
       .filter((line) => !line.includes("Dashboard"))
@@ -208,6 +242,24 @@ try {
     deltaFindings = newlyDead.length;
     if (truth?.delta?.symbol) {
       deltaHit = newlyDead.some((item) => item.symbol === truth.delta.symbol);
+    }
+    if (baseCommit !== null) {
+      for (let index = 0; index < runs; index += 1) {
+        const base = await runCommit(`base-${index}`, baseCommit);
+        const current = await run(`base-head-${index}`);
+        const diff = await runDelta(`base-delta-${index}`, base.snapshot, current.snapshot);
+        const found = diff.report.newlyDead ?? [];
+        baseRuns.push({
+          baseMs: base.ms,
+          headMs: current.ms,
+          deltaMs: diff.ms,
+          totalMs: base.ms + current.ms + diff.ms,
+          findings: found.length,
+          hit: truth?.delta?.symbol ? found.some((item) => item.symbol === truth.delta.symbol) : null,
+        });
+      }
+      baseDeltaFindings = baseRuns[0]?.findings ?? 0;
+      baseDeltaHit = baseRuns[0]?.hit ?? null;
     }
   } finally {
     writeFileSync(page, pageSource);
@@ -231,12 +283,21 @@ try {
     deltaFindings,
     deltaExpected: truth?.delta?.symbol ?? null,
     deltaHit,
+    editMs: baseRuns.length > 0 ? Math.round(median(baseRuns.map((value) => value.headMs))) : null,
+    baseCommit,
+    baseMs: baseRuns.length > 0 ? Math.round(median(baseRuns.map((value) => value.baseMs))) : null,
+    baseDeltaMs: baseRuns.length > 0 ? Math.round(median(baseRuns.map((value) => value.deltaMs))) : null,
+    basePipelineMs: baseRuns.length > 0 ? Math.round(median(baseRuns.map((value) => value.totalMs))) : null,
+    basePipelineP95Ms: baseRuns.length > 0 ? Math.round(p95(baseRuns.map((value) => value.totalMs))) : null,
+    basePipelineRunsMs: baseRuns.map((value) => Math.round(value.totalMs)),
+    baseDeltaFindings,
+    baseDeltaHit,
     peakRssMb: cold.rssKb === null ? null : Math.round(cold.rssKb / 1024),
     cacheEntries: existsSync(join(directory, ".shrike", "cache", "snapshots")) ? readdirSync(join(directory, ".shrike", "cache", "snapshots")).length : 0,
     truth: truthReport,
   };
   console.log(JSON.stringify(report, null, 2));
-  if (truthFailed(truthReport) || deltaHit === false) process.exitCode = 1;
+  if (truthFailed(truthReport) || deltaHit === false || baseDeltaHit === false) process.exitCode = 1;
   if (process.env.SHRIKE_BENCH_KEEP === "1") console.error(`kept ${directory}`);
 } finally {
   rmSync(responses, { recursive: true, force: true });

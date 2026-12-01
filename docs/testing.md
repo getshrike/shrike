@@ -128,6 +128,10 @@ reported or never discovered, any trap, or a missed delta edit fails the run.
 
 `--analysis dupes|health|arch|flags|style|security` measures one opt-in
 analysis on the same generated repository after the snapshot cache is warm.
+The default report also includes the warm 1-file edit and the three-step
+`delta --base` pipeline (base commit from the Git object database, edited
+working tree, diff). The 2026-12-01 run is in
+[`../benchmarks/generated-2026-12-01.md`](../benchmarks/generated-2026-12-01.md).
 
 Budgets: 1,000 files ≤ 1.5 s cold / ≤ 400 ms warm; 10,000 files ≤ 6 s cold /
 ≤ 600 MB peak RSS; a 1,000-file warm delta ≤ 1 s. Benchmarks are
