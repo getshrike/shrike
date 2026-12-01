@@ -1,3 +1,4 @@
+import { valueFlagsFor } from "./commands/spec.ts";
 import { UsageError } from "./errors.ts";
 
 export interface ParsedArgs {
@@ -41,17 +42,12 @@ const BOOLEAN_FLAGS = new Set([
   "accept-baseline-failures",
 ]);
 
-/** Value-taking flags that are global booleans for other commands. */
-const COMMAND_VALUE_FLAGS: Record<string, readonly string[]> = {
-  // `coverage --tests <file>` and `--write <file>` take paths; `clean --tests`
-  // and `migrate --write` are booleans.
-  coverage: ["tests", "write"],
-};
-
 /** Boolean flags for one command, with value-taking collisions removed. */
 export function commandBooleanFlags(command: string): Set<string> {
   const flags = new Set(BOOLEAN_FLAGS);
-  for (const flag of COMMAND_VALUE_FLAGS[command] ?? []) flags.delete(flag);
+  // The registry owns per-command arity. `coverage --tests <file>` takes a
+  // path while `clean --tests` is a boolean; both are declared in one place.
+  for (const flag of valueFlagsFor(command)) flags.delete(flag);
   return flags;
 }
 
