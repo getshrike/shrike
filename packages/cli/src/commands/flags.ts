@@ -12,8 +12,8 @@ import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
 import { writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
-import { utf8ByteLength, utf8ByteOffsetToUtf16 } from "@shrike/protocol";
-import { detectRepositoryChecks, type PlannedSpan } from "@shrike/verifier";
+import { plannedSpans, spanText, validByteSpan } from "../removal-plan.ts";
+import { detectRepositoryChecks } from "@shrike/verifier";
 import type { FlagsReport, Snapshot } from "../cli-types.ts";
 
 export interface FlagRemoval extends SpanRemoval {
@@ -86,17 +86,11 @@ export function flagRemovals(
       skipped.push(`${group.file}#${[...group.names].sort(compareText).join(",")}`);
       continue;
     }
-    if (
-      !Number.isInteger(group.start) || !Number.isInteger(group.end)
-      || group.start < 0 || group.end > utf8ByteLength(content) || group.end <= group.start
-    ) {
+    if (!validByteSpan(content, group.start, group.end)) {
       skipped.push(`${group.file}#${[...group.names].sort(compareText).join(",")}`);
       continue;
     }
-    const text = content.slice(
-      utf8ByteOffsetToUtf16(content, group.start),
-      utf8ByteOffsetToUtf16(content, group.end),
-    );
+    const text = spanText(content, group.start, group.end);
     if (!text.trimStart().startsWith("if") || !text.includes("(") || !text.trimEnd().endsWith("}")) {
       skipped.push(`${group.file}#${[...group.names].sort(compareText).join(",")}`);
       continue;
@@ -121,17 +115,6 @@ export function flagRemovals(
   return { removals, skipped };
 }
 
-function plannedSpans(removals: FlagRemoval[], snapshot: Snapshot): PlannedSpan[] {
-  const byFile = new Map(snapshot.files.map((file) => [file.path, file]));
-  return removals.map((removal) => {
-    const lines = byFile.get(removal.file)?.lines ?? removal.endLine;
-    return {
-      file: removal.file,
-      startLine: Math.max(1, removal.startLine),
-      endLine: Math.max(1, Math.min(lines, removal.endLine)),
-    };
-  });
-}
 
 /**
  * `shrike clean --flags` removes a literal-constant guard when the branch that

@@ -230,6 +230,11 @@ export interface CurrentStateActionInput {
   files: string[];
   checks: CheckSpec[];
   planned: PlannedSpan[];
+  /**
+   * `files` for whole-file actions with no planned line spans. It stays
+   * fail-closed: a removed line outside these files is a rejection.
+   */
+  coverage?: "planned" | "files";
   /** Apply the action inside the worktree and return the removed line count. */
   apply: (workingRoot: string) => number;
   evidence: ReceiptEvidence[];
@@ -237,7 +242,17 @@ export interface CurrentStateActionInput {
   rejectionReason: string;
   commitMessage: string;
   /** Run inside the worktree after apply; may add action-specific rejections. */
-  afterApply?: (workingRoot: string) => ReceiptRejection[];
+  afterApply?: (workingRoot: string) =>
+    | ReceiptRejection[]
+    | AfterApplyResult
+    | Promise<ReceiptRejection[] | AfterApplyResult>;
+}
+
+export interface AfterApplyResult {
+  rejections: ReceiptRejection[];
+  /** Checks produced after apply, placed before or after the configured ones. */
+  prependChecks?: ComparedCheck[];
+  checks?: ComparedCheck[];
 }
 
 export interface CurrentStateActionResult {
@@ -267,8 +282,11 @@ export async function runCurrentStateAction(
     );
     const linesRemoved = input.apply(workingRoot);
     const patchPath = writePatch(input.root, workingRoot, input.batchId);
-    const deletion = measureDeletion(readFileSync(patchPath, "utf8"), input.planned);
-    const compared = compareChecks(
+    const fileScope = input.coverage === "files"
+      ? new Set(input.files.map((file) => file.replace(/\\/g, "/")))
+      : undefined;
+    const deletion = measureDeletion(readFileSync(patchPath, "utf8"), input.planned, fileScope);
+    let compared = compareChecks(
       await runChecks(input.checks.map((check) => ({ ...check, cwd: workingRoot })), {
         cwd: workingRoot,
       }),
@@ -280,7 +298,18 @@ export async function runCurrentStateAction(
     if (deletion.verdict !== "complete") {
       rejected.push(deletionCoverageRejection(input.symbols, input.files, deletion));
     }
-    rejected.push(...(input.afterApply?.(workingRoot) ?? []));
+    const afterApply = await input.afterApply?.(workingRoot);
+    if (afterApply !== undefined) {
+      const result = Array.isArray(afterApply) ? { rejections: afterApply } : afterApply;
+      rejected.push(...result.rejections);
+      if (result.prependChecks?.length || result.checks?.length) {
+        compared = [
+          ...(result.prependChecks ?? []),
+          ...compared,
+          ...(result.checks ?? []),
+        ];
+      }
+    }
     const outcome = rejected.length === 0 ? "verified" : "rejected";
     const receipt = makeCurrentStateReceipt({
       root: input.root,
@@ -295,7 +324,7 @@ export async function runCurrentStateAction(
       checks: compared,
       outcome,
       rejected,
-      deletionCoverage: deletion,
+      deletionCoverage: input.coverage === "files" ? undefined : deletion,
       evidence: input.evidence,
       gaps: input.gaps,
     });

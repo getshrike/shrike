@@ -167,3 +167,25 @@ test("css item removals skip advisory entries and stale spans", (t) => {
     "src/a.module.css#@keyframes stale",
   ]);
 });
+
+test("multi-byte UTF-8 before a rule keeps the byte span and exact text", (t) => {
+  const root = workspace(t);
+  const css = "/* 😀 CJK 漢字 café */\n.used { color: red; }\n.a { color: blue; }\n";
+  writeFileSync(join(root, "src", "a.module.css"), css);
+  const startIndex = css.indexOf(".a {");
+  const endIndex = css.indexOf("}", startIndex) + 1;
+  const span = {
+    start: Buffer.byteLength(css.slice(0, startIndex), "utf8"),
+    end: Buffer.byteLength(css.slice(0, endIndex), "utf8"),
+    line: 3,
+    endLine: 3,
+  };
+  const { removals, skipped } = cssRemovals(report([
+    { name: "a", file: "src/a.module.css", span, removalSpan: span, deletable: true, reason: "unreferenced-class" },
+  ]), root);
+  assert.deepEqual(skipped, []);
+  assert.equal(removals.length, 1, "a multi-byte prefix must not hide a valid rule");
+  assert.equal(removals[0].start, span.start, "byte offsets must be preserved for the applier");
+  assert.equal(removals[0].end, span.end);
+  assert.equal(removals[0].names[0], "a");
+});

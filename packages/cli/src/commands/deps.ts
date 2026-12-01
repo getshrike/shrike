@@ -9,16 +9,11 @@ import {
   analyzeDependencies, loadPackageManifests, type DependencyReport, type UnusedDependency,
 } from "../dependencies.ts";
 import { ExitCode, UsageError } from "../errors.ts";
-import {
-  commitAll, createBranchWorktree, headCommit, isDirty, restoreAll,
-} from "../git.ts";
-import { writePatch } from "../apply.ts";
-import { loadOrCaptureBaseline } from "../baseline.ts";
+import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
 import { writeHuman, writeJson } from "../output.ts";
-import { writeReceipt } from "@shrike/receipts";
 import {
-  blockingChecks, compareChecks, makeCurrentStateReceipt, parseTier, rejectionsFor,
+  blockingChecks, compareChecks, parseTier, rejectionsFor, runCurrentStateAction,
 } from "../receipts.ts";
 import {
   detectPackageManagerOrNull, detectRepositoryChecks, runChecks,
@@ -174,10 +169,7 @@ export async function depsCleanup(root: string, args: ParsedArgs): Promise<numbe
   const tier: VerificationTier = parseTier(stringFlag(args, "tier"), config.verification.tier);
   const snapshot = await analyze(root, config);
   const report = analyzeDependencies(
-    root,
-    snapshot,
-    config.ignoreDependencies,
-    await loadPackageManifests(root),
+    root, snapshot, config.ignoreDependencies, await loadPackageManifests(root),
   );
   const removals = removalsFor(report);
   if (removals.length === 0) {
@@ -197,6 +189,8 @@ export async function depsCleanup(root: string, args: ParsedArgs): Promise<numbe
     return ExitCode.FINDINGS;
   }
 
+  // Manager detection stays before worktree creation: e2e-deps asserts that a
+  // repository without a manager is refused without leaving a branch behind.
   const manager = detectPackageManagerOrNull(root);
   if (!manager) {
     throw new UsageError(
@@ -216,63 +210,52 @@ export async function depsCleanup(root: string, args: ParsedArgs): Promise<numbe
   }
 
   const head = headCommit(root);
-  const branch = `${config.pr.branchPrefix}-deps-${snapshot.graphHash.replace(/^blake3:/, "").slice(0, 12)}`;
-  const worktree = createBranchWorktree(root, branch, head);
-  const workingRoot = worktree.directory;
-  const batchId = `batch_deps_${snapshot.graphHash.replace(/^blake3:/, "").slice(0, 12)}`;
-  try {
-    const baseline = await loadOrCaptureBaseline(root, workingRoot, head, checks, config);
-    removeFromManifests(workingRoot, removals);
-    const patchPath = writePatch(root, workingRoot, batchId);
-    const lockfileCheck: CheckSpec = { ...lockfile, cwd: workingRoot };
-    const lockfileResult = await runChecks([lockfileCheck], { cwd: workingRoot });
-    const compared = compareChecks(
-      await runChecks(checks.map((check) => ({ ...check, cwd: workingRoot })), { cwd: workingRoot }),
-      baseline,
-    );
-    const all = [...compareChecks(lockfileResult, { schemaVersion: "1.0", head, capturedAt: "", checks: [] }), ...compared];
-    const blocking = blockingChecks(all);
-    const files = [...new Set(removals.map((removal) => removal.file))].sort();
-    const symbols = removals.map((removal) => `${removal.file}#${removal.name}`);
-    const receipt = makeCurrentStateReceipt({
-      root,
-      head,
-      graphHash: snapshot.graphHash,
-      batchId,
-      action: "remove-dependency",
-      symbols,
-      files,
-      linesRemoved: removals.length,
-      patchPath,
-      checks: all,
-      outcome: blocking.length === 0 ? "verified" : "rejected",
-      rejected: rejectionsFor(symbols, files, blocking, "dependency removal regressed a check"),
-      evidence: [],
-      gaps: [],
-    });
-    const receiptPath = writeReceipt(root, receipt);
-    if (blocking.length > 0) {
-      restoreAll(workingRoot);
-      if (booleanFlag(args, "json")) {
-        writeJson({ scope: "current", action: "remove-dependency", removals, outcome: "rejected", receipts: [relative(root, receiptPath)] });
-      } else {
-        writeHuman(`Shrike: dependency removal rejected by ${blocking.map((check) => check.name).join(", ")}; changes reverted.`);
-      }
-      return ExitCode.FINDINGS;
-    }
-    commitAll(workingRoot, `shrike: remove ${removals.length} unused dependencies (${batchId})`);
+  const suffix = snapshot.graphHash.replace(/^blake3:/, "").slice(0, 12);
+  const branch = `${config.pr.branchPrefix}-deps-${suffix}`;
+  const batchId = `batch_deps_${suffix}`;
+  const files = [...new Set(removals.map((removal) => removal.file))].sort();
+  const symbols = removals.map((removal) => `${removal.file}#${removal.name}`);
+  const emptyBaseline = { schemaVersion: "1.0" as const, head, capturedAt: "", checks: [] };
+  const result = await runCurrentStateAction({
+    root, head, graphHash: snapshot.graphHash, config, branch, batchId,
+    action: "remove-dependency", symbols, files, checks,
+    planned: [], coverage: "files",
+    apply: (workingRoot) => {
+      removeFromManifests(workingRoot, removals);
+      return removals.length;
+    },
+    evidence: [], gaps: [],
+    rejectionReason: "dependency removal regressed a check",
+    commitMessage: `shrike: remove ${removals.length} unused dependencies (${batchId})`,
+    afterApply: async (workingRoot) => {
+      const lockfileResult = await runChecks(
+        [{ ...lockfile, cwd: workingRoot }], { cwd: workingRoot },
+      );
+      const lockfileCompared = compareChecks(lockfileResult, emptyBaseline);
+      return {
+        rejections: rejectionsFor(
+          symbols, files, blockingChecks(lockfileCompared),
+          "dependency removal regressed a check",
+        ),
+        prependChecks: lockfileCompared,
+      };
+    },
+  });
+  const receiptPath = relative(root, result.receiptPath);
+  if (result.outcome === "rejected") {
     if (booleanFlag(args, "json")) {
-      writeJson({ scope: "current", action: "remove-dependency", removals, outcome: "verified", receipts: [relative(root, receiptPath)] });
+      writeJson({ scope: "current", action: "remove-dependency", removals, outcome: "rejected", receipts: [receiptPath] });
     } else {
-      writeHuman(`Verified ${batchId}: removed ${removals.length} unused dependencies.`);
+      writeHuman(`Shrike: dependency removal rejected by ${result.rejected.map((check) => check.check).join(", ")}; changes reverted.`);
     }
-    return ExitCode.OK;
-  } catch (error) {
-    try { restoreAll(workingRoot); } catch { /* best effort */ }
-    throw error;
-  } finally {
-    worktree.cleanup();
+    return ExitCode.FINDINGS;
   }
+  if (booleanFlag(args, "json")) {
+    writeJson({ scope: "current", action: "remove-dependency", removals, outcome: "verified", receipts: [receiptPath] });
+  } else {
+    writeHuman(`Verified ${batchId}: removed ${removals.length} unused dependencies.`);
+  }
+  return ExitCode.OK;
 }
 
 /**
@@ -294,10 +277,7 @@ export async function moveDepsCleanup(root: string, args: ParsedArgs): Promise<n
   const tier: VerificationTier = parseTier(stringFlag(args, "tier"), config.verification.tier);
   const snapshot = await analyze(root, config);
   const report = analyzeDependencies(
-    root,
-    snapshot,
-    config.ignoreDependencies,
-    await loadPackageManifests(root),
+    root, snapshot, config.ignoreDependencies, await loadPackageManifests(root),
   );
   const moves = movesFor(report);
   if (moves.length === 0) {
@@ -340,75 +320,48 @@ export async function moveDepsCleanup(root: string, args: ParsedArgs): Promise<n
   const head = headCommit(root);
   const suffix = snapshot.graphHash.replace(/^blake3:/, "").slice(0, 12);
   const branch = `${config.pr.branchPrefix}-move-deps-${suffix}`;
-  const worktree = createBranchWorktree(root, branch, head);
-  const workingRoot = worktree.directory;
   const batchId = `batch_move_deps_${suffix}`;
-  try {
-    const baseline = await loadOrCaptureBaseline(root, workingRoot, head, checks, config);
-    moveInManifests(workingRoot, moves);
-    const patchPath = writePatch(root, workingRoot, batchId);
-    const lockfileCheck: CheckSpec = { ...lockfile, cwd: workingRoot };
-    const lockfileResult = await runChecks([lockfileCheck], { cwd: workingRoot });
-    const compared = compareChecks(
-      await runChecks(checks.map((check) => ({ ...check, cwd: workingRoot })), { cwd: workingRoot }),
-      baseline,
-    );
-    const all = [
-      ...compareChecks(lockfileResult, { schemaVersion: "1.0", head, capturedAt: "", checks: [] }),
-      ...compared,
-    ];
-    const blocking = blockingChecks(all);
-    const files = [...new Set(moves.map((move) => move.file))].sort();
-    const symbols = moves.map((move) => `${move.file}#${move.name}`);
-    const receipt = makeCurrentStateReceipt({
-      root,
-      head,
-      graphHash: snapshot.graphHash,
-      batchId,
-      action: "move-dependency",
-      symbols,
-      files,
-      linesRemoved: 0,
-      patchPath,
-      checks: all,
-      outcome: blocking.length === 0 ? "verified" : "rejected",
-      rejected: rejectionsFor(symbols, files, blocking, "dependency move regressed a check"),
-      evidence: [],
-      gaps: [],
-    });
-    const receiptPath = writeReceipt(root, receipt);
-    if (blocking.length > 0) {
-      restoreAll(workingRoot);
-      if (booleanFlag(args, "json")) {
-        writeJson({
-          scope: "current",
-          action: "move-dependency",
-          moves,
-          outcome: "rejected",
-          receipts: [relative(root, receiptPath)],
-        });
-      } else {
-        writeHuman(`Shrike: dependency move rejected by ${blocking.map((check) => check.name).join(", ")}; changes reverted.`);
-      }
-      return ExitCode.FINDINGS;
-    }
-    commitAll(workingRoot, `shrike: move ${moves.length} dependencies (${batchId})`);
+  const files = [...new Set(moves.map((move) => move.file))].sort();
+  const symbols = moves.map((move) => `${move.file}#${move.name}`);
+  const emptyBaseline = { schemaVersion: "1.0" as const, head, capturedAt: "", checks: [] };
+  const result = await runCurrentStateAction({
+    root, head, graphHash: snapshot.graphHash, config, branch, batchId,
+    action: "move-dependency", symbols, files, checks,
+    planned: [], coverage: "files",
+    apply: (workingRoot) => {
+      moveInManifests(workingRoot, moves);
+      return 0;
+    },
+    evidence: [], gaps: [],
+    rejectionReason: "dependency move regressed a check",
+    commitMessage: `shrike: move ${moves.length} dependencies (${batchId})`,
+    afterApply: async (workingRoot) => {
+      const lockfileResult = await runChecks(
+        [{ ...lockfile, cwd: workingRoot }], { cwd: workingRoot },
+      );
+      const lockfileCompared = compareChecks(lockfileResult, emptyBaseline);
+      return {
+        rejections: rejectionsFor(
+          symbols, files, blockingChecks(lockfileCompared),
+          "dependency move regressed a check",
+        ),
+        prependChecks: lockfileCompared,
+      };
+    },
+  });
+  const receiptPath = relative(root, result.receiptPath);
+  if (result.outcome === "rejected") {
     if (booleanFlag(args, "json")) {
-      writeJson({
-        scope: "current",
-        action: "move-dependency",
-        moves,
-        outcome: "verified",
-        receipts: [relative(root, receiptPath)],
-      });
+      writeJson({ scope: "current", action: "move-dependency", moves, outcome: "rejected", receipts: [receiptPath] });
     } else {
-      writeHuman(`Verified ${batchId}: moved ${moves.length} dependencies.`);
+      writeHuman(`Shrike: dependency move rejected by ${result.rejected.map((check) => check.check).join(", ")}; changes reverted.`);
     }
-    return ExitCode.OK;
-  } catch (error) {
-    try { restoreAll(workingRoot); } catch { /* best effort */ }
-    throw error;
-  } finally {
-    worktree.cleanup();
+    return ExitCode.FINDINGS;
   }
+  if (booleanFlag(args, "json")) {
+    writeJson({ scope: "current", action: "move-dependency", moves, outcome: "verified", receipts: [receiptPath] });
+  } else {
+    writeHuman(`Verified ${batchId}: moved ${moves.length} dependencies.`);
+  }
+  return ExitCode.OK;
 }

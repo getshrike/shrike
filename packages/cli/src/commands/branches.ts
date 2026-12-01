@@ -11,8 +11,8 @@ import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
 import { writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
-import { utf8ByteLength, utf8ByteOffsetToUtf16 } from "@shrike/protocol";
-import { detectRepositoryChecks, type PlannedSpan } from "@shrike/verifier";
+import { byteSpanToUtf16, plannedSpans, validByteSpan } from "../removal-plan.ts";
+import { detectRepositoryChecks } from "@shrike/verifier";
 import type { Snapshot } from "../cli-types.ts";
 
 export interface DeadBranchRemoval extends SpanRemoval {
@@ -58,20 +58,17 @@ export function deadBranchRemovals(
       const subject = `${file.path}#${record.branch}@${record.removalSpan.line}`;
       const span = record.removalSpan;
       const statement = record.span;
-      const bytes = utf8ByteLength(content);
       if (
-        !Number.isInteger(span.start) || !Number.isInteger(span.end)
-        || !Number.isInteger(statement.start) || !Number.isInteger(statement.end)
-        || span.start < 0 || span.end > bytes || span.end <= span.start ||
-        statement.start < 0 || statement.end > bytes || statement.end <= statement.start
+        !validByteSpan(content, span.start, span.end)
+        || !validByteSpan(content, statement.start, statement.end)
       ) {
         skipped.push(subject);
         continue;
       }
-      const spanStart = utf8ByteOffsetToUtf16(content, span.start);
-      const spanEnd = utf8ByteOffsetToUtf16(content, span.end);
-      const statementStart = utf8ByteOffsetToUtf16(content, statement.start);
-      const statementEnd = utf8ByteOffsetToUtf16(content, statement.end);
+      const span16 = byteSpanToUtf16(content, span.start, span.end);
+      const statement16 = byteSpanToUtf16(content, statement.start, statement.end);
+      const { start: spanStart, end: spanEnd } = span16;
+      const { start: statementStart, end: statementEnd } = statement16;
       const statementText = content.slice(statementStart, statementEnd).trimStart();
       const removalText = content.slice(spanStart, spanEnd).trimStart();
       const expectedTest = record.branch === "then" ? "false" : "true";
@@ -116,19 +113,6 @@ export function deadBranchRemovals(
   return { removals, skipped };
 }
 
-function plannedSpans(removals: DeadBranchRemoval[], snapshot: Snapshot): PlannedSpan[] {
-  const byFile = new Map(snapshot.files.map((file) => [file.path, file]));
-  return removals.map((removal) => {
-    const lines = byFile.get(removal.file)?.lines ?? removal.endLine;
-    return {
-      file: removal.file,
-      startLine: Math.max(1, removal.startLine),
-      endLine: Math.max(1, Math.min(lines, removal.endLine)),
-      partialStart: removal.partialStart,
-      partialEnd: removal.partialEnd,
-    };
-  });
-}
 
 /**
  * `shrike clean --branches` removes a branch that a boolean literal makes

@@ -109,3 +109,39 @@ test("an ambiguous diff header is scanned without backtracking", { timeout: 2000
   assert.equal(coverage.removedLines, 1);
   assert.equal(coverage.outOfScopeLines, 0);
 });
+
+test("file scope accepts removals only from named files", () => {
+  const patch = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -1,1 +1,0 @@",
+    "-export const dead = 1;",
+    "diff --git a/src/other.ts b/src/other.ts",
+    "--- a/src/other.ts",
+    "+++ b/src/other.ts",
+    "@@ -1,1 +1,0 @@",
+    "-export const live = 2;",
+  ].join("\n");
+  const coverage = measureDeletion(patch, [], new Set(["src/a.ts"]));
+  assert.equal(coverage.outOfScopeLines, 1);
+  assert.equal(coverage.verdict, "out-of-scope-deletion");
+
+  const inScope = measureDeletion(patch, [], new Set(["src/a.ts", "src/other.ts"]));
+  assert.equal(inScope.outOfScopeLines, 0);
+  assert.equal(inScope.removedLines, 2);
+  assert.equal(inScope.verdict, "complete");
+});
+
+test("file scope rejects a non-plan line outside the named files", () => {
+  const patch = [
+    "diff --git a/src/b.ts b/src/b.ts",
+    "--- a/src/b.ts",
+    "+++ b/src/b.ts",
+    "@@ -1,1 +1,0 @@",
+    "-export const unplanned = 1;",
+  ].join("\n");
+  const coverage = measureDeletion(patch, [], new Set(["src/a.ts"]));
+  assert.equal(coverage.removedLines, 0);
+  assert.equal(coverage.verdict, "out-of-scope-deletion");
+});
