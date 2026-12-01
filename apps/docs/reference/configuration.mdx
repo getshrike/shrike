@@ -42,9 +42,9 @@ A `shrike.config.json` file with `{}` is also valid.
 | Field | Default | Purpose |
 | --- | --- | --- |
 | `schemaVersion` | `"1.1"` | Configuration schema version. `"1.0"` is still accepted. |
-| `include` | `["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.mdx", "**/*.svelte", "**/*.vue", "**/*.astro", "**/index.html"]` | Glob set to inventory. |
+| `include` | `["**/*.ts", "**/*.d.mts", "**/*.d.cts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.mdx", "**/*.svelte", "**/*.vue", "**/*.astro", "**/index.html"]` | Glob set to inventory. |
 | `ignore` | `["node_modules/**", ".git/**", ".next/**", ".shrike/**", "dist/**", "build/**", "out/**", "coverage/**", ".turbo/**", ".vercel/**", "*.min.js", "*.generated.*"]` | Glob set skipped during inventory; wins over `include`. |
-| `tsconfig` | `"tsconfig.json"` | tsconfig used for paths and `baseUrl`. `null` disables it. |
+| `tsconfig` | `"tsconfig.json"` | tsconfig for `paths` and `baseUrl`. The default (or `null`) uses the nearest `tsconfig.json` for each file, following `extends` and project references. Any other path pins that one config. |
 | `cacheDir` | `".shrike/cache"` | Content-addressed cache directory; safe to delete. |
 | `entryPolicy` | `"local"` | `local` includes test and local-tooling entries; `production` excludes test-only entries. |
 | `testEntries` | `true` | Include test, Storybook, and fixture entries when `entryPolicy` is `local`. |
