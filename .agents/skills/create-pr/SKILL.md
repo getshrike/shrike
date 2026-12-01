@@ -43,3 +43,6 @@ description: Prepare and open a scoped pull request with a Conventional Commit t
 - Commit with the same Conventional Commit title if uncommitted work remains.
 - Push the branch, then open the PR with `gh pr create --fill` or an explicit
   `--title`/`--body`. Report the resulting URL.
+- Merging happens after this skill, but the same rule applies: when
+  squash-merging, keep GitHub's ` (#<pr>)` suffix on the commit subject — do
+  not strip it (see [git and PR rules](../../rules/git-and-pr.md)).

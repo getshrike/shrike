@@ -14,3 +14,6 @@
   and that `docs/` was updated where behavior changed.
 - Squash noisy fixup commits before requesting review; keep the history
   readable.
+- When squash-merging a PR, keep the ` (#<pr>)` suffix GitHub appends to the
+  commit subject. Do not strip it with a custom subject or reword it away —
+  it is the link back to the PR.
