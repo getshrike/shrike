@@ -3,7 +3,9 @@
 //! Rule B2: semantics come from the AST, never from a text scan. The AST is
 //! dropped at the end of this function; only the summary survives.
 
+use oxc_ast::ast::Program;
 use oxc_parser::Parser;
+use oxc_semantic::Semantic;
 use oxc_span::SourceType;
 use shrike_core::{Diagnostic, LineIndex, content_hash, is_component_file, is_declaration_file};
 
@@ -40,6 +42,47 @@ pub fn parse_file(path: &str, source: &str) -> FileSummary {
     parse_source(path, source)
 }
 
+/// Parse a plain JavaScript or TypeScript module and run `visit` with its AST
+/// and lexical scopes.
+///
+/// This is the entry point for opt-in analyses that need call expressions or
+/// identifier bindings rather than the summary records. It refuses parse
+/// errors and unsupported extensions so a caller never treats a partial AST as
+/// complete source. Component formats are intentionally excluded: their
+/// executable body needs the framework extraction in [`parse_source`].
+pub fn with_semantic<R>(
+    path: &str,
+    source: &str,
+    visit: impl FnOnce(&Program<'_>, &Semantic<'_>) -> R,
+) -> Option<R> {
+    let source_type = source_type_for(path)?;
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = Parser::new(&allocator, source, source_type).parse();
+    if !parsed.errors.is_empty() {
+        return None;
+    }
+    let semantic = oxc_semantic::SemanticBuilder::new()
+        .build(&parsed.program)
+        .semantic;
+    Some(visit(&parsed.program, &semantic))
+}
+
+/// The parser mode used for a supported JavaScript or TypeScript path.
+fn source_type_for(path: &str) -> Option<SourceType> {
+    let source_type = SourceType::from_path(path).ok()?;
+    let lower = path.to_ascii_lowercase();
+    Some(if lower.ends_with(".js") {
+        // Modern `.js` files are ESM and commonly contain JSX (Next.js,
+        // Gatsby, Create React App). Treat them as modules so top-level await
+        // and import/export parse correctly.
+        SourceType::mjs().with_jsx(true)
+    } else if lower.ends_with(".mjs") || lower.ends_with(".cjs") {
+        source_type.with_jsx(true)
+    } else {
+        source_type
+    })
+}
+
 /// Parse source text and build a deterministic summary.
 #[must_use]
 pub fn parse_source(path: &str, source: &str) -> FileSummary {
@@ -63,21 +106,9 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
         None
     };
     let mut component_source = None;
-    let source_type = match SourceType::from_path(path) {
-        Ok(source_type) => {
-            let lower = path.to_ascii_lowercase();
-            if lower.ends_with(".js") {
-                // Modern `.js` files are ESM and commonly contain JSX
-                // (Next.js, Gatsby, Create React App). Treat them as modules so
-                // top-level await and import/export parse correctly.
-                SourceType::mjs().with_jsx(true)
-            } else if lower.ends_with(".mjs") || lower.ends_with(".cjs") {
-                source_type.with_jsx(true)
-            } else {
-                source_type
-            }
-        }
-        Err(_) => {
+    let source_type = match source_type_for(path) {
+        Some(source_type) => source_type,
+        None => {
             let component = is_component_file(path);
             if let Some(extracted) = extracted {
                 let source_type = extracted.source_type;

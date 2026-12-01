@@ -350,6 +350,10 @@ importers:
         version: 5.9.3
 
   packages/mutation:
+    dependencies:
+      '@shrike/ts-runtime':
+        specifier: workspace:*
+        version: link:../ts-runtime
     devDependencies:
       '@shrike/verifier':
         specifier: workspace:*
@@ -411,6 +415,10 @@ importers:
         version: 5.9.3
 
   packages/similar:
+    dependencies:
+      '@shrike/ts-runtime':
+        specifier: workspace:*
+        version: link:../ts-runtime
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -420,6 +428,10 @@ importers:
         version: 5.9.3
 
   packages/surface:
+    dependencies:
+      '@shrike/ts-runtime':
+        specifier: workspace:*
+        version: link:../ts-runtime
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -433,6 +445,15 @@ importers:
       '@shrike/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/ts-runtime:
+    devDependencies:
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.2

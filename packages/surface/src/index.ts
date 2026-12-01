@@ -2,6 +2,14 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 
+import { lazyTypeScript } from "@shrike/ts-runtime";
+import type * as TypeScript from "typescript";
+
+import { scriptText } from "./script.ts";
+
+let analysisRoot = process.cwd();
+const ts = lazyTypeScript(() => analysisRoot);
+
 /**
  * Static reference search for string-surface keys.
  *
@@ -64,7 +72,7 @@ export interface SurfaceOptions {
 }
 
 /** Bump when the search changes so old cache entries cannot be reused. */
-const SURFACE_CACHE_VERSION = "1";
+const SURFACE_CACHE_VERSION = "2";
 const SURFACE_CACHE_SCHEMA = "1.0";
 
 const SKIP_DIRECTORIES = new Set([
@@ -118,17 +126,53 @@ function lineCount(text: string): number {
   return text.length === 0 ? 0 : text.split("\n").length;
 }
 
+interface SourceUnit {
+  path: string;
+  text: string;
+  sourceFile: TypeScript.SourceFile;
+  /**
+   * Raw text for formats whose executable expressions are not fully captured
+   * by the parsed script (component templates, MDX, HTML). Those formats keep
+   * the conservative raw scan so a missed template read cannot become a
+   * deletion candidate.
+   */
+  fallback: string | null;
+}
+
+const RAW_FALLBACK_EXTENSIONS = [".vue", ".svelte", ".astro", ".mdx", ".md", ".html"];
+
+function needsRawFallback(path: string): boolean {
+  const lower = path.toLowerCase();
+  return RAW_FALLBACK_EXTENSIONS.some((suffix) => lower.endsWith(suffix));
+}
+
+function scriptKind(path: string): TypeScript.ScriptKind {
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".tsx") || lower.endsWith(".jsx")) return ts.ScriptKind.TSX;
+  if (lower.endsWith(".vue") || lower.endsWith(".svelte") || lower.endsWith(".astro")) return ts.ScriptKind.TSX;
+  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return ts.ScriptKind.JS;
+  if (lower.endsWith(".json")) return ts.ScriptKind.JSON;
+  return ts.ScriptKind.TS;
+}
+
 function sourceTexts(
   root: string,
   snapshot: SurfaceSnapshot,
-): { path: string; text: string }[] {
+): SourceUnit[] {
   return snapshot.files
     .map((file) => ({ path: file.path, text: read(root, file.path) }))
-    .filter((file) => file.text.length > 0);
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    .filter((file) => file.text.length > 0)
+    .map((file) => ({
+      ...file,
+      fallback: needsRawFallback(file.path) ? file.text : null,
+      sourceFile: ts.createSourceFile(
+        file.path,
+        scriptText(file.path, file.text),
+        ts.ScriptTarget.Latest,
+        true,
+        scriptKind(file.path),
+      ),
+    }));
 }
 
 /** Code-point comparison. Never use locale collation in analysis output. */
@@ -136,40 +180,56 @@ function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-/**
- * Remove the declaration that binds a config object before counting uses.
- * Without this, the module specifier (`../config/app.json`) counts as a
- * reference to the binding name and every config looks dynamically accessed.
- */
-function withoutBindingDeclaration(text: string, binding: string): string {
-  const escaped = escapeRegExp(binding);
-  return text
-    .replace(
-      new RegExp(
-        `^\\s*import\\s+${escaped}\\s+from\\s+["'][^"']+["']\\s*;?\\s*$`,
-        "gm",
-      ),
-      "",
-    )
-    .replace(
-      new RegExp(
-        `^\\s*(?:const|let|var)\\s+${escaped}\\s*=\\s*require\\(\\s*["'][^"']+["']\\s*\\)\\s*;?\\s*$`,
-        "gm",
-      ),
-      "",
-    );
+function isStringValue(
+  node: TypeScript.Node | undefined,
+): node is TypeScript.StringLiteral | TypeScript.NoSubstitutionTemplateLiteral {
+  return node !== undefined
+    && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node));
 }
 
-/**
- * Mask callable declarations so a function named `t` or `translate` is not
- * mistaken for a translation call. The inserted comment keeps the call matcher
- * from seeing a call site.
- */
-function withoutCallableDeclarations(text: string): string {
-  return text.replace(
-    /\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g,
-    "function $1/*decl*/(",
-  );
+function isProcessEnvRoot(node: TypeScript.Expression): boolean {
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  if (!ts.isIdentifier(node.name) || node.name.text !== "env") return false;
+  const base = node.expression;
+  if (ts.isIdentifier(base)) return base.text === "process" || base.text === "Bun";
+  return ts.isMetaProperty(base)
+    && base.keywordToken === ts.SyntaxKind.ImportKeyword
+    && ts.isIdentifier(base.name)
+    && base.name.text === "meta";
+}
+
+function isDenoEnvRoot(node: TypeScript.Expression): boolean {
+  return ts.isPropertyAccessExpression(node)
+    && ts.isIdentifier(node.name)
+    && node.name.text === "env"
+    && ts.isIdentifier(node.expression)
+    && node.expression.text === "Deno";
+}
+
+function isDenoEnvGet(node: TypeScript.Expression): boolean {
+  return ts.isPropertyAccessExpression(node)
+    && ts.isIdentifier(node.name)
+    && node.name.text === "get"
+    && isDenoEnvRoot(node.expression);
+}
+
+function calleeName(node: TypeScript.Expression): string | null {
+  if (ts.isIdentifier(node)) return node.text;
+  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name)) return node.name.text;
+  return null;
+}
+
+function isReferenceIdentifier(node: TypeScript.Identifier): boolean {
+  const parent = node.parent;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
+  if (ts.isPropertyAssignment(parent) && parent.name === node) return false;
+  if (ts.isMethodDeclaration(parent) && parent.name === node) return false;
+  if (ts.isPropertyDeclaration(parent) && parent.name === node) return false;
+  if (ts.isGetAccessorDeclaration(parent) && parent.name === node) return false;
+  if (ts.isSetAccessorDeclaration(parent) && parent.name === node) return false;
+  if (ts.isPropertySignature(parent) && parent.name === node) return false;
+  if (ts.isMethodSignature(parent) && parent.name === node) return false;
+  return true;
 }
 
 /** The 1-based line of a JSON key's first occurrence, or 1. */
@@ -189,9 +249,38 @@ function envFiles(root: string): string[] {
   return files.sort();
 }
 
+/** Conservative raw fallback for templates and documents the TS parser cannot read. */
+function rawEnvReads(text: string, used: Set<string>): boolean {
+  let staticReads = 0;
+  for (const match of text.matchAll(
+    /(?:process|Bun)\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*["']([^"']+)["']\s*\])/g,
+  )) {
+    staticReads += 1;
+    const name = match[1] ?? match[2];
+    if (name) used.add(name);
+  }
+  for (const match of text.matchAll(
+    /import\.meta\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*["']([^"']+)["']\s*\])/g,
+  )) {
+    staticReads += 1;
+    const name = match[1] ?? match[2];
+    if (name) used.add(name);
+  }
+  for (const match of text.matchAll(
+    /Deno\.env\.get\(\s*["']([^"']+)["']\s*\)/g,
+  )) {
+    staticReads += 1;
+    if (match[1]) used.add(match[1]);
+  }
+  const total = [
+    ...text.matchAll(/(?:process|Bun|Deno)\.env\b|import\.meta\.env\b/g),
+  ].length;
+  return total > staticReads;
+}
+
 function envAnalysis(
   root: string,
-  sources: { path: string; text: string }[],
+  sources: readonly SourceUnit[],
 ): { candidates: SurfaceCandidate[]; blockers: SurfaceBlocker[] } {
   const files = envFiles(root);
   if (files.length === 0) return { candidates: [], blockers: [] };
@@ -209,31 +298,40 @@ function envAnalysis(
   const used = new Set<string>();
   const blockers: SurfaceBlocker[] = [];
   for (const source of sources) {
-    let staticReads = 0;
-    for (const match of source.text.matchAll(
-      /(?:process|Bun)\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*["']([^"']+)["']\s*\])/g,
-    )) {
-      staticReads += 1;
-      const name = match[1] ?? match[2];
-      if (name) used.add(name);
-    }
-    for (const match of source.text.matchAll(
-      /import\.meta\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*["']([^"']+)["']\s*\])/g,
-    )) {
-      staticReads += 1;
-      const name = match[1] ?? match[2];
-      if (name) used.add(name);
-    }
-    for (const match of source.text.matchAll(
-      /Deno\.env\.get\(\s*["']([^"']+)["']\s*\)/g,
-    )) {
-      staticReads += 1;
-      if (match[1]) used.add(match[1]);
-    }
-    const total = [
-      ...source.text.matchAll(/(?:process|Bun|Deno)\.env\b|import\.meta\.env\b/g),
-    ].length;
-    if (total > staticReads) {
+    let dynamic = false;
+    const visit = (node: TypeScript.Node): void => {
+      if (isProcessEnvRoot(node as TypeScript.Expression) || isDenoEnvRoot(node as TypeScript.Expression)) {
+        dynamic = true;
+        return;
+      }
+      if (
+        ts.isPropertyAccessExpression(node)
+        && isProcessEnvRoot(node.expression)
+      ) {
+        if (ts.isIdentifier(node.name)) used.add(node.name.text);
+        else dynamic = true;
+        return;
+      }
+      if (
+        ts.isElementAccessExpression(node)
+        && isProcessEnvRoot(node.expression)
+      ) {
+        const argument = node.argumentExpression;
+        if (isStringValue(argument)) used.add(argument.text);
+        else dynamic = true;
+        return;
+      }
+      if (ts.isCallExpression(node) && isDenoEnvGet(node.expression)) {
+        const argument = node.arguments[0];
+        if (isStringValue(argument)) used.add(argument.text);
+        else dynamic = true;
+        return;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source.sourceFile);
+    if (source.fallback !== null && rawEnvReads(source.fallback, used)) dynamic = true;
+    if (dynamic) {
       blockers.push({
         kind: "env-dynamic-access",
         file: source.path,
@@ -308,9 +406,46 @@ function translationFiles(root: string): string[] {
   return files.sort();
 }
 
+function staticFormatMessageId(node: TypeScript.Expression | undefined): string | null {
+  if (node === undefined || !ts.isObjectLiteralExpression(node)) return null;
+  for (const property of node.properties) {
+    if (!ts.isPropertyAssignment(property)) continue;
+    if (!ts.isIdentifier(property.name) || property.name.text !== "id") continue;
+    return isStringValue(property.initializer) ? property.initializer.text : null;
+  }
+  return null;
+}
+
+/** Conservative raw fallback for templates and documents the TS parser cannot read. */
+function rawI18nReads(text: string, used: Set<string>): boolean {
+  const masked = text.replace(
+    /\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g,
+    "function $1/*decl*/(",
+  );
+  let staticReads = 0;
+  for (const match of masked.matchAll(
+    /(?<![A-Za-z0-9_$])(?:\$t|t|translate)\s*\(\s*(["'])([^"']+)\1/g,
+  )) {
+    staticReads += 1;
+    if (match[2]) used.add(match[2]);
+  }
+  for (const match of masked.matchAll(
+    /formatMessage\s*\(\s*\{\s*id\s*:\s*(["'])([^"']+)\1/g,
+  )) {
+    staticReads += 1;
+    if (match[2]) used.add(match[2]);
+  }
+  const total = [
+    ...masked.matchAll(
+      /(?<![A-Za-z0-9_$])(?:\$t|t|translate|formatMessage)\s*\(/g,
+    ),
+  ].length;
+  return total > staticReads;
+}
+
 function i18nAnalysis(
   root: string,
-  sources: { path: string; text: string }[],
+  sources: readonly SourceUnit[],
 ): { candidates: SurfaceCandidate[]; blockers: SurfaceBlocker[] } {
   const files = translationFiles(root);
   if (files.length === 0) return { candidates: [], blockers: [] };
@@ -318,24 +453,25 @@ function i18nAnalysis(
   const used = new Set<string>();
   const blockers: SurfaceBlocker[] = [];
   for (const source of sources) {
-    const text = withoutCallableDeclarations(source.text);
-    let staticReads = 0;
-    for (const match of text.matchAll(
-      /(?:\$?t|translate)\s*\(\s*(["'])([^"']+)\1/g,
-    )) {
-      staticReads += 1;
-      if (match[2]) used.add(match[2]);
-    }
-    for (const match of text.matchAll(
-      /formatMessage\s*\(\s*\{\s*id\s*:\s*(["'])([^"']+)\1/g,
-    )) {
-      staticReads += 1;
-      if (match[2]) used.add(match[2]);
-    }
-    const total = [
-      ...text.matchAll(/\b(?:\$?t|translate|formatMessage)\s*\(/g),
-    ].length;
-    if (total > staticReads) {
+    let dynamic = false;
+    const visit = (node: TypeScript.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const name = calleeName(node.expression);
+        if (name === "t" || name === "$t" || name === "translate") {
+          const argument = node.arguments[0];
+          if (isStringValue(argument)) used.add(argument.text);
+          else dynamic = true;
+        } else if (name === "formatMessage") {
+          const id = staticFormatMessageId(node.arguments[0]);
+          if (id !== null) used.add(id);
+          else dynamic = true;
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source.sourceFile);
+    if (source.fallback !== null && rawI18nReads(source.fallback, used)) dynamic = true;
+    if (dynamic) {
       blockers.push({
         kind: "i18n-dynamic-key",
         file: source.path,
@@ -392,8 +528,155 @@ function configSchemaPath(file: string): string {
 }
 
 /** A non-literal `import()` or `require()` can load a config without a static reader. */
-function hasDynamicModuleLoad(text: string): boolean {
-  return /\bimport\s*\(\s*(?!["'])/.test(text) || /\brequire\s*\(\s*(?!["'])/.test(text);
+function hasDynamicModuleLoad(source: SourceUnit): boolean {
+  let dynamic = false;
+  const visit = (node: TypeScript.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const isImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequire = ts.isIdentifier(node.expression) && node.expression.text === "require";
+      if ((isImport || isRequire) && !isStringValue(node.arguments[0])) dynamic = true;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source.sourceFile);
+  if (dynamic || source.fallback === null) return dynamic;
+  return /(?<![A-Za-z0-9_$])import\s*\(\s*(?!["'])/.test(source.fallback)
+    || /(?<![A-Za-z0-9_$])require\s*\(\s*(?!["'])/.test(source.fallback);
+}
+
+interface ConfigReader {
+  source: SourceUnit;
+  binding: string;
+  /** Start of the AST binding identifier; -1 for a raw fallback reader. */
+  declarationStart: number;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripRawReaderDeclaration(text: string, binding: string): string {
+  const escaped = escapeRegExp(binding);
+  return text
+    .replace(
+      new RegExp(
+        `^\\s*import\\s+${escaped}\\s+from\\s+["'][^"']+["']\\s*;?\\s*$`,
+        "gm",
+      ),
+      "",
+    )
+    .replace(
+      new RegExp(
+        `^\\s*(?:const|let|var)\\s+${escaped}\\s*=\\s*require\\(\\s*["'][^"']+["']\\s*\\)\\s*;?\\s*$`,
+        "gm",
+      ),
+      "",
+    );
+}
+
+function rawConfigReaders(source: SourceUnit, target: string): ConfigReader[] {
+  const text = source.fallback ?? "";
+  const readers: ConfigReader[] = [];
+  for (const match of text.matchAll(
+    /import\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["']/g,
+  )) {
+    if (match[1] && resolveRelative(source.path, match[2] ?? "") === target) {
+      readers.push({ source, binding: match[1], declarationStart: -1 });
+    }
+  }
+  for (const match of text.matchAll(
+    /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*["']([^"']+)["']\s*\)/g,
+  )) {
+    if (match[1] && resolveRelative(source.path, match[2] ?? "") === target) {
+      readers.push({ source, binding: match[1], declarationStart: -1 });
+    }
+  }
+  return readers;
+}
+
+function configReaders(source: SourceUnit, target: string): ConfigReader[] {
+  if (source.fallback !== null) return rawConfigReaders(source, target);
+  const readers: ConfigReader[] = [];
+  const visit = (node: TypeScript.Node): void => {
+    if (ts.isImportDeclaration(node) && isStringValue(node.moduleSpecifier)) {
+      const clause = node.importClause;
+      if (
+        clause !== undefined
+        && !clause.isTypeOnly
+        && clause.name !== undefined
+        && resolveRelative(source.path, node.moduleSpecifier.text) === target
+      ) {
+        readers.push({
+          source,
+          binding: clause.name.text,
+          declarationStart: clause.name.getStart(source.sourceFile),
+        });
+      }
+    }
+    if (
+      ts.isCallExpression(node)
+      && ts.isIdentifier(node.expression)
+      && node.expression.text === "require"
+      && isStringValue(node.arguments[0])
+      && resolveRelative(source.path, node.arguments[0].text) === target
+      && ts.isVariableDeclaration(node.parent)
+      && ts.isIdentifier(node.parent.name)
+    ) {
+      readers.push({
+        source,
+        binding: node.parent.name.text,
+        declarationStart: node.parent.name.getStart(source.sourceFile),
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source.sourceFile);
+  return readers;
+}
+
+/** Return true when the binding is used as a whole or through a computed key. */
+function configReaderDynamic(reader: ConfigReader, used: Set<string>): boolean {
+  if (reader.declarationStart < 0) {
+    const text = stripRawReaderDeclaration(reader.source.fallback ?? "", reader.binding);
+    const escaped = escapeRegExp(reader.binding);
+    let staticReads = 0;
+    for (const match of text.matchAll(new RegExp(
+      `\\b${escaped}\\s*\\.\\s*([A-Za-z_$][\\w$]*)|\\b${escaped}\\s*\\[\\s*["']([^"']+)["']\\s*\\]`,
+      "g",
+    ))) {
+      staticReads += 1;
+      const key = match[1] ?? match[2];
+      if (key) used.add(key);
+    }
+    const total = [...text.matchAll(new RegExp(`\\b${escaped}\\b`, "g"))].length;
+    return total > staticReads;
+  }
+  let dynamic = false;
+  const visit = (node: TypeScript.Node): void => {
+    if (
+      ts.isIdentifier(node)
+      && node.text === reader.binding
+      && node.getStart(reader.source.sourceFile) !== reader.declarationStart
+      && isReferenceIdentifier(node)
+    ) {
+      const parent = node.parent;
+      if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
+        if (ts.isIdentifier(parent.name)) used.add(parent.name.text);
+        else dynamic = true;
+        return;
+      }
+      if (ts.isElementAccessExpression(parent) && parent.expression === node) {
+        if (isStringValue(parent.argumentExpression)) used.add(parent.argumentExpression.text);
+        else dynamic = true;
+        return;
+      }
+      dynamic = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(reader.source.sourceFile);
+  return dynamic;
 }
 
 function resolveRelative(fromFile: string, specifier: string): string | null {
@@ -404,12 +687,12 @@ function resolveRelative(fromFile: string, specifier: string): string | null {
 
 function configAnalysis(
   root: string,
-  sources: { path: string; text: string }[],
+  sources: readonly SourceUnit[],
 ): { candidates: SurfaceCandidate[]; blockers: SurfaceBlocker[] } {
   const candidates: SurfaceCandidate[] = [];
   const blockers: SurfaceBlocker[] = [];
   for (const source of sources) {
-    if (hasDynamicModuleLoad(source.text)) {
+    if (hasDynamicModuleLoad(source)) {
       blockers.push({
         kind: "config-reader-dynamic",
         file: source.path,
@@ -439,23 +722,7 @@ function configAnalysis(
       continue;
     }
 
-    const readers: { file: string; binding: string }[] = [];
-    for (const source of sources) {
-      for (const match of source.text.matchAll(
-        /import\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["']/g,
-      )) {
-        if (resolveRelative(source.path, match[2] ?? "") === file && match[1]) {
-          readers.push({ file: source.path, binding: match[1] });
-        }
-      }
-      for (const match of source.text.matchAll(
-        /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*["']([^"']+)["']\s*\)/g,
-      )) {
-        if (resolveRelative(source.path, match[2] ?? "") === file && match[1]) {
-          readers.push({ file: source.path, binding: match[1] });
-        }
-      }
-    }
+    const readers = sources.flatMap((source) => configReaders(source, file));
     if (readers.length === 0) {
       blockers.push({
         kind: "config-reader-unknown",
@@ -466,25 +733,7 @@ function configAnalysis(
     }
 
     const used = new Set<string>();
-    let dynamic = false;
-    for (const reader of readers) {
-      const source = sources.find((item) => item.path === reader.file);
-      if (!source) continue;
-      const binding = escapeRegExp(reader.binding);
-      const text = withoutBindingDeclaration(source.text, reader.binding);
-      const staticPattern = new RegExp(
-        `\\b${binding}\\s*\\.\\s*([A-Za-z_$][\\w$]*)|\\b${binding}\\s*\\[\\s*["']([^"']+)["']\\s*\\]`,
-        "g",
-      );
-      let staticReads = 0;
-      for (const match of text.matchAll(staticPattern)) {
-        staticReads += 1;
-        const key = match[1] ?? match[2];
-        if (key) used.add(key);
-      }
-      const total = [...text.matchAll(new RegExp(`\\b${binding}\\b`, "g"))].length;
-      if (total > staticReads) dynamic = true;
-    }
+    const dynamic = readers.some((reader) => configReaderDynamic(reader, used));
     if (dynamic) {
       blockers.push({
         kind: "config-dynamic-access",
@@ -698,6 +947,7 @@ export function analyzeSurface(
   snapshot: SurfaceSnapshot,
   options: SurfaceOptions = {},
 ): SurfaceReport {
+  analysisRoot = root;
   const inputs = surfaceInputs(root, snapshot, options);
   const cacheKey = options.cacheDir
     ? surfaceCacheKey(root, inputs, snapshot, options)

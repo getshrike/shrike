@@ -2,22 +2,29 @@
  * Opt-in semantic similarity candidates.
  *
  * Similarity is a review aid, never proof. The default model is a pinned,
- * deterministic structural embedding: identifiers, numbers, and strings are
- * normalized, then token shingles are hashed into a fixed vector. That keeps
- * the result reproducible and offline while still surfacing functions with the
- * same shape. A user-provided command can replace the model.
+ * deterministic structural embedding: the TypeScript AST node-kind sequence
+ * drops identifiers, literals, comments, and formatting, then 3-grams are
+ * hashed into a fixed vector. MinHash banding proposes pairs before an exact
+ * cosine check, so 10k functions need not compare all pairs. A user-provided
+ * command can replace the model.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+import { lazyTypeScript } from "@shrike/ts-runtime";
+import type * as TypeScript from "typescript";
+
+let analysisRoot = process.cwd();
+const ts = lazyTypeScript(() => analysisRoot);
 
 /** Code-point comparison. Never use locale collation in analysis output. */
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-export const SIMILAR_MODEL = "shrike-structural-v1";
-export const SIMILAR_MODEL_VERSION = "1";
+export const SIMILAR_MODEL = "shrike-structural-v2";
+export const SIMILAR_MODEL_VERSION = "2";
 export const DEFAULT_THRESHOLD = 0.85;
 export const DEFAULT_MAX_CANDIDATES = 200;
 
@@ -76,6 +83,7 @@ export async function analyzeSimilar(
   input: SimilarInput,
   options: SimilarOptions = {},
 ): Promise<SimilarReport> {
+  analysisRoot = root;
   const model = options.model ?? SIMILAR_MODEL;
   if (model !== SIMILAR_MODEL && !options.command) {
     throw new SimilarUnavailableError(
@@ -88,9 +96,10 @@ export async function analyzeSimilar(
     .filter((symbol) => symbol.span.end > symbol.span.start)
     .sort((left, right) => compareText(left.key, right.key));
   const contentHashes = new Map(input.files.map((file) => [file.path, file.contentHash ?? null]));
-  const bodies = symbols.map((symbol) => ({
-    symbol,
-    text: readBody(root, symbol),
+  const bodies = readBodies(root, symbols).map((text, index) => ({
+    symbol: symbols[index]!,
+    text,
+    shingles: structuralShingles(text),
   }));
   const inputHash = hashInput(model, bodies.map((body) => `${body.symbol.key}\0${body.text}`));
   const cacheDir = options.cacheDir === null
@@ -104,7 +113,7 @@ export async function analyzeSimilar(
     : bodies.map(() => null);
   const vectors = options.command
     ? await commandEmbeddings(options.command, bodies.map((body) => body.text), options.timeoutMs ?? 60_000)
-    : bodies.map((body, index) => cached[index] ?? embed(body.text));
+    : bodies.map((body, index) => cached[index] ?? embedShingles(body.shingles));
   if (cacheDir && !options.command) {
     for (let index = 0; index < bodies.length; index += 1) {
       const body = bodies[index]!;
@@ -117,26 +126,39 @@ export async function analyzeSimilar(
 
   const candidates: SimilarCandidate[] = [];
   const maxCandidates = options.maxCandidates ?? DEFAULT_MAX_CANDIDATES;
-  for (let left = 0; left < symbols.length; left += 1) {
-    for (let right = left + 1; right < symbols.length; right += 1) {
-      const score = cosine(vectors[left]!, vectors[right]!);
-      if (score < threshold) continue;
-      candidates.push({
-        a: symbols[left]!.key,
-        b: symbols[right]!.key,
-        score: Math.round(score * 10_000) / 10_000,
-        disclaimer: "candidate, not proof; review both functions",
-      });
-    }
+  const signatures = options.command
+    ? null
+    : bodies.map((body) => minhashShingles(body.shingles));
+  const pairs = signatures === null || threshold < 0.1
+    ? allPairs(symbols.length)
+    : lshPairs(signatures, threshold);
+  for (const [left, right] of pairs.pairs) {
+    const score = cosine(vectors[left]!, vectors[right]!);
+    if (score < threshold) continue;
+    candidates.push({
+      a: symbols[left]!.key,
+      b: symbols[right]!.key,
+      score: Math.round(score * 10_000) / 10_000,
+      disclaimer: "candidate, not proof; review both functions",
+    });
   }
   candidates.sort((left, right) =>
     right.score - left.score ||
     compareText(left.a, right.a) ||
     compareText(left.b, right.b),
   );
-  const diagnostics = candidates.length > maxCandidates
-    ? [{ code: "candidates-truncated", message: `kept ${maxCandidates} of ${candidates.length} candidates` }]
-    : [];
+  const diagnostics: SimilarReport["diagnostics"] = [];
+  if (pairs.truncated) {
+    diagnostics.push({
+      code: "candidates-truncated",
+      message: `pair generation stopped after ${MAX_PAIR_CANDIDATES} candidate pairs`,
+    });
+  } else if (candidates.length > maxCandidates) {
+    diagnostics.push({
+      code: "candidates-truncated",
+      message: `kept ${maxCandidates} of ${candidates.length} candidates`,
+    });
+  }
   return {
     schemaVersion: "1.0",
     kind: "similar",
@@ -156,11 +178,17 @@ function normalizeThreshold(value: number | undefined): number {
   return value;
 }
 
-function readBody(root: string, symbol: SimilarSymbol): string {
-  const path = join(root, symbol.file);
-  if (!existsSync(path)) return "";
-  const bytes = readFileSync(path);
-  return bytes.subarray(symbol.span.start, symbol.span.end).toString("utf8");
+function readBodies(root: string, symbols: readonly SimilarSymbol[]): string[] {
+  const files = new Map<string, Buffer>();
+  return symbols.map((symbol) => {
+    let bytes = files.get(symbol.file);
+    if (bytes === undefined) {
+      const path = join(root, symbol.file);
+      bytes = existsSync(path) ? readFileSync(path) : Buffer.alloc(0);
+      files.set(symbol.file, bytes);
+    }
+    return bytes.subarray(symbol.span.start, symbol.span.end).toString("utf8");
+  });
 }
 
 function hashInput(model: string, bodies: string[]): string {
@@ -175,14 +203,20 @@ function hashInput(model: string, bodies: string[]): string {
 }
 
 const DIMENSIONS = 256;
+const SIGNATURE_SIZE = 128;
+const MAX_PAIR_CANDIDATES = 50_000;
 
-/** Structural embedding: normalized token 3-grams hashed into 256 buckets. */
+/**
+ * Structural embedding: an AST node-kind sequence with identifiers, literals,
+ * comments, and formatting removed, then token 3-grams hashed into 256 buckets.
+ */
 export function embed(text: string): number[] {
-  const tokens = normalizeTokens(text);
+  return embedShingles(structuralShingles(text));
+}
+
+function embedShingles(shingles: readonly string[]): number[] {
   const vector = new Array<number>(DIMENSIONS).fill(0);
-  if (tokens.length === 0) return vector;
-  for (let index = 0; index < tokens.length; index += 1) {
-    const shingle = tokens.slice(index, index + 3).join(" ");
+  for (const shingle of shingles) {
     const bucket = fnv1a(shingle) % DIMENSIONS;
     vector[bucket] = (vector[bucket] ?? 0) + 1;
   }
@@ -191,64 +225,114 @@ export function embed(text: string): number[] {
   return vector.map((value) => value / norm);
 }
 
-function normalizeTokens(text: string): string[] {
-  const masked = maskCommentsAndStrings(text);
+function structuralShingles(text: string): string[] {
+  const sourceFile = ts.createSourceFile(
+    "body.ts",
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
   const tokens: string[] = [];
-  const pattern = /[A-Za-z_$][A-Za-z0-9_$]*|\d+(?:\.\d+)?|[^\s]/g;
-  for (const match of masked.matchAll(pattern)) {
-    const token = match[0];
-    if (/^[A-Za-z_$]/.test(token)) {
-      tokens.push(KEYWORDS.has(token) ? token : "ID");
-    } else if (/^\d/.test(token)) {
-      tokens.push("NUM");
-    } else {
-      tokens.push(token);
-    }
+  const visit = (node: TypeScript.Node): void => {
+    tokens.push(String(node.kind));
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  const shingles: string[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    shingles.push(tokens.slice(index, index + 3).join(" "));
   }
-  return tokens;
+  return shingles;
 }
 
-const KEYWORDS = new Set([
-  "async", "await", "break", "case", "catch", "class", "const", "continue",
-  "default", "delete", "do", "else", "export", "extends", "finally", "for",
-  "from", "function", "if", "import", "in", "instanceof", "let", "new",
-  "of", "return", "static", "switch", "throw", "try", "typeof", "var",
-  "void", "while", "with", "yield", "true", "false", "null", "undefined",
-]);
-
-function maskCommentsAndStrings(text: string): string {
-  let output = "";
-  let index = 0;
-  while (index < text.length) {
-    const char = text[index]!;
-    const next = text[index + 1];
-    if (char === "/" && next === "/") {
-      while (index < text.length && text[index] !== "\n") index += 1;
-      output += " ";
-      continue;
+/** MinHash signature over the unique structural shingles of a body. */
+function minhashShingles(shingles: readonly string[]): number[] {
+  const signature = new Array<number>(SIGNATURE_SIZE).fill(0xffffffff);
+  const seen = new Set<string>();
+  for (const shingle of shingles) {
+    if (seen.has(shingle)) continue;
+    seen.add(shingle);
+    const base = fnv1a(shingle);
+    for (let index = 0; index < SIGNATURE_SIZE; index += 1) {
+      const hash = mix32(base, index);
+      if (hash < signature[index]!) signature[index] = hash;
     }
-    if (char === "/" && next === "*") {
-      index += 2;
-      while (index < text.length && !(text[index] === "*" && text[index + 1] === "/")) index += 1;
-      index += 2;
-      output += " ";
-      continue;
-    }
-    if (char === "'" || char === '"' || char === "`") {
-      const quote = char;
-      index += 1;
-      while (index < text.length) {
-        if (text[index] === "\\") { index += 2; continue; }
-        if (text[index] === quote) { index += 1; break; }
-        index += 1;
-      }
-      output += " STR ";
-      continue;
-    }
-    output += char;
-    index += 1;
   }
-  return output;
+  return signature;
+}
+
+function mix32(value: number, seed: number): number {
+  let hash = (value ^ Math.imul(seed + 1, 0x9e3779b1)) >>> 0;
+  hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b) >>> 0;
+  hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35) >>> 0;
+  return (hash ^ (hash >>> 16)) >>> 0;
+}
+
+interface PairSet {
+  pairs: Array<[number, number]>;
+  truncated: boolean;
+}
+
+function allPairs(count: number): PairSet {
+  const pairs: Array<[number, number]> = [];
+  let truncated = false;
+  for (let left = 0; left < count; left += 1) {
+    for (let right = left + 1; right < count; right += 1) {
+      if (pairs.length >= MAX_PAIR_CANDIDATES) {
+        truncated = true;
+        break;
+      }
+      pairs.push([left, right]);
+    }
+    if (truncated) break;
+  }
+  return { pairs, truncated };
+}
+
+/**
+ * Band the MinHash signatures and keep only pairs that collide in at least one
+ * band. The band shape follows the requested threshold; exact cosine still
+ * decides whether a pair is a candidate.
+ */
+function lshPairs(signatures: number[][], threshold: number): PairSet {
+  const rows = threshold >= 0.9 ? 8 : threshold >= 0.7 ? 4 : 2;
+  const bands = Math.max(1, Math.floor(SIGNATURE_SIZE / rows));
+  const buckets = new Map<string, number[]>();
+  for (let index = 0; index < signatures.length; index += 1) {
+    const signature = signatures[index]!;
+    for (let band = 0; band < bands; band += 1) {
+      const start = band * rows;
+      const key = `${band}:${signature.slice(start, start + rows).join(",")}`;
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(index);
+      else buckets.set(key, [index]);
+    }
+  }
+  const seen = new Set<string>();
+  const pairs: Array<[number, number]> = [];
+  let truncated = false;
+  for (const bucket of buckets.values()) {
+    if (bucket.length < 2) continue;
+    for (let left = 0; left < bucket.length; left += 1) {
+      for (let right = left + 1; right < bucket.length; right += 1) {
+        const a = Math.min(bucket[left]!, bucket[right]!);
+        const b = Math.max(bucket[left]!, bucket[right]!);
+        const key = `${a}:${b}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (pairs.length >= MAX_PAIR_CANDIDATES) {
+          truncated = true;
+          break;
+        }
+        pairs.push([a, b]);
+      }
+      if (truncated) break;
+    }
+    if (truncated) break;
+  }
+  pairs.sort((left, right) => left[0] - right[0] || left[1] - right[1]);
+  return { pairs, truncated };
 }
 
 function fnv1a(value: string): number {

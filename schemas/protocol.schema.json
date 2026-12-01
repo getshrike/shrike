@@ -154,6 +154,22 @@
           ],
           "description": "Snapshot object or snapshot path/content hash for plan, proof, and build joins."
         },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^#]+#[^#]+$"
+          },
+          "description": "Stable symbol keys selected for deletion edits."
+        },
+        "wholeFiles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^#]+$"
+          },
+          "description": "Repository-relative files to delete whole."
+        },
         "baseSnapshot": {
           "$ref": "graph-snapshot.schema.json",
           "description": "Merge-base snapshot for delta."
@@ -316,6 +332,7 @@
             "guard",
             "sources",
             "manifests",
+            "edits",
             "shutdown"
           ]
         },
@@ -552,6 +569,34 @@
                 "required": [
                   "root"
                 ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "edits"
+              }
+            },
+            "required": [
+              "command"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "required": [
+                  "root",
+                  "snapshot",
+                  "symbols"
+                ],
+                "properties": {
+                  "snapshot": {
+                    "$ref": "graph-snapshot.schema.json"
+                  }
+                }
               }
             }
           }

@@ -264,12 +264,21 @@ baseline → apply → check → compare → revert-or-keep
    `--allow-dirty`.
    Each batch restores the tree and re-analyzes it before editing, so a file
    that contributes symbols to more than one batch is patched with current
-   spans rather than the plan-time offsets. When every symbol of a file is
-   deleted and its module is not live for side effects, the whole file is
-   removed; deleting the only specifier of a re-export statement removes the
-   statement instead of leaving `export { }`, and an import specifier that
-   names a deleted symbol is removed when its file is retained for side
-   effects.
+   byte offsets rather than the plan-time spans. The host then asks the engine
+   for byte-exact edits (`edits` command) for that batch: the engine reparses
+   each affected file and returns non-overlapping UTF-8 ranges for whole
+   statements, individual declarators and their separating commas, named
+   import and re-export specifiers, and local export clauses. The engine
+   applies its own ranges and rejects the batch if the edited file does not
+   parse; the host checks the ranges against the analyzed bytes and writes
+   only after every file passes. When every symbol of a file is deleted and
+   its module is not live for side effects, the whole file is removed;
+   deleting the only specifier of a re-export statement removes the statement
+   instead of leaving `export { }`. Import bindings are matched to deleted
+   symbols through the resolved module edges: a platform-neutral import loses
+   a specifier only when every resolved variant is deleted, a namespace import
+   survives a partial module deletion, and `export * as ns from "./m"` is
+   removed with its alias.
 3. **Check** — tiers: fast (typecheck, lint) for hooks, standard (+test) for
    local, full (+build) for CI/PR. Commands come from project scripts or
    `shrike.config.ts`; the verifier does not guess when config supplies one.

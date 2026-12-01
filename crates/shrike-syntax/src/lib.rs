@@ -8,7 +8,7 @@
 mod parse;
 mod summary;
 
-pub use parse::{parse_file, parse_source};
+pub use parse::{parse_file, parse_source, with_semantic};
 pub use summary::{
     BindingKind, ClassBindingRecord, ClassMemberKind, ClassMemberRecord, ClassRecord,
     ComponentContractProp, ComponentContractRecord, ComponentPropRecord, DeadBranchRecord,

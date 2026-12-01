@@ -107,8 +107,8 @@ never` exits `0` even when it reports findings.
 | `shrike security` | Source-to-sink candidates and blind spots (opt-in) | no |
 | `shrike coverage --runtime <dir>|--tests <file>` | Normalize coverage and join it to symbols (opt-in) | no |
 | `shrike type-aware` | Confirm candidates with the TypeScript checker (optional) | no |
-| `shrike similar [--model <id>]` | Semantic similarity candidates (optional) | no |
-| `shrike mutation [--changed|--all]` | Mutation testing with a baseline and timeout (opt-in) | cache |
+| `shrike similar [--model <id>]` | Semantic similarity candidates from AST-normalized shingles with MinHash/LSH proposal (optional) | no |
+| `shrike mutation [--changed|--all]` | AST-span mutation testing with a baseline and timeout (opt-in) | cache |
 | `shrike clean [--base <ref>] [--with coverage|runtime|type-aware]` | Alias of `prune`; verified branch cleanup; optional analyses can block a candidate | yes (worktree) |
 | `shrike clean --all [--with coverage|runtime|type-aware] [--tests]` | Explicit current-state cleanup with optional evidence gating | yes (worktree) |
 | `shrike clean --session [--tests]` | Verified cleanup of files changed since the session base; `--tests` also removes test-only files | yes (worktree) |
@@ -155,10 +155,13 @@ closed.
 
 `--with surface` runs the static string-surface search for env declarations,
 translation keys, config keys, and `public/` assets. Use `--with env`, `i18n`,
-`config-keys`, or `assets` for one family. The search is opt-in, cached by the
-source and declaration content, and fails closed: a dynamic env read,
-translation call, config access, or constructed URL suppresses that family with
-a diagnostic. `report` and `plan` project every result as `blocked` with a
+`config-keys`, or `assets` for one family. Reads are located in the TypeScript
+AST, so comments and string literals never count as a use; the analysis resolves
+the `typescript` package installed in the analyzed project and reports a clear
+error when it is missing. A dynamic env read,
+translation call, config access, or constructed URL still suppresses that
+family with a diagnostic. The search is opt-in, cached by the source and
+declaration content, and fails closed. `report` and `plan` project every result as `blocked` with a
 `policy` gap because an external consumer can read a key outside the analyzed
 source. `clean --with <family>` is the explicit policy decision: it removes a
 whole declaration line, a whole JSON member, or a whole asset file, verifies the
@@ -240,11 +243,11 @@ authorize a deletion on their own. The verifier remains the only authority.
 | Guard-and-Go (`shrike guard`) | Dead code retained behind a new guard or fallback after a change | on for deltas |
 | Health (`shrike health`) | Cyclomatic complexity, CRAP, and churn hotspots | off |
 | Architecture (`shrike arch`) | SCC cycles and zone-boundary violations | off |
-| Flags (`shrike flags`) | Feature-flag reads, providers, retirement reasons, and optional age | off |
-| Styling (`shrike style`) | Unused CSS Module classes, keyframes, font faces, custom-property tokens, duplicate blocks, broken references | off |
-| Security (`shrike security`) | Source-to-sink candidates and blind spots; never auto-fixes | off |
-| Similarity (`shrike similar`) | Optional model-backed semantic pairs, cached by input hash | off |
-| Mutation (`shrike mutation`) | Surviving mutants against a baseline; skips vendor, generated, side-effectful, and public files by default | off |
+| Flags (`shrike flags`) | Feature-flag reads, providers, retirement reasons, and optional age; reads are AST-resolved, so comments and strings never count | off |
+| Styling (`shrike style`) | Unused CSS Module classes, keyframes, font faces, custom-property tokens, duplicate blocks, broken references; `composes` and `:global`/`:local` scopes are respected | off |
+| Security (`shrike security`) | AST source-to-sink candidates and blind spots; never auto-fixes | off |
+| Similarity (`shrike similar`) | Optional AST-shingle pairs with MinHash/LSH proposal, cached by input hash | off |
+| Mutation (`shrike mutation`) | Surviving AST-span mutants against a baseline; skips vendor, generated, side-effectful, and public files by default | off |
 
 Guard-and-Go reports only a symbol that was live in the base, is dead in the
 head, and is still declared under a new guard. Provider-backed feature-flag

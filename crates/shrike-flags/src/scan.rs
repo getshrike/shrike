@@ -1,7 +1,16 @@
-//! Deterministic source scan for flag reads.
+//! Deterministic AST scan for flag reads and literal guards.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use oxc_ast::ast::{
+    BindingIdentifier, BindingPattern, BindingPatternKind, CallExpression, ChainElement,
+    ComputedMemberExpression, ExportNamedDeclaration, Expression, IdentifierReference, IfStatement,
+    MemberExpression, Statement, StaticMemberExpression, UnaryOperator, VariableDeclaration,
+};
+use oxc_ast_visit::Visit;
+use oxc_ast_visit::walk;
+use oxc_semantic::{Scoping, SymbolId};
+use oxc_span::{GetSpan, Span as OxcSpan};
 use shrike_core::{LineIndex, Span};
 
 use crate::types::{
@@ -26,65 +35,31 @@ const CALL_PROVIDERS: &[(&str, &str)] = &[
     ("isEnabled", "config"),
 ];
 
-fn identifier_at(source: &str, start: usize) -> Option<(String, usize)> {
-    let mut end = start;
-    for (offset, ch) in source[start..].char_indices() {
-        let allowed = ch == '_' || ch == '$' || ch.is_alphanumeric() || !ch.is_ascii();
-        if allowed {
-            end = start + offset + ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    if end == start {
-        None
-    } else {
-        Some((source[start..end].to_string(), end))
-    }
+const FLAG_OBJECTS: &[&str] = &["flags", "featureFlags", "features"];
+
+/// Symbol identity when semantic analysis resolved it, otherwise the name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum VarKey {
+    Symbol(SymbolId),
+    Name(String),
 }
 
-fn skip_whitespace(source: &str, mut index: usize) -> usize {
-    while let Some(ch) = source[index..].chars().next() {
-        if ch.is_whitespace() {
-            index += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    index
+struct ReadFact {
+    name: String,
+    provider: &'static str,
+    span: Span,
 }
 
-fn string_at(source: &str, index: usize) -> Option<(String, usize)> {
-    let quote = source[index..].chars().next()?;
-    if quote != '\'' && quote != '"' && quote != '`' {
-        return None;
-    }
-    let mut end = index + quote.len_utf8();
-    let mut value = String::new();
-    while let Some(ch) = source[end..].chars().next() {
-        if ch == '\\' {
-            let next = source[end + ch.len_utf8()..].chars().next()?;
-            value.push(next);
-            end += ch.len_utf8() + next.len_utf8();
-            continue;
-        }
-        end += ch.len_utf8();
-        if ch == quote {
-            return Some((value, end));
-        }
-        if ch == '\n' {
-            return None;
-        }
-        value.push(ch);
-    }
-    None
+struct DeclarationFact {
+    name: String,
+    value: Option<bool>,
+    exported: bool,
 }
 
-fn find_all(source: &str, needle: &str) -> Vec<usize> {
-    source
-        .match_indices(needle)
-        .map(|(index, _)| index)
-        .collect()
+#[derive(Clone)]
+struct Declaration {
+    value: Option<bool>,
+    exported: bool,
 }
 
 fn add_site(
@@ -92,7 +67,7 @@ fn add_site(
     name: &str,
     provider: &str,
     file: &str,
-    span: shrike_core::Span,
+    span: Span,
 ) {
     let record = flags.entry(name.to_string()).or_insert_with(|| FlagRecord {
         name: name.to_string(),
@@ -110,142 +85,96 @@ fn add_site(
     });
 }
 
-/// Bytes that are executable code, excluding comments and string literals.
-///
-/// Branch detection is deliberately conservative. A brace or `if` inside a
-/// string or comment must never become a deletion span, so the mask marks
-/// those bytes as non-code before any structural scan.
-fn code_mask(source: &str) -> Vec<bool> {
-    let bytes = source.as_bytes();
-    let mut mask = vec![true; bytes.len()];
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'/' if index + 1 < bytes.len() && bytes[index + 1] == b'/' => {
-                while index < bytes.len() && bytes[index] != b'\n' {
-                    mask[index] = false;
-                    index += 1;
-                }
-            }
-            b'/' if index + 1 < bytes.len() && bytes[index + 1] == b'*' => {
-                mask[index] = false;
-                mask[index + 1] = false;
-                index += 2;
-                while index + 1 < bytes.len() {
-                    mask[index] = false;
-                    if bytes[index] == b'*' && bytes[index + 1] == b'/' {
-                        mask[index + 1] = false;
-                        index += 2;
-                        break;
-                    }
-                    index += 1;
-                }
-            }
-            b'\'' | b'"' | b'`' => {
-                let quote = bytes[index];
-                mask[index] = false;
-                index += 1;
-                while index < bytes.len() {
-                    mask[index] = false;
-                    if bytes[index] == b'\\' && index + 1 < bytes.len() {
-                        mask[index + 1] = false;
-                        index += 2;
-                        continue;
-                    }
-                    if bytes[index] == quote {
-                        index += 1;
-                        break;
-                    }
-                    index += 1;
-                }
-            }
-            _ => index += 1,
+fn path_segments(expression: &Expression<'_>) -> Option<Vec<String>> {
+    match expression {
+        Expression::Identifier(identifier) => Some(vec![identifier.name.to_string()]),
+        Expression::MetaProperty(meta) => Some(vec![
+            meta.meta.name.to_string(),
+            meta.property.name.to_string(),
+        ]),
+        Expression::ChainExpression(chain) => chain_path(&chain.expression),
+        Expression::ParenthesizedExpression(paren) => path_segments(&paren.expression),
+        Expression::TSAsExpression(cast) => path_segments(&cast.expression),
+        Expression::TSSatisfiesExpression(cast) => path_segments(&cast.expression),
+        Expression::TSTypeAssertion(cast) => path_segments(&cast.expression),
+        Expression::TSNonNullExpression(cast) => path_segments(&cast.expression),
+        Expression::TSInstantiationExpression(instantiation) => {
+            path_segments(&instantiation.expression)
         }
+        _ => member_path(expression.as_member_expression()?),
     }
-    mask
 }
 
-fn is_identifier(text: &str) -> bool {
-    let mut chars = text.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !(first == '_' || first == '$' || first.is_alphabetic() || !first.is_ascii()) {
-        return false;
+fn chain_path(element: &ChainElement<'_>) -> Option<Vec<String>> {
+    match element {
+        ChainElement::CallExpression(call) => path_segments(&call.callee),
+        ChainElement::TSNonNullExpression(expression) => path_segments(&expression.expression),
+        _ => member_path(element.member_expression()?),
     }
-    chars.all(|ch| ch == '_' || ch == '$' || ch.is_alphanumeric() || !ch.is_ascii())
 }
 
-fn word_at(source: &str, mask: &[bool], position: usize, word: &str) -> bool {
-    let end = position + word.len();
-    if end > source.len() || !mask[position..end].iter().all(|flag| *flag) {
-        return false;
-    }
-    if &source[position..end] != word {
-        return false;
-    }
-    if position > 0 {
-        let previous = source.as_bytes()[position - 1];
-        if previous.is_ascii_alphanumeric() || previous == b'_' || previous == b'$' {
-            return false;
+fn member_path(member: &MemberExpression<'_>) -> Option<Vec<String>> {
+    match member {
+        MemberExpression::StaticMemberExpression(member) => {
+            let mut path = path_segments(&member.object)?;
+            path.push(member.property.name.to_string());
+            Some(path)
         }
-    }
-    if end < source.len() {
-        let next = source.as_bytes()[end];
-        if next.is_ascii_alphanumeric() || next == b'_' || next == b'$' {
-            return false;
-        }
-    }
-    true
-}
-
-fn matching_brace(
-    source: &str,
-    mask: &[bool],
-    open: usize,
-    open_byte: u8,
-    close_byte: u8,
-) -> Option<usize> {
-    if open >= source.len() || !mask[open] || source.as_bytes()[open] != open_byte {
-        return None;
-    }
-    let mut depth = 1usize;
-    let mut index = open + 1;
-    while index < source.len() {
-        if mask[index] {
-            if source.as_bytes()[index] == open_byte {
-                depth += 1;
-            } else if source.as_bytes()[index] == close_byte {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(index);
-                }
+        MemberExpression::ComputedMemberExpression(member) => {
+            let mut path = path_segments(&member.object)?;
+            if let Some(key) = static_string(&member.expression) {
+                path.push(key);
             }
+            Some(path)
         }
-        index += 1;
+        MemberExpression::PrivateFieldExpression(member) => {
+            let mut path = path_segments(&member.object)?;
+            path.push(format!("#{}", member.field.name));
+            Some(path)
+        }
     }
-    None
 }
 
-fn identifier_occurrences<'a>(
-    source: &'a str,
-    mask: &'a [bool],
-    name: &'a str,
-) -> impl Iterator<Item = usize> + 'a {
-    source
-        .match_indices(name)
-        .map(|(position, _)| position)
-        .filter(move |position| {
-            let end = position + name.len();
-            mask.get(*position..end)
-                .is_some_and(|slice| slice.iter().all(|flag| *flag))
-                && (*position == 0
-                    || !matches!(source.as_bytes()[position - 1], b'_' | b'$')
-                        && !source.as_bytes()[position - 1].is_ascii_alphanumeric())
-                && (end >= source.len()
-                    || !matches!(source.as_bytes()[end], b'_' | b'$')
-                        && !source.as_bytes()[end].is_ascii_alphanumeric())
-        })
+fn static_string(expression: &Expression<'_>) -> Option<String> {
+    match expression {
+        Expression::StringLiteral(literal) => Some(literal.value.to_string()),
+        Expression::TemplateLiteral(template) if template.expressions.is_empty() => template
+            .quasis
+            .first()
+            .map(|quasi| quasi.value.raw.to_string()),
+        Expression::ParenthesizedExpression(paren) => static_string(&paren.expression),
+        _ => None,
+    }
+}
+
+fn boolean_literal(expression: &Expression<'_>) -> Option<bool> {
+    match expression {
+        Expression::BooleanLiteral(literal) => Some(literal.value),
+        Expression::ParenthesizedExpression(paren) => boolean_literal(&paren.expression),
+        _ => None,
+    }
+}
+
+fn simple_binding<'a>(pattern: &'a BindingPattern<'a>) -> Option<&'a BindingIdentifier<'a>> {
+    match &pattern.kind {
+        BindingPatternKind::BindingIdentifier(identifier) => Some(identifier),
+        _ => None,
+    }
+}
+
+fn binding_key(identifier: &BindingIdentifier<'_>) -> VarKey {
+    identifier
+        .symbol_id
+        .get()
+        .map_or_else(|| VarKey::Name(identifier.name.to_string()), VarKey::Symbol)
+}
+
+fn reference_key(reference: &IdentifierReference<'_>, scoping: &Scoping) -> VarKey {
+    let symbol = reference
+        .reference_id
+        .get()
+        .and_then(|id| scoping.get_reference(id).symbol_id());
+    symbol.map_or_else(|| VarKey::Name(reference.name.to_string()), VarKey::Symbol)
 }
 
 fn line_prefix_is_whitespace(source: &str, position: usize) -> bool {
@@ -253,105 +182,251 @@ fn line_prefix_is_whitespace(source: &str, position: usize) -> bool {
     source[start..position].chars().all(char::is_whitespace)
 }
 
-/// Find literal-constant `if` guards whose live path is empty.
-///
-/// Only braced `if (FLAG) { ... } else { ... }` forms are considered. The
-/// whole statement is removable only when the branch that executes contains no
-/// code; anything else would need a rewrite that can change scoping.
-fn flag_branches(
-    source: &str,
-    index: &LineIndex,
-    literals: &BTreeMap<String, (bool, Span)>,
-    exported: &BTreeSet<String>,
-) -> (
-    Vec<(String, FlagBranch)>,
-    BTreeSet<String>,
-    BTreeSet<String>,
-) {
-    let mask = code_mask(source);
-    let mut branches = Vec::new();
-    let mut identical = BTreeSet::new();
-    let mut empty = BTreeSet::new();
-    let mut position = 0usize;
-    while position < source.len() {
-        if !word_at(source, &mask, position, "if") {
-            position += 1;
-            continue;
-        }
-        // `else if` would leave a dangling `else` if this span were removed.
-        let mut previous = position;
-        while previous > 0 && source.as_bytes()[previous - 1].is_ascii_whitespace() {
-            previous -= 1;
-        }
-        if previous >= 4 && &source[previous - 4..previous] == "else" {
-            position += 2;
-            continue;
-        }
-        if !line_prefix_is_whitespace(source, position) {
-            position += 2;
-            continue;
-        }
-        let cursor = skip_whitespace(source, position + 2);
-        if cursor >= source.len() || source.as_bytes()[cursor] != b'(' || !mask[cursor] {
-            position += 2;
-            continue;
-        }
-        let Some(test_close) = matching_brace(source, &mask, cursor, b'(', b')') else {
-            position += 2;
-            continue;
-        };
-        let test = source[cursor + 1..test_close].trim();
-        let (name, negated) = if let Some(rest) = test.strip_prefix('!') {
-            (rest.trim(), true)
-        } else {
-            (test, false)
-        };
-        if !is_identifier(name) {
-            position = test_close + 1;
-            continue;
-        }
-        let Some((value, declaration_span)) = literals.get(name) else {
-            position = test_close + 1;
-            continue;
-        };
-        if exported.contains(name) {
-            position = test_close + 1;
-            continue;
-        }
-        let then_start = skip_whitespace(source, test_close + 1);
-        if then_start >= source.len() || source.as_bytes()[then_start] != b'{' || !mask[then_start]
-        {
-            position = test_close + 1;
-            continue;
-        }
-        let Some(then_close) = matching_brace(source, &mask, then_start, b'{', b'}') else {
-            position = test_close + 1;
-            continue;
-        };
-        let then_body = source[then_start + 1..then_close].trim();
+fn env_prefix_len(path: &[String]) -> Option<usize> {
+    if path.len() >= 2 && path[0] == "process" && path[1] == "env" {
+        Some(2)
+    } else if path.len() >= 3 && path[0] == "import" && path[1] == "meta" && path[2] == "env" {
+        Some(3)
+    } else {
+        None
+    }
+}
 
-        let mut has_else = false;
-        let mut else_body = "";
-        let mut statement_end = then_close;
-        if word_at(
-            source,
-            &mask,
-            skip_whitespace(source, then_close + 1),
-            "else",
-        ) {
-            let else_word = skip_whitespace(source, then_close + 1);
-            let brace = skip_whitespace(source, else_word + 4);
-            if brace >= source.len() || source.as_bytes()[brace] != b'{' || !mask[brace] {
-                position = then_close + 1;
-                continue;
+fn is_flag_object(name: &str) -> bool {
+    FLAG_OBJECTS.contains(&name)
+}
+
+#[derive(Default)]
+struct ExportCollector {
+    declaration_spans: Vec<OxcSpan>,
+    names: BTreeSet<String>,
+}
+
+impl<'a> Visit<'a> for ExportCollector {
+    fn visit_export_named_declaration(&mut self, export: &ExportNamedDeclaration<'a>) {
+        if let Some(declaration) = &export.declaration {
+            self.declaration_spans.push(declaration.span());
+        }
+        for specifier in &export.specifiers {
+            self.names.insert(specifier.local.name().to_string());
+        }
+        walk::walk_export_named_declaration(self, export);
+    }
+}
+
+struct FactCollector<'s> {
+    source: &'s str,
+    index: &'s LineIndex,
+    scoping: &'s Scoping,
+    exported_spans: &'s [OxcSpan],
+    exported_names: &'s BTreeSet<String>,
+    reads: Vec<ReadFact>,
+    declarations: Vec<DeclarationFact>,
+    local_literals: BTreeMap<VarKey, (bool, Span)>,
+    exported_keys: BTreeSet<VarKey>,
+    references: BTreeMap<VarKey, Vec<OxcSpan>>,
+    dynamic: bool,
+}
+
+impl FactCollector<'_> {
+    fn add_read(&mut self, name: String, provider: &'static str, span: OxcSpan) {
+        self.reads.push(ReadFact {
+            name,
+            provider,
+            span: self.index.span(self.source, span.start, span.end),
+        });
+    }
+
+    fn record_static_path(&mut self, path: &[String], span: OxcSpan) {
+        if let Some(prefix_len) = env_prefix_len(path)
+            && path.len() == prefix_len + 1
+            && let Some(name) = path.last()
+        {
+            self.add_read(name.clone(), "env", span);
+        }
+        if path.len() >= 2
+            && is_flag_object(&path[path.len() - 2])
+            && let Some(name) = path.last()
+        {
+            self.add_read(name.clone(), "config", span);
+        }
+    }
+
+    fn is_dynamic_container(&self, path: &[String]) -> bool {
+        env_prefix_len(path).is_some_and(|prefix_len| path.len() == prefix_len)
+            || path.last().is_some_and(|name| is_flag_object(name))
+    }
+}
+
+impl<'a> Visit<'a> for FactCollector<'_> {
+    fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
+        if let Some(mut path) = path_segments(&member.object) {
+            path.push(member.property.name.to_string());
+            self.record_static_path(&path, member.span);
+        }
+        walk::walk_static_member_expression(self, member);
+    }
+
+    fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
+        let object = path_segments(&member.object);
+        if let Some(key) = static_string(&member.expression) {
+            if let Some(mut path) = object {
+                path.push(key);
+                self.record_static_path(&path, member.span);
             }
-            let Some(else_close) = matching_brace(source, &mask, brace, b'{', b'}') else {
-                position = then_close + 1;
+        } else if let Some(path) = &object
+            && self.is_dynamic_container(path)
+        {
+            self.dynamic = true;
+        }
+        walk::walk_computed_member_expression(self, member);
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if let Some(path) = path_segments(&call.callee) {
+            if path.len() >= 3
+                && path[path.len() - 3] == "Deno"
+                && path[path.len() - 2] == "env"
+                && path[path.len() - 1] == "get"
+            {
+                match call
+                    .arguments
+                    .first()
+                    .and_then(|argument| argument.as_expression().and_then(static_string))
+                {
+                    Some(name) => self.add_read(name, "deno", call.span),
+                    None => self.dynamic = true,
+                }
+            }
+            if let Some(last) = path.last()
+                && let Some((_, provider)) =
+                    CALL_PROVIDERS.iter().find(|(function, _)| function == last)
+                && let Some(name) = call
+                    .arguments
+                    .first()
+                    .and_then(|argument| argument.as_expression().and_then(static_string))
+            {
+                self.add_read(name, provider, call.span);
+            }
+        }
+        walk::walk_call_expression(self, call);
+    }
+
+    fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
+        let line_prefix = line_prefix_is_whitespace(self.source, declaration.span.start as usize);
+        for declarator in &declaration.declarations {
+            let Some(identifier) = simple_binding(&declarator.id) else {
                 continue;
             };
+            let key = binding_key(identifier);
+            let value = declarator.init.as_ref().and_then(boolean_literal);
+            let exported = self.exported_names.contains(identifier.name.as_str())
+                || self.exported_spans.iter().any(|span| {
+                    span.start <= declarator.span.start && declarator.span.end <= span.end
+                });
+            self.declarations.push(DeclarationFact {
+                name: identifier.name.to_string(),
+                value,
+                exported,
+            });
+            if exported {
+                self.exported_keys.insert(key.clone());
+            }
+            if line_prefix && let Some(value) = value {
+                self.local_literals.insert(
+                    key,
+                    (
+                        value,
+                        self.index
+                            .span(self.source, declaration.span.start, declaration.span.end),
+                    ),
+                );
+            }
+        }
+        walk::walk_variable_declaration(self, declaration);
+    }
+
+    fn visit_identifier_reference(&mut self, reference: &IdentifierReference<'a>) {
+        let key = reference_key(reference, self.scoping);
+        self.references.entry(key).or_default().push(reference.span);
+    }
+}
+
+fn guard_test<'a>(
+    expression: &'a Expression<'a>,
+    scoping: &Scoping,
+) -> Option<(&'a str, VarKey, bool)> {
+    match expression {
+        Expression::Identifier(identifier) => Some((
+            identifier.name.as_str(),
+            reference_key(identifier, scoping),
+            false,
+        )),
+        Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::LogicalNot => {
+            let Expression::Identifier(identifier) = &unary.argument else {
+                return None;
+            };
+            Some((
+                identifier.name.as_str(),
+                reference_key(identifier, scoping),
+                true,
+            ))
+        }
+        Expression::ParenthesizedExpression(paren) => guard_test(&paren.expression, scoping),
+        _ => None,
+    }
+}
+
+fn block_body<'a>(source: &'a str, block: &Statement<'_>) -> Option<&'a str> {
+    let Statement::BlockStatement(block) = block else {
+        return None;
+    };
+    source
+        .get(block.span.start as usize + 1..block.span.end as usize - 1)
+        .map(str::trim)
+}
+
+struct BranchCollector<'s> {
+    source: &'s str,
+    index: &'s LineIndex,
+    scoping: &'s Scoping,
+    literals: &'s BTreeMap<VarKey, (bool, Span)>,
+    exported: &'s BTreeSet<VarKey>,
+    references: &'s BTreeMap<VarKey, Vec<OxcSpan>>,
+    branches: Vec<(String, FlagBranch)>,
+    identical: BTreeSet<String>,
+    empty: BTreeSet<String>,
+}
+
+impl BranchCollector<'_> {
+    fn check(&mut self, statement: &IfStatement<'_>) {
+        if !line_prefix_is_whitespace(self.source, statement.span.start as usize) {
+            return;
+        }
+        // `else if` would leave a dangling `else` if this span were removed.
+        if matches!(&statement.alternate, Some(Statement::IfStatement(_))) {
+            return;
+        }
+        let Some((name, key, negated)) = guard_test(&statement.test, self.scoping) else {
+            return;
+        };
+        if self.exported.contains(&key) {
+            return;
+        }
+        let Some((value, declaration_span)) = self.literals.get(&key) else {
+            return;
+        };
+        let Some(then_body) = block_body(self.source, &statement.consequent) else {
+            return;
+        };
+        let mut has_else = false;
+        let mut else_body = "";
+        if let Some(alternate) = &statement.alternate {
+            let Some(body) = block_body(self.source, alternate) else {
+                return;
+            };
             has_else = true;
-            else_body = source[brace + 1..else_close].trim();
-            statement_end = else_close;
+            else_body = body;
         }
 
         let then_executes = *value ^ negated;
@@ -361,188 +436,103 @@ fn flag_branches(
             ("then", if has_else { else_body.is_empty() } else { true })
         };
         if has_else && then_body == else_body && !then_body.is_empty() {
-            identical.insert(name.to_string());
+            self.identical.insert(name.to_string());
         }
         if then_body.is_empty() || (has_else && else_body.is_empty()) {
-            empty.insert(name.to_string());
+            self.empty.insert(name.to_string());
         }
         let dead_body = if dead == "then" { then_body } else { else_body };
         if dead_body.is_empty() {
-            position = statement_end + 1;
-            continue;
+            return;
         }
-        let other_reference = identifier_occurrences(source, &mask, name).any(|occurrence| {
-            !(declaration_span.start as usize <= occurrence
-                && occurrence < declaration_span.end as usize)
-                && !(position <= occurrence && occurrence <= statement_end)
+        let other_reference = self.references.get(&key).is_some_and(|spans| {
+            spans.iter().any(|span| {
+                !(declaration_span.start <= span.start && span.end <= declaration_span.end)
+                    && !(statement.span.start <= span.start && span.end <= statement.span.end)
+            })
         });
         if other_reference {
-            position = statement_end + 1;
-            continue;
+            return;
         }
-        branches.push((
+        let span = self
+            .index
+            .span(self.source, statement.span.start, statement.span.end);
+        self.branches.push((
             name.to_string(),
             FlagBranch {
                 file: String::new(),
-                span: index.span(source, position as u32, (statement_end + 1) as u32),
+                span,
                 dead: dead.to_string(),
-                removal_span: live_empty
-                    .then(|| index.span(source, position as u32, (statement_end + 1) as u32)),
+                removal_span: live_empty.then_some(span),
             },
         ));
-        position = statement_end + 1;
     }
-    (branches, identical, empty)
 }
 
-fn scan_file(
-    input: &FlagInput,
-    flags: &mut BTreeMap<String, FlagRecord>,
-    declarations: &mut BTreeMap<String, (Option<bool>, String, shrike_core::Span)>,
-    branches: &mut BTreeMap<String, Vec<FlagBranch>>,
-    identical: &mut BTreeSet<String>,
-    empty: &mut BTreeSet<String>,
-    dynamic_files: &mut Vec<String>,
-) {
-    let source = &input.source;
-    let index = LineIndex::new(source);
-    let mut dynamic = false;
+impl<'a> Visit<'a> for BranchCollector<'_> {
+    fn visit_if_statement(&mut self, statement: &IfStatement<'a>) {
+        self.check(statement);
+        walk::walk_if_statement(self, statement);
+    }
+}
 
-    // `process.env.NAME`, `process.env["NAME"]`, `import.meta.env.NAME`.
-    for prefix in ["process.env", "import.meta.env"] {
-        for position in find_all(source, prefix) {
-            let mut cursor = position + prefix.len();
-            cursor = skip_whitespace(source, cursor);
-            if source[cursor..].starts_with('.') {
-                cursor += 1;
-                if let Some((name, _)) = identifier_at(source, cursor) {
-                    let span = index.span(source, position as u32, (cursor + name.len()) as u32);
-                    add_site(flags, &name, "env", &input.path, span);
-                }
-            } else if source[cursor..].starts_with('[') {
-                let value_start = skip_whitespace(source, cursor + 1);
-                if let Some((name, end)) = string_at(source, value_start) {
-                    let span = index.span(source, position as u32, end as u32);
-                    add_site(flags, &name, "env", &input.path, span);
-                } else {
-                    dynamic = true;
-                }
-            }
-        }
-    }
+struct FileFacts {
+    reads: Vec<ReadFact>,
+    declarations: Vec<DeclarationFact>,
+    branches: Vec<(String, FlagBranch)>,
+    identical: BTreeSet<String>,
+    empty: BTreeSet<String>,
+    dynamic: bool,
+}
 
-    // `Deno.env.get("NAME")`.
-    for position in find_all(source, "Deno.env.get") {
-        let mut cursor = skip_whitespace(source, position + "Deno.env.get".len());
-        if source[cursor..].starts_with('(') {
-            cursor = skip_whitespace(source, cursor + 1);
-            if let Some((name, end)) = string_at(source, cursor) {
-                let span = index.span(source, position as u32, end as u32);
-                add_site(flags, &name, "deno", &input.path, span);
-            } else {
-                dynamic = true;
-            }
+fn scan_file(input: &FlagInput) -> Option<FileFacts> {
+    let index = LineIndex::new(&input.source);
+    shrike_syntax::with_semantic(&input.path, &input.source, |program, semantic| {
+        let scoping = semantic.scoping();
+        let mut exports = ExportCollector::default();
+        exports.visit_program(program);
+        let mut facts = FactCollector {
+            source: &input.source,
+            index: &index,
+            scoping,
+            exported_spans: &exports.declaration_spans,
+            exported_names: &exports.names,
+            reads: Vec::new(),
+            declarations: Vec::new(),
+            local_literals: BTreeMap::new(),
+            exported_keys: BTreeSet::new(),
+            references: BTreeMap::new(),
+            dynamic: false,
+        };
+        facts.visit_program(program);
+        let mut branches = BranchCollector {
+            source: &input.source,
+            index: &index,
+            scoping,
+            literals: &facts.local_literals,
+            exported: &facts.exported_keys,
+            references: &facts.references,
+            branches: Vec::new(),
+            identical: BTreeSet::new(),
+            empty: BTreeSet::new(),
+        };
+        branches.visit_program(program);
+        FileFacts {
+            reads: facts.reads,
+            declarations: facts.declarations,
+            branches: branches.branches,
+            identical: branches.identical,
+            empty: branches.empty,
+            dynamic: facts.dynamic,
         }
-    }
-
-    // Provider calls: `boolVariation("NAME", ...)`.
-    for (function, provider) in CALL_PROVIDERS {
-        for position in find_all(source, function) {
-            // Require a word boundary before the function name.
-            if position > 0 {
-                let previous = source[..position].chars().next_back();
-                if previous.is_some_and(|ch| ch.is_alphanumeric() || ch == '_' || ch == '$') {
-                    continue;
-                }
-            }
-            let mut cursor = skip_whitespace(source, position + function.len());
-            if !source[cursor..].starts_with('(') {
-                continue;
-            }
-            cursor = skip_whitespace(source, cursor + 1);
-            if let Some((name, end)) = string_at(source, cursor) {
-                let span = index.span(source, position as u32, end as u32);
-                add_site(flags, &name, provider, &input.path, span);
-            }
-        }
-    }
-
-    // Config-object reads: `flags.NAME`, `featureFlags.NAME`.
-    for prefix in ["flags.", "featureFlags.", "features."] {
-        for position in find_all(source, prefix) {
-            let cursor = position + prefix.len();
-            if let Some((name, end)) = identifier_at(source, cursor) {
-                let span = index.span(source, position as u32, end as u32);
-                add_site(flags, &name, "config", &input.path, span);
-            }
-        }
-        // Dynamic access on the same object.
-        let bracket = format!("{}[", prefix.trim_end_matches('.'));
-        for position in find_all(source, &bracket) {
-            let cursor = skip_whitespace(source, position + bracket.len());
-            if string_at(source, cursor).is_none() {
-                dynamic = true;
-            }
-        }
-    }
-
-    // Literal declarations: `const NAME = true`.
-    let mut local_literals: BTreeMap<String, (bool, Span)> = BTreeMap::new();
-    let mut exported: BTreeSet<String> = BTreeSet::new();
-    for keyword in ["export const ", "export let ", "export var "] {
-        for position in find_all(source, keyword) {
-            if let Some((name, _)) = identifier_at(source, position + keyword.len()) {
-                exported.insert(name);
-            }
-        }
-    }
-    for keyword in ["const ", "let ", "var "] {
-        for position in find_all(source, keyword) {
-            let name_start = position + keyword.len();
-            let Some((name, after_name)) = identifier_at(source, name_start) else {
-                continue;
-            };
-            let mut cursor = skip_whitespace(source, after_name);
-            if !source[cursor..].starts_with('=') {
-                continue;
-            }
-            cursor = skip_whitespace(source, cursor + 1);
-            let value = if source[cursor..].starts_with("true") {
-                Some(true)
-            } else if source[cursor..].starts_with("false") {
-                Some(false)
-            } else {
-                None
-            };
-            let end = cursor + if value.is_some() { 4 } else { name.len() };
-            let span = index.span(source, position as u32, end as u32);
-            if let Some(value) = value
-                && line_prefix_is_whitespace(source, position)
-            {
-                local_literals.insert(name.clone(), (value, span));
-            }
-            declarations.insert(name, (value, input.path.clone(), span));
-        }
-    }
-    let (found, same, blank) = flag_branches(source, &index, &local_literals, &exported);
-    identical.extend(same);
-    empty.extend(blank);
-    for (name, mut branch) in found {
-        branch.file = input.path.clone();
-        branches.entry(name).or_default().push(branch);
-    }
-
-    if dynamic {
-        dynamic_files.push(input.path.clone());
-    }
+    })
 }
 
 /// Analyze flag reads.
 #[must_use]
 pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -> FlagsReport {
     let mut flags: BTreeMap<String, FlagRecord> = BTreeMap::new();
-    let mut declarations: BTreeMap<String, (Option<bool>, String, shrike_core::Span)> =
-        BTreeMap::new();
+    let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
     let mut branches: BTreeMap<String, Vec<FlagBranch>> = BTreeMap::new();
     let mut identical: BTreeSet<String> = BTreeSet::new();
     let mut empty: BTreeSet<String> = BTreeSet::new();
@@ -551,20 +541,41 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
         if input.generated || input.parse_status != "ok" {
             continue;
         }
-        scan_file(
-            input,
-            &mut flags,
-            &mut declarations,
-            &mut branches,
-            &mut identical,
-            &mut empty,
-            &mut dynamic_files,
-        );
+        let Some(facts) = scan_file(input) else {
+            continue;
+        };
+        for read in facts.reads {
+            add_site(
+                &mut flags,
+                &read.name,
+                read.provider,
+                &input.path,
+                read.span,
+            );
+        }
+        for declaration in facts.declarations {
+            declarations.insert(
+                declaration.name,
+                Declaration {
+                    value: declaration.value,
+                    exported: declaration.exported,
+                },
+            );
+        }
+        for (name, mut branch) in facts.branches {
+            branch.file = input.path.clone();
+            branches.entry(name).or_default().push(branch);
+        }
+        identical.extend(facts.identical);
+        empty.extend(facts.empty);
+        if facts.dynamic {
+            dynamic_files.push(input.path.clone());
+        }
     }
     dynamic_files.sort();
     dynamic_files.dedup();
 
-    let test_files: std::collections::BTreeSet<&str> = inputs
+    let test_files: BTreeSet<&str> = inputs
         .iter()
         .filter(|input| input.test_file)
         .map(|input| input.path.as_str())
@@ -584,8 +595,10 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
             record.dynamic = true;
             continue;
         }
-        if let Some((Some(value), _, _)) = declarations.get(name) {
-            record.state = if *value { "on" } else { "off" }.to_string();
+        if let Some(declaration) = declarations.get(name)
+            && let Some(value) = declaration.value
+        {
+            record.state = if value { "on" } else { "off" }.to_string();
             record.retirement.push("literal-constant".to_string());
         }
         if record.read_sites.len() == 1 {
@@ -604,21 +617,15 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
     }
 
     // A declaration with no read is retirable only when it is not exported.
-    for (name, (value, file, _span)) in &declarations {
+    for (name, declaration) in &declarations {
         if flags.contains_key(name) {
             continue;
         }
-        let exported = inputs.iter().any(|input| {
-            input.path == *file
-                && (input.source.contains(&format!("export const {name}"))
-                    || input.source.contains(&format!("export let {name}"))
-                    || input.source.contains(&format!("export var {name}")))
-        });
-        if exported || dynamic_anywhere {
+        if declaration.exported || dynamic_anywhere {
             continue;
         }
         let mut retirement = vec!["defined-never-read".to_string()];
-        if value.is_some() {
+        if declaration.value.is_some() {
             retirement.push("literal-constant".to_string());
         }
         retirement.sort();
@@ -627,7 +634,7 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
             FlagRecord {
                 name: name.clone(),
                 provider: "config".to_string(),
-                state: value.map_or_else(
+                state: declaration.value.map_or_else(
                     || "unknown".to_string(),
                     |value| if value { "on" } else { "off" }.to_string(),
                 ),
@@ -656,11 +663,9 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
             record.branches = found;
             continue;
         }
-        let (value, _, _) =
-            declarations
-                .get(&name)
-                .cloned()
-                .unwrap_or((None, String::new(), Span::default()));
+        let value = declarations
+            .get(&name)
+            .and_then(|declaration| declaration.value);
         flags.insert(
             name.clone(),
             FlagRecord {

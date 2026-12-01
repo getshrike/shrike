@@ -121,7 +121,7 @@ export async function bisectBatch(
   const result = await bisectFailure(units, async (subset) => {
     restoreAll(workingRoot);
     try {
-      const lines = applySymbols(workingRoot, snapshot, subset.map((unit) => unit.id));
+      const lines = await applySymbols(workingRoot, snapshot, subset.map((unit) => unit.id));
       if (lines === 0 || !checksEnabled) return true;
       const after = await runChecks(checks, { cwd: workingRoot });
       lastCompared = compareChecks(after, baseline);

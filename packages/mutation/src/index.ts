@@ -9,7 +9,12 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { lazyTypeScript } from "@shrike/ts-runtime";
 import { baseEnvironment } from "@shrike/verifier";
+import type * as TypeScript from "typescript";
+
+let analysisRoot = process.cwd();
+const ts = lazyTypeScript(() => analysisRoot);
 
 /** Code-point comparison. Never use locale collation in analysis output. */
 function compareText(left: string, right: string): number {
@@ -86,6 +91,7 @@ export function generateMutants(
     publicFiles?: ReadonlySet<string>;
   } = {},
 ): RawMutant[] {
+  analysisRoot = root;
   const mutants: RawMutant[] = [];
   for (const file of [...files].sort()) {
     if (isVendorPath(file)) continue;
@@ -94,8 +100,9 @@ export function generateMutants(
     if (!existsSync(path)) continue;
     const source = readFileSync(path, "utf8");
     if (isGeneratedSource(source)) continue;
-    if (!options.unsafe && hasTopLevelSideEffect(source)) continue;
-    mutants.push(...mutantsForSource(file, source, options));
+    const sourceFile = parseSource(file, source);
+    if (!options.unsafe && hasTopLevelSideEffect(source, sourceFile)) continue;
+    mutants.push(...mutantsForFile(file, source, sourceFile));
   }
   return mutants
     .sort((left, right) =>
@@ -116,62 +123,212 @@ function isGeneratedSource(source: string): boolean {
   return GENERATED_MARKER.test(source.slice(0, 2048));
 }
 
-const DECLARATOR_PATTERN = /\b(?:const|let|var)\b/g;
+function scriptKind(file: string): TypeScript.ScriptKind {
+  const lower = file.toLowerCase();
+  if (lower.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (lower.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
+}
 
-/**
- * Detect a declarator whose initializer calls a function. This is the old
- * `\b(?:const|let|var)\b[^=]*=\s*[^;]*\(` test without its backtracking: for
- * each declarator, take the first `=` after it and look for a `(` before the
- * next `;`.
- */
-function hasDeclaratorCall(line: string): boolean {
-  for (const match of line.matchAll(DECLARATOR_PATTERN)) {
-    const equals = line.indexOf("=", (match.index ?? 0) + match[0].length);
-    if (equals < 0) continue;
-    const semi = line.indexOf(";", equals + 1);
-    const initializer = line.slice(equals + 1, semi < 0 ? undefined : semi);
-    if (initializer.includes("(")) return true;
-  }
-  return false;
+function parseSource(file: string, source: string): TypeScript.SourceFile {
+  return ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKind(file));
+}
+
+function decoratorsOf(node: TypeScript.Node): readonly TypeScript.Decorator[] {
+  return ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : [];
+}
+
+function hasStaticModifier(node: TypeScript.Node): boolean {
+  return ts.canHaveModifiers(node)
+    && (ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
 }
 
 /**
- * A conservative top-level side-effect check. Mutation rewrites source in
- * place, so a file that runs code at module load (I/O, process control, a
- * global assignment, or a bare top-level call) is skipped unless the caller
- * passes `unsafe`. Function bodies and declarations are not side effects.
+ * A conservative module-load side-effect check. Mutation rewrites source in
+ * place, so a file that runs code while loading is skipped unless the caller
+ * passes `unsafe`. Function and arrow bodies are definitions, not executions.
  */
-export function hasTopLevelSideEffect(source: string): boolean {
-  const masked = mask(source);
-  let depth = 0;
-  for (const line of masked.split("\n")) {
-    const trimmed = line.trim();
-    if (depth === 0 && trimmed.length > 0) {
-      if (/^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\b/.test(trimmed)) {
-        // A declaration header is not a side effect.
-      } else if (/^(?:export\s+)?(?:declare\s+)?(?:const|let|var|class|interface|type|enum|namespace|import|export)\b/.test(trimmed)) {
-        if (/\b(?:process\.exit|process\.on|console\.|fetch\s*\(|fs\.|writeFile|exec\s*\(|spawn\s*\(|document\.|window\.|localStorage|sessionStorage)\b/.test(trimmed)) {
-          return true;
-        }
-        if (hasDeclaratorCall(trimmed) && !trimmed.includes("=>")) {
-          return true;
-        }
-      } else if (/\b(?:process\.exit|process\.on|console\.|fetch\s*\(|fs\.|writeFile|exec\s*\(|spawn\s*\(|document\.|window\.|localStorage|sessionStorage)\b/.test(trimmed)) {
-        return true;
-      } else if (/^(?:await\b|if\s*\(|for\s*\(|while\s*\(|switch\s*\(|try\b|throw\b)/.test(trimmed)) {
-        return true;
-      } else if (/^[A-Za-z_$][\w$.]*\s*\(/.test(trimmed)) {
-        return true;
-      } else if (/^[A-Za-z_$][\w$.]*\s*=[^=]/.test(trimmed)) {
-        return true;
-      }
+export function hasTopLevelSideEffect(source: string, parsed?: TypeScript.SourceFile): boolean {
+  const sourceFile = parsed ?? parseSource("module.ts", source);
+  return sourceFile.statements.some(statementHasSideEffect);
+}
+
+function statementHasSideEffect(statement: TypeScript.Statement): boolean {
+  if (ts.isVariableStatement(statement)) {
+    return statement.declarationList.declarations.some(
+      (declaration) => declaration.initializer !== undefined
+        && expressionHasSideEffect(declaration.initializer),
+    );
+  }
+  if (ts.isClassDeclaration(statement)) return classHasSideEffect(statement);
+  if (ts.isExpressionStatement(statement)) {
+    // A directive prologue is a string expression, not an executed call.
+    return !ts.isStringLiteral(statement.expression);
+  }
+  if (ts.isExportAssignment(statement)) return expressionHasSideEffect(statement.expression);
+  if (ts.isModuleDeclaration(statement)) {
+    if (
+      (ts.getCombinedModifierFlags(statement) & ts.ModifierFlags.Ambient) !== 0
+      || ts.isStringLiteral(statement.name)
+    ) {
+      return false;
     }
-    for (const char of line) {
-      if (char === "{") depth += 1;
-      else if (char === "}") depth = Math.max(0, depth - 1);
+    if (statement.body === undefined) return false;
+    return ts.isModuleBlock(statement.body)
+      && statement.body.statements.some(statementHasSideEffect);
+  }
+  if (ts.isBlock(statement)) return statement.statements.some(statementHasSideEffect);
+  if (ts.isLabeledStatement(statement)) return statementHasSideEffect(statement.statement);
+  if (
+    ts.isImportDeclaration(statement) ||
+    ts.isImportEqualsDeclaration(statement) ||
+    ts.isExportDeclaration(statement) ||
+    ts.isFunctionDeclaration(statement) ||
+    ts.isInterfaceDeclaration(statement) ||
+    ts.isTypeAliasDeclaration(statement) ||
+    ts.isEnumDeclaration(statement) ||
+    ts.isEmptyStatement(statement)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function classHasSideEffect(node: TypeScript.ClassLikeDeclaration): boolean {
+  if (decoratorsOf(node).length > 0) return true;
+  for (const clause of node.heritageClauses ?? []) {
+    for (const type of clause.types) {
+      if (expressionHasSideEffect(type.expression)) return true;
     }
   }
-  return false;
+  return node.members.some((member) => {
+    if (decoratorsOf(member).length > 0) return true;
+    if (ts.isClassStaticBlockDeclaration(member)) return true;
+    if (member.name !== undefined && ts.isComputedPropertyName(member.name)) {
+      if (expressionHasSideEffect(member.name.expression)) return true;
+    }
+    if (ts.isPropertyDeclaration(member) && member.initializer !== undefined && hasStaticModifier(member)) {
+      return expressionHasSideEffect(member.initializer);
+    }
+    return false;
+  });
+}
+
+function expressionHasSideEffect(expression: TypeScript.Expression): boolean {
+  if (
+    ts.isCallExpression(expression) ||
+    ts.isNewExpression(expression) ||
+    ts.isAwaitExpression(expression) ||
+    ts.isYieldExpression(expression) ||
+    ts.isTaggedTemplateExpression(expression)
+  ) {
+    return true;
+  }
+  if (ts.isBinaryExpression(expression)) {
+    const operator = expression.operatorToken.kind;
+    if (operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment) {
+      return true;
+    }
+    return expressionHasSideEffect(expression.left) || expressionHasSideEffect(expression.right);
+  }
+  if (ts.isPrefixUnaryExpression(expression)) {
+    return expression.operator === ts.SyntaxKind.PlusPlusToken
+      || expression.operator === ts.SyntaxKind.MinusMinusToken
+      || expressionHasSideEffect(expression.operand);
+  }
+  if (ts.isPostfixUnaryExpression(expression)) {
+    return expression.operator === ts.SyntaxKind.PlusPlusToken
+      || expression.operator === ts.SyntaxKind.MinusMinusToken
+      || expressionHasSideEffect(expression.operand);
+  }
+  if (ts.isConditionalExpression(expression)) {
+    return expressionHasSideEffect(expression.condition)
+      || expressionHasSideEffect(expression.whenTrue)
+      || expressionHasSideEffect(expression.whenFalse);
+  }
+  if (ts.isPropertyAccessExpression(expression)) return expressionHasSideEffect(expression.expression);
+  if (ts.isElementAccessExpression(expression)) {
+    return expressionHasSideEffect(expression.expression)
+      || (expression.argumentExpression !== undefined
+        && expressionHasSideEffect(expression.argumentExpression));
+  }
+  if (ts.isDeleteExpression(expression)) return true;
+  if (ts.isFunctionLike(expression)) return false;
+  if (ts.isClassExpression(expression)) return classHasSideEffect(expression);
+  if (ts.isTemplateExpression(expression)) {
+    return expression.templateSpans.some((span) => expressionHasSideEffect(span.expression));
+  }
+  if (ts.isArrayLiteralExpression(expression)) {
+    return expression.elements.some((element) => expressionHasSideEffect(element));
+  }
+  if (ts.isObjectLiteralExpression(expression)) {
+    return expression.properties.some((property) => {
+      if (ts.isPropertyAssignment(property)) return expressionHasSideEffect(property.initializer);
+      if (ts.isSpreadAssignment(property)) return expressionHasSideEffect(property.expression);
+      return false;
+    });
+  }
+  if (ts.isSpreadElement(expression)) return expressionHasSideEffect(expression.expression);
+  if (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isAsExpression(expression) ||
+    ts.isSatisfiesExpression(expression) ||
+    ts.isTypeAssertionExpression(expression) ||
+    ts.isNonNullExpression(expression) ||
+    ts.isVoidExpression(expression) ||
+    ts.isTypeOfExpression(expression)
+  ) {
+    return expressionHasSideEffect(expression.expression);
+  }
+  // JSX evaluates expression-container children when the element is created.
+  if (ts.isJsxElement(expression) || ts.isJsxSelfClosingElement(expression) || ts.isJsxFragment(expression)) {
+    let effect = false;
+    const walk = (node: TypeScript.Node): void => {
+      if (effect) return;
+      if (ts.isExpression(node) && expressionHasSideEffect(node)) {
+        effect = true;
+        return;
+      }
+      ts.forEachChild(node, walk);
+    };
+    walk(expression);
+    return effect;
+  }
+  let effect = false;
+  ts.forEachChild(expression, (child) => {
+    if (!effect && ts.isExpression(child) && expressionHasSideEffect(child)) effect = true;
+  });
+  return effect;
+}
+
+function operatorMutant(operator: string): { mutator: string; replacement: string } | null {
+  switch (operator) {
+    case "===": return { mutator: "comparison", replacement: "!==" };
+    case "!==": return { mutator: "comparison", replacement: "===" };
+    case "==": return { mutator: "comparison", replacement: "!=" };
+    case "!=": return { mutator: "comparison", replacement: "==" };
+    case ">=": return { mutator: "boundary", replacement: ">" };
+    case ">": return { mutator: "boundary", replacement: ">=" };
+    case "<=": return { mutator: "boundary", replacement: "<" };
+    case "<": return { mutator: "boundary", replacement: "<=" };
+    case "*": return { mutator: "arithmetic", replacement: "/" };
+    case "/": return { mutator: "arithmetic", replacement: "*" };
+    case "%": return { mutator: "arithmetic", replacement: "+" };
+    case "+": return { mutator: "arithmetic", replacement: "-" };
+    case "-": return { mutator: "arithmetic", replacement: "+" };
+    default: return null;
+  }
+}
+
+function isModuleSpecifier(node: TypeScript.StringLiteral): boolean {
+  const parent = node.parent;
+  return ts.isImportDeclaration(parent)
+    || ts.isExportDeclaration(parent)
+    || ts.isExternalModuleReference(parent)
+    || ts.isImportTypeNode(parent)
+    || ts.isModuleDeclaration(parent)
+    || ts.isLiteralTypeNode(parent);
 }
 
 export function mutantsForSource(
@@ -179,66 +336,86 @@ export function mutantsForSource(
   source: string,
   options: { includePublic?: boolean } = {},
 ): RawMutant[] {
-  const masked = mask(source);
+  void options;
+  return mutantsForFile(file, source, parseSource(file, source));
+}
+
+function mutantsForFile(file: string, source: string, sourceFile: TypeScript.SourceFile): RawMutant[] {
   const mutants: RawMutant[] = [];
+  const seen = new Set<string>();
   const add = (start: number, end: number, mutator: string, replacement: string) => {
     const original = source.slice(start, end);
     if (original === replacement) return;
+    const key = `${start}:${end}:${mutator}`;
+    if (seen.has(key)) return;
+    seen.add(key);
     mutants.push({ file, span: spanAt(source, start, end), mutator, original, replacement });
   };
 
-  for (const match of masked.matchAll(/\btrue\b|\bfalse\b/g)) {
-    add(match.index!, match.index! + match[0].length, "boolean", match[0] === "true" ? "false" : "true");
-  }
-  for (const match of masked.matchAll(/===|!==|==|!=/g)) {
-    add(match.index!, match.index! + match[0].length, "comparison", comparisonFlip(match[0]));
-  }
-  for (const match of masked.matchAll(/>=|<=|(?<![=<>!])>(?![=>])|(?<![=<>!])<(?![<=])/g)) {
-    add(match.index!, match.index! + match[0].length, "boundary", boundaryFlip(match[0]));
-  }
-  for (const match of masked.matchAll(/(?<![+\-*/%=])([*/%])(?![=*/])/g)) {
-    const operator = match[0];
-    add(match.index!, match.index! + 1, "arithmetic", operator === "*" ? "/" : operator === "/" ? "*" : "+");
-  }
-  for (const match of masked.matchAll(/(?<=\s)([+-])(?=\s)/g)) {
-    add(match.index!, match.index! + 1, "arithmetic", match[0] === "+" ? "-" : "+");
-  }
-  for (const match of masked.matchAll(/\?\./g)) {
-    add(match.index!, match.index! + 2, "optional-chain", ".");
-  }
-  for (const match of masked.matchAll(/^\s*([A-Za-z_$][\w$.]*)\([^;\n]*\);\s*$/gm)) {
-    add(match.index!, match.index! + match[0].length, "remove-call", ";");
-  }
-  for (const match of masked.matchAll(/return\s+[^;\n]+/g)) {
-    const text = match[0];
-    if (text.trim() === "return") continue;
-    add(match.index! + text.indexOf("return") + "return".length, match.index! + text.length, "return-value", " null");
-  }
-  const strings = maskComments(source);
-  for (const match of strings.matchAll(/(["'])(?:(?!\1).)*\1/g)) {
-    const text = match[0];
-    if (text.length < 2) continue;
-    add(match.index!, match.index! + text.length, "string-literal", `${text[0]}${text.slice(1, -1)}_mutated${text[0]}`);
-  }
-  return mutants;
-}
-
-function comparisonFlip(operator: string): string {
-  switch (operator) {
-    case "===": return "!==";
-    case "!==": return "===";
-    case "==": return "!=";
-    default: return "==";
-  }
-}
-
-function boundaryFlip(operator: string): string {
-  switch (operator) {
-    case ">=": return ">";
-    case ">": return ">=";
-    case "<=": return "<";
-    default: return "<=";
-  }
+  const visit = (node: TypeScript.Node): void => {
+    if (ts.isBinaryExpression(node)) {
+      const mutant = operatorMutant(node.operatorToken.getText(sourceFile));
+      if (mutant) {
+        add(
+          node.operatorToken.getStart(sourceFile),
+          node.operatorToken.end,
+          mutant.mutator,
+          mutant.replacement,
+        );
+      }
+    } else if (
+      (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword)
+      && !ts.isLiteralTypeNode(node.parent)
+    ) {
+      const start = node.getStart(sourceFile);
+      add(
+        start,
+        node.end,
+        "boolean",
+        node.kind === ts.SyntaxKind.TrueKeyword ? "false" : "true",
+      );
+    } else if (ts.isPropertyAccessExpression(node) && node.questionDotToken !== undefined) {
+      add(
+        node.questionDotToken.getStart(sourceFile),
+        node.questionDotToken.end,
+        "optional-chain",
+        ".",
+      );
+    } else if (ts.isElementAccessExpression(node) && node.questionDotToken !== undefined) {
+      add(
+        node.questionDotToken.getStart(sourceFile),
+        node.questionDotToken.end,
+        "optional-chain",
+        ".",
+      );
+    } else if (ts.isCallExpression(node) && node.questionDotToken !== undefined) {
+      add(
+        node.questionDotToken.getStart(sourceFile),
+        node.questionDotToken.end,
+        "optional-chain",
+        ".",
+      );
+    } else if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
+      add(node.expression.getStart(sourceFile), node.end, "remove-call", ";");
+    } else if (ts.isReturnStatement(node) && node.expression !== undefined) {
+      add(node.expression.getStart(sourceFile), node.expression.end, "return-value", "null");
+    } else if (ts.isStringLiteral(node) && !isModuleSpecifier(node)) {
+      const text = node.getText(sourceFile);
+      if (text.length >= 2) {
+        const quote = text[0]!;
+        add(
+          node.getStart(sourceFile),
+          node.end,
+          "string-literal",
+          `${quote}${text.slice(1, -1)}_mutated${quote}`,
+        );
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return mutants.sort((left, right) =>
+    left.span.start - right.span.start || compareText(left.mutator, right.mutator));
 }
 
 function spanAt(source: string, start: number, end: number): MutationSpan {
@@ -246,74 +423,6 @@ function spanAt(source: string, start: number, end: number): MutationSpan {
   const line = before.split("\n").length;
   const lastNewline = before.lastIndexOf("\n");
   return { start, end, line, column: start - lastNewline };
-}
-
-/** Replace strings and comments with spaces while preserving offsets. */
-export function mask(source: string): string {
-  const chars = [...source];
-  let index = 0;
-  while (index < source.length) {
-    const char = source[index]!;
-    const next = source[index + 1];
-    if (char === "/" && next === "/") {
-      while (index < source.length && source[index] !== "\n") { chars[index] = " "; index += 1; }
-      continue;
-    }
-    if (char === "/" && next === "*") {
-      chars[index] = " "; chars[index + 1] = " "; index += 2;
-      while (index < source.length && !(source[index] === "*" && source[index + 1] === "/")) {
-        chars[index] = " "; index += 1;
-      }
-      if (index < source.length) { chars[index] = " "; chars[index + 1] = " "; index += 2; }
-      continue;
-    }
-    if (char === "'" || char === '"' || char === "`") {
-      const quote = char;
-      chars[index] = " "; index += 1;
-      while (index < source.length) {
-        if (source[index] === "\\") { chars[index] = " "; if (index + 1 < source.length) chars[index + 1] = " "; index += 2; continue; }
-        if (source[index] === quote) { chars[index] = " "; index += 1; break; }
-        chars[index] = " "; index += 1;
-      }
-      continue;
-    }
-    index += 1;
-  }
-  return chars.join("");
-}
-
-/** Mask only comments, preserving string literals for the string mutator. */
-export function maskComments(source: string): string {
-  const chars = [...source];
-  let index = 0;
-  while (index < source.length) {
-    const char = source[index]!;
-    const next = source[index + 1];
-    if (char === "/" && next === "/") {
-      while (index < source.length && source[index] !== "\n") { chars[index] = " "; index += 1; }
-      continue;
-    }
-    if (char === "/" && next === "*") {
-      chars[index] = " "; chars[index + 1] = " "; index += 2;
-      while (index < source.length && !(source[index] === "*" && source[index + 1] === "/")) {
-        chars[index] = " "; index += 1;
-      }
-      if (index < source.length) { chars[index] = " "; chars[index + 1] = " "; index += 2; }
-      continue;
-    }
-    if (char === "'" || char === '"' || char === "`") {
-      const quote = char;
-      index += 1;
-      while (index < source.length) {
-        if (source[index] === "\\") { index += 2; continue; }
-        if (source[index] === quote) { index += 1; break; }
-        index += 1;
-      }
-      continue;
-    }
-    index += 1;
-  }
-  return chars.join("");
 }
 
 export async function runMutation(

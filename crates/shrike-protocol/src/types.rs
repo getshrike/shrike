@@ -28,6 +28,7 @@ pub const COMMANDS: &[&str] = &[
     "guard",
     "sources",
     "manifests",
+    "edits",
     "shutdown",
 ];
 

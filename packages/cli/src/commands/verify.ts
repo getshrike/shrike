@@ -122,7 +122,7 @@ export async function verifyCommand(root: string, args: ParsedArgs): Promise<num
       for (const batch of artifact.plan.batches) {
         restore();
         activeRecovery = writeRecoverySnapshot(root, artifact.headCommit, batch.files);
-        const lines = applySymbols(workingRoot, pair.head, batch.symbols);
+        const lines = await applySymbols(workingRoot, pair.head, batch.symbols);
         if (lines === 0) continue;
         const patchPath = writePatch(root, workingRoot, batch.id);
         const compared = await compare();
