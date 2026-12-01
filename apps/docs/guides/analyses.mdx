@@ -68,13 +68,15 @@ Each analysis has its own read-only command. All are off by default and never ru
 | Guard-and-Go | `shrike guard` | Dead code retained behind a new guard or fallback after a change. |
 | Health | `shrike health` | Cyclomatic complexity, CRAP, and churn hotspots. |
 | Architecture | `shrike arch` | Strongly connected cycles and zone-boundary violations. |
-| Flags | `shrike flags` | Feature-flag reads, providers, retirement reasons, and optional age. |
+| Flags | `shrike flags` | Feature-flag reads, providers, retirement reasons, and optional age. Comments and string literals never count as a read. |
 | Styling | `shrike style` | Unused CSS Module classes, keyframes, font faces, custom-property tokens, duplicate blocks, and broken references. |
 | Security | `shrike security` | Source-to-sink candidates and blind spots. Never auto-fixes. |
-| Similarity | `shrike similar` | Optional model-backed semantic pairs, cached by input hash. |
-| Mutation | `shrike mutation` | Surviving mutants against a baseline. Skips vendor, generated, side-effectful, and public files by default. |
+| Similarity | `shrike similar` | Semantic pairs from AST-normalized shingles with MinHash/LSH proposal, cached by input hash. |
+| Mutation | `shrike mutation` | Surviving AST-span mutants against a baseline. Skips vendor, generated, side-effectful, and public files by default. |
 
 Enable or tune them under `analysis` in the [configuration](/reference/configuration#analysis).
+
+`shrike similar`, `shrike mutation`, and the string-surface search (`--with surface`, `env`, `i18n`, `config-keys`, or `assets`) parse source with the `typescript` package installed in the analyzed project. Shrike does not bundle the compiler. When the project has no `typescript` install, these analyses stop with an error that asks you to add `typescript` to the project's `devDependencies`.
 
 ### Guard-and-Go
 
