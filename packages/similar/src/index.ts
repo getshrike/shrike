@@ -12,7 +12,11 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import * as ts from "typescript";
+import { lazyTypeScript } from "@shrike/ts-runtime";
+import type * as TypeScript from "typescript";
+
+let analysisRoot = process.cwd();
+const ts = lazyTypeScript(() => analysisRoot);
 
 /** Code-point comparison. Never use locale collation in analysis output. */
 function compareText(left: string, right: string): number {
@@ -79,6 +83,7 @@ export async function analyzeSimilar(
   input: SimilarInput,
   options: SimilarOptions = {},
 ): Promise<SimilarReport> {
+  analysisRoot = root;
   const model = options.model ?? SIMILAR_MODEL;
   if (model !== SIMILAR_MODEL && !options.command) {
     throw new SimilarUnavailableError(
@@ -229,7 +234,7 @@ function structuralShingles(text: string): string[] {
     ts.ScriptKind.TS,
   );
   const tokens: string[] = [];
-  const visit = (node: ts.Node): void => {
+  const visit = (node: TypeScript.Node): void => {
     tokens.push(String(node.kind));
     ts.forEachChild(node, visit);
   };

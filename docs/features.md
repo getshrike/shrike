@@ -156,7 +156,9 @@ closed.
 `--with surface` runs the static string-surface search for env declarations,
 translation keys, config keys, and `public/` assets. Use `--with env`, `i18n`,
 `config-keys`, or `assets` for one family. Reads are located in the TypeScript
-AST, so comments and string literals never count as a use; a dynamic env read,
+AST, so comments and string literals never count as a use; the analysis resolves
+the `typescript` package installed in the analyzed project and reports a clear
+error when it is missing. A dynamic env read,
 translation call, config access, or constructed URL still suppresses that
 family with a diagnostic. The search is opt-in, cached by the source and
 declaration content, and fails closed. `report` and `plan` project every result as `blocked` with a

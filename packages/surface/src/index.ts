@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 
-import * as ts from "typescript";
+import { lazyTypeScript } from "@shrike/ts-runtime";
+import type * as TypeScript from "typescript";
+
+let analysisRoot = process.cwd();
+const ts = lazyTypeScript(() => analysisRoot);
 
 /**
  * Static reference search for string-surface keys.
@@ -123,7 +127,7 @@ function lineCount(text: string): number {
 interface SourceUnit {
   path: string;
   text: string;
-  sourceFile: ts.SourceFile;
+  sourceFile: TypeScript.SourceFile;
   /**
    * Raw text for formats whose executable expressions are not fully captured
    * by the parsed script (component templates, MDX, HTML). Those formats keep
@@ -155,7 +159,7 @@ function scriptText(path: string, text: string): string {
   return text;
 }
 
-function scriptKind(path: string): ts.ScriptKind {
+function scriptKind(path: string): TypeScript.ScriptKind {
   const lower = path.toLowerCase();
   if (lower.endsWith(".tsx") || lower.endsWith(".jsx")) return ts.ScriptKind.TSX;
   if (lower.endsWith(".vue") || lower.endsWith(".svelte") || lower.endsWith(".astro")) return ts.ScriptKind.TSX;
@@ -189,12 +193,14 @@ function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function isStringValue(node: ts.Node | undefined): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
+function isStringValue(
+  node: TypeScript.Node | undefined,
+): node is TypeScript.StringLiteral | TypeScript.NoSubstitutionTemplateLiteral {
   return node !== undefined
     && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node));
 }
 
-function isProcessEnvRoot(node: ts.Expression): boolean {
+function isProcessEnvRoot(node: TypeScript.Expression): boolean {
   if (!ts.isPropertyAccessExpression(node)) return false;
   if (!ts.isIdentifier(node.name) || node.name.text !== "env") return false;
   const base = node.expression;
@@ -205,7 +211,7 @@ function isProcessEnvRoot(node: ts.Expression): boolean {
     && base.name.text === "meta";
 }
 
-function isDenoEnvRoot(node: ts.Expression): boolean {
+function isDenoEnvRoot(node: TypeScript.Expression): boolean {
   return ts.isPropertyAccessExpression(node)
     && ts.isIdentifier(node.name)
     && node.name.text === "env"
@@ -213,20 +219,20 @@ function isDenoEnvRoot(node: ts.Expression): boolean {
     && node.expression.text === "Deno";
 }
 
-function isDenoEnvGet(node: ts.Expression): boolean {
+function isDenoEnvGet(node: TypeScript.Expression): boolean {
   return ts.isPropertyAccessExpression(node)
     && ts.isIdentifier(node.name)
     && node.name.text === "get"
     && isDenoEnvRoot(node.expression);
 }
 
-function calleeName(node: ts.Expression): string | null {
+function calleeName(node: TypeScript.Expression): string | null {
   if (ts.isIdentifier(node)) return node.text;
   if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name)) return node.name.text;
   return null;
 }
 
-function isReferenceIdentifier(node: ts.Identifier): boolean {
+function isReferenceIdentifier(node: TypeScript.Identifier): boolean {
   const parent = node.parent;
   if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
   if (ts.isPropertyAssignment(parent) && parent.name === node) return false;
@@ -306,8 +312,8 @@ function envAnalysis(
   const blockers: SurfaceBlocker[] = [];
   for (const source of sources) {
     let dynamic = false;
-    const visit = (node: ts.Node): void => {
-      if (isProcessEnvRoot(node as ts.Expression) || isDenoEnvRoot(node as ts.Expression)) {
+    const visit = (node: TypeScript.Node): void => {
+      if (isProcessEnvRoot(node as TypeScript.Expression) || isDenoEnvRoot(node as TypeScript.Expression)) {
         dynamic = true;
         return;
       }
@@ -413,7 +419,7 @@ function translationFiles(root: string): string[] {
   return files.sort();
 }
 
-function staticFormatMessageId(node: ts.Expression | undefined): string | null {
+function staticFormatMessageId(node: TypeScript.Expression | undefined): string | null {
   if (node === undefined || !ts.isObjectLiteralExpression(node)) return null;
   for (const property of node.properties) {
     if (!ts.isPropertyAssignment(property)) continue;
@@ -461,7 +467,7 @@ function i18nAnalysis(
   const blockers: SurfaceBlocker[] = [];
   for (const source of sources) {
     let dynamic = false;
-    const visit = (node: ts.Node): void => {
+    const visit = (node: TypeScript.Node): void => {
       if (ts.isCallExpression(node)) {
         const name = calleeName(node.expression);
         if (name === "t" || name === "$t" || name === "translate") {
@@ -537,7 +543,7 @@ function configSchemaPath(file: string): string {
 /** A non-literal `import()` or `require()` can load a config without a static reader. */
 function hasDynamicModuleLoad(source: SourceUnit): boolean {
   let dynamic = false;
-  const visit = (node: ts.Node): void => {
+  const visit = (node: TypeScript.Node): void => {
     if (ts.isCallExpression(node)) {
       const isImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
       const isRequire = ts.isIdentifier(node.expression) && node.expression.text === "require";
@@ -604,7 +610,7 @@ function rawConfigReaders(source: SourceUnit, target: string): ConfigReader[] {
 function configReaders(source: SourceUnit, target: string): ConfigReader[] {
   if (source.fallback !== null) return rawConfigReaders(source, target);
   const readers: ConfigReader[] = [];
-  const visit = (node: ts.Node): void => {
+  const visit = (node: TypeScript.Node): void => {
     if (ts.isImportDeclaration(node) && isStringValue(node.moduleSpecifier)) {
       const clause = node.importClause;
       if (
@@ -659,7 +665,7 @@ function configReaderDynamic(reader: ConfigReader, used: Set<string>): boolean {
     return total > staticReads;
   }
   let dynamic = false;
-  const visit = (node: ts.Node): void => {
+  const visit = (node: TypeScript.Node): void => {
     if (
       ts.isIdentifier(node)
       && node.text === reader.binding
@@ -954,6 +960,7 @@ export function analyzeSurface(
   snapshot: SurfaceSnapshot,
   options: SurfaceOptions = {},
 ): SurfaceReport {
+  analysisRoot = root;
   const inputs = surfaceInputs(root, snapshot, options);
   const cacheKey = options.cacheDir
     ? surfaceCacheKey(root, inputs, snapshot, options)

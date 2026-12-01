@@ -9,8 +9,12 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { lazyTypeScript } from "@shrike/ts-runtime";
 import { baseEnvironment } from "@shrike/verifier";
-import * as ts from "typescript";
+import type * as TypeScript from "typescript";
+
+let analysisRoot = process.cwd();
+const ts = lazyTypeScript(() => analysisRoot);
 
 /** Code-point comparison. Never use locale collation in analysis output. */
 function compareText(left: string, right: string): number {
@@ -87,6 +91,7 @@ export function generateMutants(
     publicFiles?: ReadonlySet<string>;
   } = {},
 ): RawMutant[] {
+  analysisRoot = root;
   const mutants: RawMutant[] = [];
   for (const file of [...files].sort()) {
     if (isVendorPath(file)) continue;
@@ -118,7 +123,7 @@ function isGeneratedSource(source: string): boolean {
   return GENERATED_MARKER.test(source.slice(0, 2048));
 }
 
-function scriptKind(file: string): ts.ScriptKind {
+function scriptKind(file: string): TypeScript.ScriptKind {
   const lower = file.toLowerCase();
   if (lower.endsWith(".tsx")) return ts.ScriptKind.TSX;
   if (lower.endsWith(".jsx")) return ts.ScriptKind.JSX;
@@ -126,15 +131,15 @@ function scriptKind(file: string): ts.ScriptKind {
   return ts.ScriptKind.TS;
 }
 
-function parseSource(file: string, source: string): ts.SourceFile {
+function parseSource(file: string, source: string): TypeScript.SourceFile {
   return ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKind(file));
 }
 
-function decoratorsOf(node: ts.Node): readonly ts.Decorator[] {
+function decoratorsOf(node: TypeScript.Node): readonly TypeScript.Decorator[] {
   return ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : [];
 }
 
-function hasStaticModifier(node: ts.Node): boolean {
+function hasStaticModifier(node: TypeScript.Node): boolean {
   return ts.canHaveModifiers(node)
     && (ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
 }
@@ -144,12 +149,12 @@ function hasStaticModifier(node: ts.Node): boolean {
  * place, so a file that runs code while loading is skipped unless the caller
  * passes `unsafe`. Function and arrow bodies are definitions, not executions.
  */
-export function hasTopLevelSideEffect(source: string, parsed?: ts.SourceFile): boolean {
+export function hasTopLevelSideEffect(source: string, parsed?: TypeScript.SourceFile): boolean {
   const sourceFile = parsed ?? parseSource("module.ts", source);
   return sourceFile.statements.some(statementHasSideEffect);
 }
 
-function statementHasSideEffect(statement: ts.Statement): boolean {
+function statementHasSideEffect(statement: TypeScript.Statement): boolean {
   if (ts.isVariableStatement(statement)) {
     return statement.declarationList.declarations.some(
       (declaration) => declaration.initializer !== undefined
@@ -190,7 +195,7 @@ function statementHasSideEffect(statement: ts.Statement): boolean {
   return true;
 }
 
-function classHasSideEffect(node: ts.ClassLikeDeclaration): boolean {
+function classHasSideEffect(node: TypeScript.ClassLikeDeclaration): boolean {
   if (decoratorsOf(node).length > 0) return true;
   for (const clause of node.heritageClauses ?? []) {
     for (const type of clause.types) {
@@ -210,7 +215,7 @@ function classHasSideEffect(node: ts.ClassLikeDeclaration): boolean {
   });
 }
 
-function expressionHasSideEffect(expression: ts.Expression): boolean {
+function expressionHasSideEffect(expression: TypeScript.Expression): boolean {
   if (
     ts.isCallExpression(expression) ||
     ts.isNewExpression(expression) ||
@@ -279,7 +284,7 @@ function expressionHasSideEffect(expression: ts.Expression): boolean {
   // JSX evaluates expression-container children when the element is created.
   if (ts.isJsxElement(expression) || ts.isJsxSelfClosingElement(expression) || ts.isJsxFragment(expression)) {
     let effect = false;
-    const walk = (node: ts.Node): void => {
+    const walk = (node: TypeScript.Node): void => {
       if (effect) return;
       if (ts.isExpression(node) && expressionHasSideEffect(node)) {
         effect = true;
@@ -316,7 +321,7 @@ function operatorMutant(operator: string): { mutator: string; replacement: strin
   }
 }
 
-function isModuleSpecifier(node: ts.StringLiteral): boolean {
+function isModuleSpecifier(node: TypeScript.StringLiteral): boolean {
   const parent = node.parent;
   return ts.isImportDeclaration(parent)
     || ts.isExportDeclaration(parent)
@@ -335,7 +340,7 @@ export function mutantsForSource(
   return mutantsForFile(file, source, parseSource(file, source));
 }
 
-function mutantsForFile(file: string, source: string, sourceFile: ts.SourceFile): RawMutant[] {
+function mutantsForFile(file: string, source: string, sourceFile: TypeScript.SourceFile): RawMutant[] {
   const mutants: RawMutant[] = [];
   const seen = new Set<string>();
   const add = (start: number, end: number, mutator: string, replacement: string) => {
@@ -347,7 +352,7 @@ function mutantsForFile(file: string, source: string, sourceFile: ts.SourceFile)
     mutants.push({ file, span: spanAt(source, start, end), mutator, original, replacement });
   };
 
-  const visit = (node: ts.Node): void => {
+  const visit = (node: TypeScript.Node): void => {
     if (ts.isBinaryExpression(node)) {
       const mutant = operatorMutant(node.operatorToken.getText(sourceFile));
       if (mutant) {
