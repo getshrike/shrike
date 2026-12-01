@@ -1,0 +1,10 @@
+{
+  "name": "bench-svelte",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@bench/ui": "workspace:*",
+    "@sveltejs/kit": "^2.0.0",
+    "svelte": "^5.0.0"
+  }
+}

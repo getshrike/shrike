@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 321,
+  "count": 323,
   "cases": [
     {
       "id": "astro-component",
@@ -2435,6 +2435,55 @@
       ]
     },
     {
+      "id": "overload-dispatch-two-sided",
+      "category": "overload",
+      "protected": [
+        {
+          "symbol": "index.html#__module__",
+          "reason": "Vite loads the document and its module script"
+        },
+        {
+          "symbol": "src/api.ts#parse",
+          "reason": "the HTML entry reaches parse through main and use, and its overload signatures collapse to one implementation"
+        },
+        {
+          "symbol": "src/api.ts#format",
+          "reason": "the live use module calls the two-signature format overload"
+        },
+        {
+          "symbol": "src/api.ts#Payload",
+          "reason": "the live overload implementation returns and consumes Payload"
+        },
+        {
+          "symbol": "src/api.ts#Envelope",
+          "reason": "the live use module annotates its argument as Envelope"
+        },
+        {
+          "symbol": "src/main.ts#parsed",
+          "reason": "every export of an index.html script module is loaded by the page"
+        },
+        {
+          "symbol": "src/main.ts#formatted",
+          "reason": "every export of an index.html script module is loaded by the page"
+        }
+      ],
+      "mustReport": [
+        "src/api.ts#unusedOverload",
+        "src/dead.ts#deadHelper"
+      ],
+      "unusedFiles": [
+        "src/dead.ts"
+      ],
+      "usedFiles": [
+        "index.html",
+        "package.json",
+        "src/api.ts",
+        "src/main.ts",
+        "src/use.ts",
+        "tsconfig.json"
+      ]
+    },
+    {
       "id": "package-entry-1",
       "category": "package-entry",
       "protected": [
@@ -3450,6 +3499,95 @@
       "mustReport": [
         "src/actions.ts#unimportedAction",
         "src/helper.ts#unusedHelper"
+      ]
+    },
+    {
+      "id": "sfc-monorepo-two-sided",
+      "category": "sfc-monorepo",
+      "protected": [
+        {
+          "symbol": "apps/astro/src/pages/index.astro#__module__",
+          "reason": "Astro renders the file-router page"
+        },
+        {
+          "symbol": "apps/astro/src/components/Heading.astro#__module__",
+          "reason": "the Astro page imports and renders the component"
+        },
+        {
+          "symbol": "apps/astro/src/lib/heading.ts#heading",
+          "reason": "the page resolves the package #imports alias and renders the heading"
+        },
+        {
+          "symbol": "apps/nuxt/app/app.vue#__module__",
+          "reason": "Nuxt renders the app component"
+        },
+        {
+          "symbol": "apps/nuxt/app/components/Button.vue#__module__",
+          "reason": "the Nuxt app imports and renders the Vue component"
+        },
+        {
+          "symbol": "apps/svelte/src/routes/+page.svelte#__module__",
+          "reason": "SvelteKit renders the file-router page"
+        },
+        {
+          "symbol": "apps/svelte/src/lib/Card.svelte#__module__",
+          "reason": "the SvelteKit page imports and renders the component"
+        },
+        {
+          "symbol": "apps/svelte/src/lib/theme.ts#theme",
+          "reason": "the imported Svelte component renders the theme"
+        },
+        {
+          "symbol": "packages/ui/src/index.ts#badge",
+          "reason": "conditional exports resolve the workspace package import from the Astro and Nuxt apps"
+        },
+        {
+          "symbol": "packages/ui/src/index.ts#buttonLabel",
+          "reason": "the Nuxt Vue component imports the label through the package entry"
+        },
+        {
+          "symbol": "packages/ui/src/live.ts#badge",
+          "reason": "the package entry re-exports badge to live app imports"
+        },
+        {
+          "symbol": "packages/ui/src/live.ts#buttonLabel",
+          "reason": "the package entry re-exports buttonLabel to the live Vue component"
+        },
+        {
+          "symbol": "packages/ui/src/dead.ts#deadExport",
+          "reason": "a workspace package export is public API even when no app imports it"
+        }
+      ],
+      "mustReport": [
+        "apps/svelte/src/lib/dead.ts#deadHelper",
+        "packages/ui/src/unused-file.ts#unusedLibraryValue"
+      ],
+      "unusedFiles": [
+        "apps/astro/src/components/Unused.astro",
+        "apps/svelte/src/lib/dead.ts",
+        "packages/ui/src/unused-file.ts"
+      ],
+      "usedFiles": [
+        "apps/astro/astro.config.mjs",
+        "apps/astro/package.json",
+        "apps/astro/src/components/Heading.astro",
+        "apps/astro/src/lib/heading.ts",
+        "apps/astro/src/pages/index.astro",
+        "apps/nuxt/app/app.vue",
+        "apps/nuxt/app/components/Button.vue",
+        "apps/nuxt/nuxt.config.ts",
+        "apps/nuxt/package.json",
+        "apps/svelte/package.json",
+        "apps/svelte/svelte.config.js",
+        "apps/svelte/src/lib/Card.svelte",
+        "apps/svelte/src/lib/theme.ts",
+        "apps/svelte/src/routes/+page.svelte",
+        "package.json",
+        "packages/ui/package.json",
+        "packages/ui/src/dead.ts",
+        "packages/ui/src/index.ts",
+        "packages/ui/src/live.ts",
+        "tsconfig.base.json"
       ]
     },
     {

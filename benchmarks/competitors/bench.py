@@ -28,7 +28,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WORK = Path(os.environ.get("SHRIKE_BENCH_WORK", "/tmp/opencode/bench-v2"))
 DEFAULT_FIXTURES = Path(__file__).resolve().parent / "fixtures.json"
-SOURCE_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+SOURCE_EXTENSIONS = (
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".vue",
+    ".svelte",
+    ".astro",
+)
+DELTA_TOOL = "shrike-delta"
+# Framework output and caches that can contain emitted JavaScript. `build/`
+# and `out/` stay countable because some projects keep source scripts there.
+OUTPUT_DIRS = {
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    ".output",
+    ".turbo",
+    ".cache",
+    "coverage",
+    "dist",
+}
 
 TOOL_ORDER = [
     "shrike-cli",
@@ -43,6 +66,7 @@ WARM_TOOLS = {"shrike-cli", "shrike-engine", "fallow", "knip"}
 EXPECTED_EXITS = {
     "shrike-cli": {0, 1},
     "shrike-engine": {0},
+    "shrike-delta": {0, 1},
     "fallow": {0, 1},
     "knip": {0, 1},
     "depcheck": {0, 255},
@@ -141,7 +165,11 @@ def metadata(work, tools):
 def source_files(root):
     count = 0
     for directory, dirs, files in os.walk(root):
-        dirs[:] = [name for name in dirs if name not in {"node_modules", ".git", "dist"}]
+        dirs[:] = [
+            name
+            for name in dirs
+            if name not in OUTPUT_DIRS and name not in {"node_modules", ".git"}
+        ]
         count += sum(1 for name in files if name.endswith(SOURCE_EXTENSIONS))
     return count
 
@@ -152,7 +180,7 @@ def remove(path):
 
 def cache_paths(tool, fixture, work):
     root = fixture["root"]
-    if tool == "shrike-cli":
+    if tool == "shrike-cli" or tool == DELTA_TOOL:
         return [root / ".shrike" / "cache"]
     if tool == "shrike-engine":
         return [work / "cache" / "engine" / fixture["name"]]
@@ -175,6 +203,16 @@ def clear_cache(tool, fixture, work):
 def tool_command(tool, fixture, work, warm, tools):
     if tool == "shrike-cli":
         return [str(tools["node"]), str(tools["cli"]), "scan", "--json"], None
+    if tool == DELTA_TOOL:
+        return [
+            str(tools["node"]),
+            str(tools["cli"]),
+            "delta",
+            "--base",
+            "HEAD",
+            "--allow-dirty",
+            "--json",
+        ], None
     if tool == "shrike-engine":
         request = {
             "protocolVersion": "1.0",
@@ -420,6 +458,8 @@ def count_findings(tool, path):
         packages = dependencies.get("packages") or []
         deps = sum(len(pkg.get("unused") or []) + len(pkg.get("unlisted") or []) for pkg in packages)
         return len(data.get("candidates") or []) + len(snapshot.get("unusedFiles") or []) + deps
+    if tool == DELTA_TOOL:
+        return len(data.get("newlyDead") or []) + len(data.get("newlyDeadFiles") or [])
     if tool == "shrike-engine":
         snapshot = data.get("result", {}).get("snapshot") or {}
         return len(snapshot.get("candidates") or []) + len(snapshot.get("unusedFiles") or [])
@@ -474,9 +514,11 @@ def summarize(samples):
     }
 
 
-def run_tool(tool, fixture, work, warm, tools, raw_dir, tag, keep_raw):
+def run_tool(tool, fixture, work, warm, tools, raw_dir, tag, keep_raw, capture=False):
     result = run_once(tool, fixture, work, warm, tools, raw_dir, tag)
     result["findings"] = count_findings(tool, result["output"])
+    if capture:
+        result["data"] = load_json(result["output"])
     expected = EXPECTED_EXITS[tool]
     if result["exit"] not in expected:
         try:
@@ -544,6 +586,61 @@ def benchmark_fixture(fixture, work, tools, tool_names, rounds, warmups, keep_ra
 def usable(summary):
     """A summary that finished inside the tool's finding convention."""
     return summary if summary and summary.get("valid", True) else None
+
+
+def delta_findings(data):
+    symbols = []
+    for item in data.get("newlyDead") or []:
+        symbols.append(item.get("symbol") if isinstance(item, dict) else str(item))
+    files = [str(item) for item in data.get("newlyDeadFiles") or []]
+    return sorted(symbols), sorted(files)
+
+
+def benchmark_delta(fixture, work, tools, rounds, warmups, keep_raw):
+    """Measure `shrike delta --base HEAD` against a committed base + edit.
+
+    Only Shrike implements a base-commit delta, so this is a correctness and
+    latency measurement rather than a competitor comparison.
+    """
+    raw_dir = work / "raw" / fixture["name"]
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    clear_cache(DELTA_TOOL, fixture, work)
+    cold = run_tool(
+        DELTA_TOOL, fixture, work, False, tools, raw_dir, "delta-cold", keep_raw, capture=True
+    )
+    for index in range(warmups):
+        run_tool(DELTA_TOOL, fixture, work, True, tools, raw_dir, f"delta-warmup-{index}", keep_raw)
+    warm = []
+    for index in range(rounds):
+        warm.append(
+            run_tool(
+                DELTA_TOOL,
+                fixture,
+                work,
+                True,
+                tools,
+                raw_dir,
+                f"delta-warm-{index}",
+                keep_raw,
+                capture=index == 0,
+            )
+        )
+    truth = json.loads((fixture["root"] / fixture["delta"]).read_text())
+    sample = (warm[0].get("data") if warm else None) or cold.get("data") or {}
+    symbols, files = delta_findings(sample)
+    expected_symbols = sorted(truth.get("newlyDead") or [])
+    expected_files = sorted(truth.get("newlyDeadFiles") or [])
+    exact = symbols == expected_symbols and files == expected_files
+    base_commit = command_output(["git", "-C", str(fixture["root"]), "rev-parse", "HEAD"])
+    return {
+        "base_commit": base_commit,
+        "cold": summarize([cold]),
+        "warm": summarize(warm) if warm else None,
+        "expected": {"newlyDead": expected_symbols, "newlyDeadFiles": expected_files},
+        "reported": {"newlyDead": symbols, "newlyDeadFiles": files},
+        "hit": set(expected_symbols) <= set(symbols) and set(expected_files) <= set(files),
+        "exact": exact,
+    }
 
 
 def median(summary, key="median_wall_s"):
@@ -682,6 +779,37 @@ def write_markdown(path, meta, rows):
         )
     lines += [
         "",
+        "## PR delta (`--base`)",
+        "",
+        "Only Shrike implements a base-commit delta. This measures the CLI pipeline on the committed base in the Git object database, the edited working tree, and the graph diff; `exact` requires the reported newly-dead symbols and files to equal the planted truth.",
+        "",
+        "| Fixture | Base commit | Cold | Warm median | Warm p95 | RSS | Newly dead | Exact |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in rows:
+        delta = row.get("delta")
+        if not delta:
+            continue
+        cold = delta.get("cold") or {}
+        warm = delta.get("warm") or {}
+        reported = delta.get("reported") or {}
+        symbols = reported.get("newlyDead") or []
+        files = reported.get("newlyDeadFiles") or []
+        findings = len(symbols) + len(files)
+        lines.append(
+            "| {name} | {commit} | {cold} | {warm} | {p95} | {rss} | {findings} | {exact} |".format(
+                name=row["name"],
+                commit=(delta.get("base_commit") or "—")[:12],
+                cold=fmt(median(cold)),
+                warm=fmt(median(warm)),
+                p95=fmt(warm.get("p95_wall_s") if warm else None),
+                rss=fmt(median(cold, "median_rss_mb"), 1),
+                findings=findings,
+                exact="yes" if delta.get("exact") else "no",
+            )
+        )
+    lines += [
+        "",
         "## Validation",
         "",
         "| Fixture | Tool | Config | Valid | Findings | Exit | Output bytes |",
@@ -780,6 +908,16 @@ def main():
             args.warmups,
             args.keep_raw,
         )
+        delta = None
+        if fixture.get("delta"):
+            delta = benchmark_delta(
+                fixture,
+                args.work,
+                tools,
+                args.rounds,
+                args.warmups,
+                args.keep_raw,
+            )
         rows.append(
             {
                 "name": fixture["name"],
@@ -788,6 +926,7 @@ def main():
                 "tag": fixture["tag"],
                 "files": fixture["files"],
                 "tools": results,
+                "delta": delta,
             }
         )
         # Persist after every fixture so an invalid competitor run cannot lose
@@ -804,6 +943,13 @@ def main():
     write_markdown(md_path, meta, rows)
     print(f"wrote {json_path}")
     print(f"wrote {md_path}")
+    delta_failures = [row["name"] for row in rows if row.get("delta") and not row["delta"]["exact"]]
+    if delta_failures:
+        print(
+            f"delta truth mismatch: {', '.join(delta_failures)}",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
