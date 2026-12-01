@@ -1,13 +1,23 @@
 # Benchmarks
 
-`generate.mjs` writes a deterministic synthetic TypeScript repository (default
-10,000 files). `harness.mjs` runs `analyze` once and reports wall time, file
-count, symbol count, and candidate count.
+`generate.mjs` writes a deterministic TypeScript monorepo (default 10,000
+files): workspace packages with conditional `exports`, package `#internal`
+imports, `tsconfig` `extends`/`references`, barrel chains, classes, generics,
+shadowed locals, and UTF-8 trivia. It also writes `truth.json`, which records
+the symbols and files it planted dead, the symbols that must stay live, and a
+delta edit that must be detected.
+
+`harness.mjs` generates the repository, measures cold, warm, and `--base`
+delta `analyze` latency, and scores the cold snapshot against `truth.json`.
+It prints one JSON report and exits non-zero when anything planted dead is
+missed, anything live is reported or not discovered, a trap is reported, or
+the planted delta edit is not detected.
 
 ```bash
 cargo build --release -p shrike-engine
 node benchmarks/generate.mjs --out /tmp/shrike-bench --files 10000 --seed 42
 node benchmarks/harness.mjs --files 10000
+node scripts/check-benchmark-truth.mjs
 ```
 
 Budgets (see [`../docs/testing.md`](../docs/testing.md)): 1k cold ≤ 1.5 s, 1k

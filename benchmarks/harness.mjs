@@ -7,10 +7,11 @@
  * `/proc/<pid>/status`. Results are printed as JSON for the tracker.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scoreTruth, truthFailed } from "./truth.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const args = process.argv.slice(2);
@@ -19,6 +20,7 @@ function flag(name, fallback) {
   return index >= 0 ? args[index + 1] : fallback;
 }
 const files = Number(flag("files", "10000"));
+const seed = Number(flag("seed", "42"));
 const runs = Number(flag("runs", "5"));
 const warmups = Number(flag("warmups", "3"));
 const analysis = flag("analysis", null);
@@ -28,6 +30,12 @@ if (!engine || !existsSync(engine)) {
   process.exit(4);
 }
 const directory = mkdtempSync(join(tmpdir(), `shrike-bench-${files}-`));
+const responses = mkdtempSync(join(tmpdir(), "shrike-bench-responses-"));
+const truthPath = join(directory, "truth.json");
+function readTruth() {
+  return existsSync(truthPath) ? JSON.parse(readFileSync(truthPath, "utf8")) : null;
+}
+
 function request(id, command = "analyze", payload = { root: directory, config: {} }) {
   return `${JSON.stringify({ protocolVersion: "1.0", id, command, payload })}\n`;
 }
@@ -69,28 +77,36 @@ function runDelta(id, baseSnapshot, headSnapshot) {
 function invoke(line, id) {
   return new Promise((resolveRun, reject) => {
     const started = process.hrtime.bigint();
-    const child = spawn(engine, [], { stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "";
+    // Stream the response to a file instead of accumulating it in a string:
+    // the 10k snapshot is tens of megabytes, and V8 caps string length.
+    const responsePath = join(responses, `${id}.json`);
+    const output = openSync(responsePath, "w");
+    const child = spawn(engine, [], { stdio: ["pipe", output, "pipe"] });
     let stderr = "";
     let rssKb = 0;
-    child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
     child.stderr.on("data", (chunk) => { stderr += chunk; });
     const poll = setInterval(() => { rssKb = Math.max(rssKb, peakRss(child.pid)); }, 10);
     child.on("close", (code) => {
       clearInterval(poll);
+      closeSync(output);
       const ms = Number(process.hrtime.bigint() - started) / 1e6;
+      let text = null;
+      try {
+        text = readFileSync(responsePath, "utf8");
+      } finally {
+        unlinkSync(responsePath);
+      }
       if (code !== 0) {
         reject(new Error(`engine failed (${code}) on ${id}: ${stderr.slice(0, 400)}`));
         return;
       }
-      const output = stdout.split("\n").find((value) => value.trim().length > 0);
-      if (!output) {
+      const line = text.split("\n").find((value) => value.trim().length > 0);
+      if (!line) {
         reject(new Error(`engine produced no response on ${id}`));
         return;
       }
-      const response = JSON.parse(output);
+      const response = JSON.parse(line);
       if (!response.ok) {
         reject(new Error(`engine error on ${id}: ${JSON.stringify(response.error)}`));
         return;
@@ -113,7 +129,7 @@ function p95(values) {
 }
 
 try {
-  const generated = spawnSync(process.execPath, ["benchmarks/generate.mjs", "--out", directory, "--files", String(files)], { cwd: root, encoding: "utf8" });
+  const generated = spawnSync(process.execPath, ["benchmarks/generate.mjs", "--out", directory, "--files", String(files), "--seed", String(seed)], { cwd: root, encoding: "utf8" });
   if (generated.status !== 0) throw new Error(`generator failed: ${generated.stderr}`);
   rmSync(join(directory, ".shrike"), { recursive: true, force: true });
 
@@ -168,26 +184,40 @@ try {
   const warm = [];
   for (let index = 0; index < runs; index += 1) warm.push(await run(`warm-${index}`));
 
-  // Delta: keep the base snapshot, remove the only caller of feature0, then
-  // measure the warm delta command. Restore the source so the benchmark repo
-  // remains deterministic.
-  const page = join(directory, "app", "page.tsx");
+  // Delta: keep the base snapshot, remove the only use of the dashboard
+  // component, then measure the warm delta command. The package barrels stay
+  // imported, so only the local component becomes newly dead. Restore the
+  // source so the benchmark repo remains deterministic.
+  const page = join(directory, "apps", "web", "app", "page.tsx");
   const pageSource = readFileSync(page, "utf8");
+  const truth = readTruth();
   let deltaRuns = [];
   let deltaFindings = 0;
+  let deltaHit = null;
   try {
-    writeFileSync(page, "export default function Page() { return null; }\n");
+    const edited = pageSource
+      .split("\n")
+      .filter((line) => !line.includes("Dashboard"))
+      .join("\n");
+    writeFileSync(page, edited);
     const head = await run("delta-head");
     for (let index = 0; index < runs; index += 1) {
       deltaRuns.push(await runDelta(`delta-${index}`, cold.snapshot, head.snapshot));
     }
-    deltaFindings = deltaRuns[0]?.report?.newlyDead?.length ?? 0;
+    const newlyDead = deltaRuns[0]?.report?.newlyDead ?? [];
+    deltaFindings = newlyDead.length;
+    if (truth?.delta?.symbol) {
+      deltaHit = newlyDead.some((item) => item.symbol === truth.delta.symbol);
+    }
   } finally {
     writeFileSync(page, pageSource);
   }
 
+  const truthReport = scoreTruth(cold.snapshot, truth);
   const report = {
     engine,
+    requestedFiles: files,
+    packages: truth?.packages?.length ?? null,
     files: cold.snapshot.files.length,
     symbols: cold.snapshot.symbols.length,
     candidates: cold.snapshot.candidates.length,
@@ -199,12 +229,16 @@ try {
     deltaP95Ms: deltaRuns.length > 0 ? Math.round(p95(deltaRuns.map((value) => value.ms))) : null,
     deltaRunsMs: deltaRuns.map((value) => Math.round(value.ms)),
     deltaFindings,
+    deltaExpected: truth?.delta?.symbol ?? null,
+    deltaHit,
     peakRssMb: cold.rssKb === null ? null : Math.round(cold.rssKb / 1024),
     cacheEntries: existsSync(join(directory, ".shrike", "cache", "snapshots")) ? readdirSync(join(directory, ".shrike", "cache", "snapshots")).length : 0,
-    generatedFiles: files,
+    truth: truthReport,
   };
   console.log(JSON.stringify(report, null, 2));
+  if (truthFailed(truthReport) || deltaHit === false) process.exitCode = 1;
   if (process.env.SHRIKE_BENCH_KEEP === "1") console.error(`kept ${directory}`);
 } finally {
+  rmSync(responses, { recursive: true, force: true });
   if (process.env.SHRIKE_BENCH_KEEP !== "1") rmSync(directory, { recursive: true, force: true });
 }
