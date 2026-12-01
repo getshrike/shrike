@@ -1,0 +1,181 @@
+---
+import { getEntry } from "astro:content";
+import AnnouncementBar from "../components/AnnouncementBar.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import BaseLayout from "../layouts/BaseLayout.astro";
+
+const entry = await getEntry("changelog", "root");
+const source = entry?.rendered?.html;
+if (!source) throw new Error("Root CHANGELOG.md was not rendered");
+
+// Docs links in the changelog are repository paths. Rewrite them to the source
+// on GitHub, and give every external link the site's standard attributes.
+const docsBase = "https://github.com/getshrike/shrike/blob/main/";
+const rendered = source
+  .replaceAll('href="docs/', `href="${docsBase}docs/`)
+  .replaceAll('href="./docs/', `href="${docsBase}docs/`)
+  .replace(
+    /href="(https?:\/\/[^"]+)"/g,
+    'href="$1" target="_blank" rel="noopener noreferrer"',
+  );
+const releases = "https://github.com/getshrike/shrike/releases";
+---
+
+<BaseLayout
+  title="Changelog | Shrike"
+  description="Notable changes to Shrike, including verified cleanup, agent guidance, fixes, and security work."
+>
+  <AnnouncementBar />
+  <SiteHeader />
+  <main id="main">
+    <div
+      class="mx-auto w-full max-w-[1400px] px-6 pt-16 pb-24 sm:px-8 sm:pt-20 sm:pb-32 lg:px-12 lg:pt-24"
+    >
+      <div class="mx-auto max-w-[768px] changelog-prose">
+        <div set:html={rendered}></div>
+
+        <p class="changelog-more">
+          <a
+            class="changelog-link"
+            href={releases}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            View all releases on GitHub
+          </a>
+        </p>
+      </div>
+    </div>
+  </main>
+  <SiteFooter />
+</BaseLayout>
+
+<style>
+  .changelog-prose {
+    color: #252525;
+  }
+
+  .changelog-prose :global(h1) {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: 2.25rem;
+    font-weight: 400;
+    line-height: 1.1;
+    letter-spacing: -0.04em;
+  }
+
+  .changelog-prose :global(h2) {
+    margin: 3.5rem 0 0;
+    padding-top: 2rem;
+    border-top: 1px solid #d0d0d0;
+    font-size: 1.625rem;
+    font-weight: 400;
+    line-height: 1.375;
+    letter-spacing: -0.03em;
+  }
+
+  .changelog-prose :global(h3) {
+    margin: 2rem 0 0;
+    font-size: 17px;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  .changelog-prose :global(p),
+  .changelog-prose :global(li) {
+    font-size: 15px;
+    line-height: 1.6;
+  }
+
+  .changelog-prose :global(p:first-of-type) {
+    margin: 1.5rem 0 0;
+    color: #787c85;
+  }
+
+  .changelog-prose :global(ul) {
+    margin: 1rem 0 0;
+    padding-left: 1.25rem;
+    list-style-type: disc;
+  }
+
+  .changelog-prose :global(li) {
+    margin-top: 0.5rem;
+  }
+
+  .changelog-prose :global(code) {
+    font-family: var(--font-mono);
+    font-size: 13px;
+  }
+
+  .changelog-prose :global(a) {
+    border-bottom: 1px solid currentColor;
+    transition: color 200ms ease-out;
+  }
+
+  .changelog-prose :global(a:hover) {
+    color: #787c85;
+  }
+
+  .changelog-prose :global(a:focus-visible) {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  .changelog-more {
+    margin: 3.5rem 0 0;
+    padding-top: 2rem;
+    border-top: 1px solid #d0d0d0;
+  }
+
+  .changelog-link {
+    border-bottom: 1px solid currentColor;
+    transition: color 200ms ease-out;
+  }
+
+  .changelog-link:hover {
+    color: #787c85;
+  }
+
+  .changelog-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  @media (min-width: 640px) {
+    .changelog-prose :global(h1) {
+      font-size: 2.75rem;
+    }
+
+    .changelog-prose :global(h2) {
+      font-size: 1.75rem;
+    }
+
+    .changelog-prose :global(p),
+    .changelog-prose :global(li) {
+      font-size: 17px;
+    }
+  }
+
+  @media (min-width: 768px) {
+    .changelog-prose :global(h1) {
+      font-size: 3.25rem;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .changelog-prose :global(h1) {
+      font-size: 3.5rem;
+    }
+
+    .changelog-prose :global(h2) {
+      font-size: 1.875rem;
+    }
+  }
+
+  @media (min-width: 1536px) {
+    .changelog-prose :global(h1) {
+      font-size: 3.75rem;
+    }
+  }
+</style>
