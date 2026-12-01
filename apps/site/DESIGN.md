@@ -400,7 +400,10 @@ animate layout properties.
 
 - **Header** — sticky, translucent, and theme-aware. It swaps CSS custom
   properties when a dark section crosses it, and swaps the ink wordmark for the
-  `-paper` variant. Source: `@src/components/SiteHeader.astro`.
+  `-paper` variant. Below `1000px` the hamburger opens a full-height panel under
+  the bar with a dimmed backdrop, a `20px` link stack, and two full-width action
+  buttons; the backdrop fades, the panel slides, and the links stagger in.
+  Reduced motion removes the animation. Source: `@src/components/SiteHeader.astro`.
 - **Install widget** — a bordered command row with a copy button that swaps to
   a check for 1500ms, plus npm/pnpm (hero) or npx/npm (CTA) tabs. One component
   serves both via a `variant` prop; its Geist Mono command is 13px in the hero

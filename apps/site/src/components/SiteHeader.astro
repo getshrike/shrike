@@ -18,6 +18,8 @@ const links = [
   },
 ];
 
+const mobileLinks = [{ label: "Home", href: "/" }, ...links, { label: "Privacy", href: "/privacy" }];
+
 const github = "https://github.com/getshrike/shrike";
 const getStarted = "/#install";
 const external = { target: "_blank", rel: "noopener noreferrer" } as const;
@@ -98,63 +100,99 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
       </a>
     </div>
 
-    <details class="relative min-[1000px]:hidden">
-      <summary
-        class="flex cursor-pointer list-none p-1 [&::-webkit-details-marker]:hidden"
-        aria-label="Menu"
+    <button
+      type="button"
+      class="flex p-1 min-[1000px]:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+      aria-label="Open mobile menu"
+      aria-expanded="false"
+      aria-controls="mobile-nav"
+      data-mobile-nav-toggle
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="24"
+        height="24"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="mobile-nav-icon-open h-5 w-5 transition-colors duration-300 sm:h-6 sm:w-6"
+        aria-hidden="true"
       >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          class="h-5 w-5 sm:h-6 sm:w-6"
-          aria-hidden="true"
-        >
-          <path d="M4 12h16"></path>
-          <path d="M4 18h16"></path>
-          <path d="M4 6h16"></path>
-        </svg>
-      </summary>
-      <div
-        class="absolute right-0 top-full z-[400] mt-2 w-60 border border-neutral-200 bg-white p-2 shadow-[0_8px_24px_rgba(0,0,0,0.12)]"
+        <path d="M4 12h16"></path>
+        <path d="M4 18h16"></path>
+        <path d="M4 6h16"></path>
+      </svg>
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="24"
+        height="24"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="mobile-nav-icon-close hidden h-5 w-5 transition-colors duration-300 sm:h-6 sm:w-6"
+        aria-hidden="true"
       >
-        <div class="flex flex-col">
-          {
-            links.map((link) => (
-              <a
-                class="px-3 py-2 text-sm text-[#333333] transition-colors hover:bg-neutral-100"
-                href={link.href}
-              >
-                {link.label}
-              </a>
-            ))
-          }
-        </div>
-        <div class="mt-2 flex flex-col gap-2 border-t border-neutral-200 p-1 pt-3">
-          <a
-            class="inline-flex h-[34px] items-center justify-center gap-1 border border-neutral-300 bg-white px-3 text-[14px] font-medium text-neutral-900"
-            href={github}
-            {...external}
-          >
-            GitHub
-          </a>
-          <a
-            class="inline-flex h-[34px] items-center justify-center border border-neutral-900 bg-neutral-900 px-3 text-[14px] font-medium text-white"
-            href={getStarted}
-          >
-            Install Shrike
-          </a>
-        </div>
-      </div>
-    </details>
+        <path d="M18 6 6 18"></path>
+        <path d="m6 6 12 12"></path>
+      </svg>
+    </button>
   </nav>
 </header>
+
+<div
+  id="mobile-nav"
+  class="mobile-nav fixed inset-0 z-[200] hidden min-[1000px]:hidden"
+  data-mobile-nav
+  data-state="closed"
+  role="dialog"
+  aria-modal="true"
+  aria-label="Mobile navigation"
+  aria-hidden="true"
+>
+  <div class="mobile-nav-backdrop absolute inset-0 bg-black/50" data-mobile-nav-backdrop></div>
+  <div class="mobile-nav-panel absolute inset-x-0 bottom-0 top-14 flex flex-col bg-[#FCFCFC]">
+    <div class="flex-1 px-6 sm:px-8">
+      <nav aria-label="Mobile navigation" class="mobile-nav-links space-y-7 pt-12 sm:pt-14">
+        {
+          mobileLinks.map((link, index) => (
+            <a
+              class="mobile-nav-link block text-xl font-normal text-[#252525] transition-colors hover:text-[#787C85] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+              href={link.href}
+              style={`--link-index:${index}`}
+              data-mobile-nav-link
+              {...(link.href.startsWith("http") ? external : {})}
+            >
+              {link.label}
+            </a>
+          ))
+        }
+      </nav>
+    </div>
+    <div class="flex flex-col gap-3 px-6 pt-4 pb-8 sm:px-8">
+      <a
+        class="mobile-nav-action inline-flex h-10 w-full items-center justify-center border border-neutral-300 bg-white px-8 text-[15px] font-medium text-neutral-900 transition-colors hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
+        href={github}
+        {...external}
+        data-mobile-nav-link
+      >
+        GitHub
+      </a>
+      <a
+        class="mobile-nav-action inline-flex h-10 w-full items-center justify-center border border-neutral-900 bg-neutral-900 px-8 text-[15px] font-medium text-white transition-colors hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
+        href={getStarted}
+        data-mobile-nav-link
+      >
+        Install Shrike
+      </a>
+    </div>
+  </div>
+</div>
 
 <script>
   const header = document.querySelector<HTMLElement>("[data-site-header]");
@@ -193,6 +231,50 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
     window.addEventListener("scroll", requestUpdate, { passive: true });
     window.addEventListener("resize", requestUpdate);
     update();
+  }
+</script>
+
+<script>
+  const toggle = document.querySelector<HTMLButtonElement>("[data-mobile-nav-toggle]");
+  const layer = document.querySelector<HTMLElement>("[data-mobile-nav]");
+  const backdrop = layer?.querySelector<HTMLElement>("[data-mobile-nav-backdrop]");
+  const links = layer?.querySelectorAll<HTMLAnchorElement>("[data-mobile-nav-link]");
+
+  if (toggle && layer) {
+    let closeTimer: number | undefined;
+    let previousOverflow = "";
+
+    const setOpen = (open: boolean) => {
+      window.clearTimeout(closeTimer);
+      const expanded = String(open);
+      toggle.setAttribute("aria-expanded", expanded);
+      toggle.setAttribute("aria-label", open ? "Close mobile menu" : "Open mobile menu");
+      layer.setAttribute("aria-hidden", String(!open));
+      layer.dataset.state = open ? "open" : "closing";
+
+      if (open) {
+        layer.classList.remove("hidden");
+        previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+      } else {
+        document.body.style.overflow = previousOverflow;
+        closeTimer = window.setTimeout(() => {
+          layer.dataset.state = "closed";
+          layer.classList.add("hidden");
+        }, 220);
+      }
+    };
+
+    toggle.addEventListener("click", () => {
+      setOpen(toggle.getAttribute("aria-expanded") !== "true");
+    });
+    backdrop?.addEventListener("click", () => setOpen(false));
+    links?.forEach((link) => link.addEventListener("click", () => setOpen(false)));
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && toggle.getAttribute("aria-expanded") === "true") {
+        setOpen(false);
+      }
+    });
   }
 </script>
 
@@ -288,5 +370,130 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
   .site-header[data-header-theme="dark"] .site-header-github:focus-visible,
   .site-header[data-header-theme="dark"] .site-header-start:focus-visible {
     outline-color: #ffffff;
+  }
+
+  [data-mobile-nav-toggle][aria-expanded="true"] .mobile-nav-icon-open {
+    display: none;
+  }
+
+  [data-mobile-nav-toggle][aria-expanded="true"] .mobile-nav-icon-close {
+    display: block;
+  }
+
+  @keyframes mobile-nav-backdrop-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes mobile-nav-backdrop-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes mobile-nav-panel-in {
+    from {
+      opacity: 0;
+      transform: translateY(-10px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes mobile-nav-panel-out {
+    from {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(-10px);
+    }
+  }
+
+  @keyframes mobile-nav-link-in {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .mobile-nav[data-state="open"] .mobile-nav-backdrop {
+    animation: mobile-nav-backdrop-in 220ms ease-out both;
+  }
+
+  .mobile-nav[data-state="closing"] .mobile-nav-backdrop {
+    animation: mobile-nav-backdrop-out 200ms ease-in both;
+  }
+
+  .mobile-nav[data-state="open"] .mobile-nav-panel {
+    animation: mobile-nav-panel-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .mobile-nav[data-state="closing"] .mobile-nav-panel {
+    animation: mobile-nav-panel-out 200ms ease-in both;
+  }
+
+  .mobile-nav[data-state="open"] .mobile-nav-link {
+    animation: mobile-nav-link-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation-delay: calc(60ms + var(--link-index, 0) * 45ms);
+  }
+
+  .mobile-nav[data-state="open"] .mobile-nav-action:nth-child(1) {
+    animation: mobile-nav-link-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation-delay: 340ms;
+  }
+
+  .mobile-nav[data-state="open"] .mobile-nav-action:nth-child(2) {
+    animation: mobile-nav-link-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation-delay: 385ms;
+  }
+
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-panel {
+    background-color: #090909;
+  }
+
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-link {
+    color: #f5f5f5;
+  }
+
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-link:hover {
+    color: #cccccc;
+  }
+
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-action:nth-child(1) {
+    background-color: transparent;
+    border-color: rgba(255, 255, 255, 0.3);
+    color: #ffffff;
+  }
+
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-action:nth-child(2) {
+    background-color: #ffffff;
+    border-color: #ffffff;
+    color: #171717;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mobile-nav[data-state="open"] .mobile-nav-backdrop,
+    .mobile-nav[data-state="closing"] .mobile-nav-backdrop,
+    .mobile-nav[data-state="open"] .mobile-nav-panel,
+    .mobile-nav[data-state="closing"] .mobile-nav-panel,
+    .mobile-nav[data-state="open"] .mobile-nav-link,
+    .mobile-nav[data-state="open"] .mobile-nav-action {
+      animation: none;
+    }
   }
 </style>
