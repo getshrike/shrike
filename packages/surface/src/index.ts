@@ -5,6 +5,8 @@ import { dirname, join, posix } from "node:path";
 import { lazyTypeScript } from "@shrike/ts-runtime";
 import type * as TypeScript from "typescript";
 
+import { scriptText } from "./script.ts";
+
 let analysisRoot = process.cwd();
 const ts = lazyTypeScript(() => analysisRoot);
 
@@ -142,21 +144,6 @@ const RAW_FALLBACK_EXTENSIONS = [".vue", ".svelte", ".astro", ".mdx", ".md", ".h
 function needsRawFallback(path: string): boolean {
   const lower = path.toLowerCase();
   return RAW_FALLBACK_EXTENSIONS.some((suffix) => lower.endsWith(suffix));
-}
-
-/** Pull the executable script out of a framework component before parsing. */
-function scriptText(path: string, text: string): string {
-  const lower = path.toLowerCase();
-  if (lower.endsWith(".astro")) {
-    const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-    if (match?.[1] !== undefined) return match[1];
-  }
-  if (lower.endsWith(".vue") || lower.endsWith(".svelte") || lower.endsWith(".astro")) {
-    return [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
-      .map((match) => match[1] ?? "")
-      .join("\n");
-  }
-  return text;
 }
 
 function scriptKind(path: string): TypeScript.ScriptKind {
