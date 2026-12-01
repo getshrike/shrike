@@ -242,6 +242,22 @@ test("ignores unused files that the cleanup layer cannot safely remove", () => {
   assert.deepEqual(result.totals, { symbols: 0, files: 0, lines: 0 });
 });
 
+test("batch inputs are order-independent", () => {
+  const files = [file("src/a.ts"), file("src/b.ts")];
+  const symbols = [symbol("src/a.ts#a"), symbol("src/b.ts#b")];
+  const forward = buildCurrentDelta(
+    snapshot(files, symbols, { candidates: ["src/a.ts#a", "src/b.ts#b"] }),
+    "head", false,
+  );
+  const reverse = buildCurrentDelta(
+    snapshot([...files].reverse(), [...symbols].reverse(), {
+      candidates: ["src/b.ts#b", "src/a.ts#a"],
+    }),
+    "head", false,
+  );
+  assert.deepEqual(reverse, forward);
+});
+
 test("buildCurrentPlan analyzes once and returns the recounted plan", { skip: !hasEngine }, async () => {
   const { loadConfig } = await import("../src/config.ts");
   const { mkdtempSync, writeFileSync, mkdirSync, rmSync } = await import("node:fs");

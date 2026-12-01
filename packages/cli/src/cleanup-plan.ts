@@ -116,7 +116,7 @@ export function buildCleanupPlan(projection: CleanupProjection): CleanupPlan {
     let batch = existing[0];
     if (batch === undefined) {
       batch = {
-        id: `batch_${batches.length + 1}`,
+        id: "",
         action: candidate.action,
         kind: candidate.kind,
         confidence: candidate.confidence,
@@ -163,9 +163,21 @@ export function buildCleanupPlan(projection: CleanupProjection): CleanupPlan {
   for (const batch of batches) for (const file of batch.files) files.add(file);
   const lines = batches.reduce((total, batch) => total + batch.lines, 0);
 
+  // Batch identity comes from sorted candidate keys plus the plan id, never
+  // from the order the candidates happened to arrive in.
+  const id = planId(projection.graphHash, batches, conflicts);
+  for (const batch of batches) {
+    const subjects = [...batch.subjects].sort();
+    batch.id = `batch_${createHash("sha256")
+      .update(JSON.stringify({ id, subjects }))
+      .digest("hex")
+      .slice(0, 16)}`;
+  }
+  batches.sort((left, right) => compareText(left.id, right.id));
+
   return {
     schemaVersion: "1.0",
-    id: planId(projection.graphHash, batches, conflicts),
+    id,
     graphHash: projection.graphHash,
     totals: {
       candidates: ordered.length,
