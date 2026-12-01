@@ -9,7 +9,7 @@
 export const PROTOCOL_VERSION = "1.0";
 
 /** Product version reported by the engine, host, and receipts. */
-export const SHRIKE_VERSION = "1.3.0";
+export const SHRIKE_VERSION = "1.4.0";
 
 export interface Span {
   start: number;
