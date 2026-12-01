@@ -126,7 +126,7 @@ try {
   assert.ok(branchSource.includes("if (flag) {"), "the runtime guard must stay");
   console.log("ok clean --branches removes both literal dead branches and verifies");
 
-  // A stale span is skipped, never applied. The wrapper forwards one engine
+  // A stale span is skipped, never applied. The wrapper forwards each engine
   // response and then shifts the file, so the CLI sees a snapshot whose spans
   // no longer match the source.
   const stale = mkdtempSync(join(tmpdir(), "shrike-branches-stale-"));
@@ -173,12 +173,17 @@ try {
       "#!/usr/bin/env node",
       'import { spawnSync } from "node:child_process";',
       'import { readFileSync, writeFileSync } from "node:fs";',
-      'const input = readFileSync(0, "utf8");',
-      `const result = spawnSync(${JSON.stringify(engine)}, [], { input, encoding: "utf8" });`,
-      'process.stdout.write(result.stdout ?? "");',
-      'process.stderr.write(result.stderr ?? "");',
-      `writeFileSync(${JSON.stringify(target)}, "// shifted\\n" + readFileSync(${JSON.stringify(target)}, "utf8"));`,
-      "process.exitCode = result.status ?? 0;",
+      'import { createInterface } from "node:readline";',
+      `const target = ${JSON.stringify(target)};`,
+      `const engine = ${JSON.stringify(engine)};`,
+      "const lines = createInterface({ input: process.stdin });",
+      'lines.on("line", (line) => {',
+      '  const result = spawnSync(engine, ["serve"], { input: `${line}\\n`, encoding: "utf8" });',
+      '  writeFileSync(target, "// shifted\\n" + readFileSync(target, "utf8"));',
+      '  process.stdout.write(result.stdout ?? "");',
+      '  process.stderr.write(result.stderr ?? "");',
+      "});",
+      'lines.on("close", () => { process.exitCode = 0; });',
       "",
     ].join("\n"), { mode: 0o755 });
 

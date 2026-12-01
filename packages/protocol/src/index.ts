@@ -318,7 +318,9 @@ export type EngineCommand =
   | "style"
   | "security"
   | "guard"
-  | "sources";
+  | "sources"
+  | "manifests"
+  | "shutdown";
 
 /** Mirror of `shrike_protocol::COMMANDS`. Keep in sync with the Rust constant
  * and the `command` enum in `schemas/protocol.schema.json`; the command
@@ -342,6 +344,8 @@ export const ENGINE_COMMANDS = [
   "security",
   "guard",
   "sources",
+  "manifests",
+  "shutdown",
 ] as const satisfies readonly EngineCommand[];
 
 export interface EngineRequest<T = unknown> {

@@ -6,6 +6,7 @@
 //! writes a second checkout. Missing objects (shallow or partial clones) are a
 //! structured error; the host can fall back to a worktree and say so.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 use std::sync::Arc;
@@ -47,10 +48,9 @@ pub(crate) fn read_tree(root: &Path, commit: &str) -> ShrikeResult<GitTree> {
         ))
     })?;
 
-    let hash = object_hash_kind(&common_dir(&git_dir));
-    let odb = gix_odb::at(common_dir(&git_dir).join("objects"), hash).map_err(|error| {
-        ShrikeError::Analysis(format!("could not open the Git object database: {error}"))
-    })?;
+    let common_dir = common_dir(&git_dir);
+    let hash = object_hash_kind(&common_dir);
+    let odb = open_odb(&common_dir, hash)?;
     let commit_oid = gix_hash::ObjectId::from_hex(commit.as_bytes())
         .map_err(|_| ShrikeError::Protocol(format!("invalid git commit id: {commit}")))?;
     let mut buffer = Vec::new();
@@ -100,6 +100,34 @@ pub(crate) fn read_tree(root: &Path, commit: &str) -> ShrikeResult<GitTree> {
         commit: commit_oid.to_hex().to_string(),
         tree_oid: tree_oid.to_hex().to_string(),
     })
+}
+
+/// Open the object database, reusing the handle for this process.
+///
+/// A persistent engine session serves several commands for the same
+/// repository. Opening the ODB walks the alternates and pack indexes each
+/// time; reusing the handle keeps consecutive base and source reads warm.
+/// Objects written after the handle opened (for example by a fetch) are still
+/// visible because the handle reads refs and packs on demand.
+fn open_odb(common_dir: &Path, hash: gix_hash::Kind) -> ShrikeResult<gix_odb::Handle> {
+    // The gix handle is intentionally single-threaded (it contains `Rc`), so
+    // it is cached per thread. The engine dispatches requests on one thread,
+    // which is the thread that opens the repository for every command.
+    thread_local! {
+        static HANDLES: RefCell<BTreeMap<String, gix_odb::Handle>> =
+            const { RefCell::new(BTreeMap::new()) };
+    }
+    let key = format!("{}\0{hash:?}", common_dir.display());
+    if let Some(handle) = HANDLES.with(|handles| handles.borrow().get(&key).cloned()) {
+        return Ok(handle);
+    }
+    let handle = gix_odb::at(common_dir.join("objects"), hash).map_err(|error| {
+        ShrikeError::Analysis(format!("could not open the Git object database: {error}"))
+    })?;
+    HANDLES.with(|handles| {
+        handles.borrow_mut().insert(key, handle.clone());
+    });
+    Ok(handle)
 }
 
 /// The tree entry named exactly `name`, or `None` when the directory is absent.

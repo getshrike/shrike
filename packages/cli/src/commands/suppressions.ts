@@ -1,6 +1,6 @@
 import { booleanFlag, rejectUnknownFlags, type ParsedArgs } from "../args.ts";
 import { loadConfig } from "../config.ts";
-import { analyzeDependencies } from "../dependencies.ts";
+import { analyzeDependencies, loadPackageManifests } from "../dependencies.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { writeHuman, writeJson } from "../output.ts";
 import { analyze } from "../session.ts";
@@ -14,7 +14,12 @@ export async function suppressionsCommand(root: string, args: ParsedArgs): Promi
   }
   const config = await loadConfig(root);
   const snapshot = await analyze(root, config);
-  const dependencies = analyzeDependencies(root, snapshot, config.ignoreDependencies);
+  const dependencies = analyzeDependencies(
+    root,
+    snapshot,
+    config.ignoreDependencies,
+    await loadPackageManifests(root),
+  );
   const projection = await projectCleanup(snapshot, {
     ...cleanupOptionsFromConfig(config.cleanup),
     dependencies: dependencyCandidates(dependencies),

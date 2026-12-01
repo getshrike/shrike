@@ -1,7 +1,7 @@
 import { booleanFlag, hasFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
 import { analysisSelection } from "../cleanup.ts";
 import { engineConfig, loadConfig } from "../config.ts";
-import { analyzeDependencies } from "../dependencies.ts";
+import { analyzeDependencies, loadPackageManifests } from "../dependencies.ts";
 import { summarizeDiagnostics } from "../diagnostics.ts";
 import { headCommit, isDirty } from "../git.ts";
 import { ExitCode, UsageError } from "../errors.ts";
@@ -130,7 +130,12 @@ export async function buildCleanupReport(
   if (base === undefined) {
     const config = await loadConfig(root);
     const snapshot = await analyze(root, config);
-    const dependencies = analyzeDependencies(root, snapshot, config.ignoreDependencies);
+    const dependencies = analyzeDependencies(
+      root,
+      snapshot,
+      config.ignoreDependencies,
+      await loadPackageManifests(root),
+    );
     const diagnostics = summarizeDiagnostics(snapshot.diagnostics ?? []);
     let report = buildCurrentReport({
       snapshot,
@@ -174,7 +179,12 @@ export async function buildCleanupReport(
       delta: pair.delta,
       config: engineConfig(config),
     });
-    const dependencies = analyzeDependencies(root, pair.head, config.ignoreDependencies);
+    const dependencies = analyzeDependencies(
+      root,
+      pair.head,
+      config.ignoreDependencies,
+      await loadPackageManifests(root),
+    );
     const diagnostics = summarizeDiagnostics(pair.head.diagnostics ?? []);
     let report = buildBranchReport({
       head: pair.head,

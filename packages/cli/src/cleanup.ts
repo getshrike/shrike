@@ -304,8 +304,13 @@ export async function projectCleanupForRoot(
       `invalid analysis: ${withValue}; expected ${CLEANUP_ANALYSES.join(", ")}`,
     );
   }
-  const { analyzeDependencies } = await import("./dependencies.ts");
-  const dependencies = analyzeDependencies(root, snapshot, config.ignoreDependencies);
+  const { analyzeDependencies, loadPackageManifests } = await import("./dependencies.ts");
+  const dependencies = analyzeDependencies(
+    root,
+    snapshot,
+    config.ignoreDependencies,
+    await loadPackageManifests(root),
+  );
   const flags = withValue === "flags"
     ? await flagEvidenceFor(root, config)
     : [];

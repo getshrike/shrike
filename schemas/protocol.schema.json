@@ -4,7 +4,7 @@
   "title": "Shrike engine protocol envelope",
   "description": "A single line of the versioned, line-delimited JSON contract between the Shrike TypeScript host and the Rust engine. A line is either a request or a response. One request per line, one response per line; a malformed or partial response is a protocol error and fails closed.",
   "type": "object",
-  "$comment": "protocolVersion is independent of toolVersion. A breaking change bumps protocolVersion and invalidates cached plans. The canonical command set is ping, version, analyze, scan, delta, plan, proof, join-build, augment-build, cleanup, dupes, health, arch, flags, style, security, guard, sources.",
+  "$comment": "protocolVersion is independent of toolVersion. A breaking change bumps protocolVersion and invalidates cached plans. The canonical command set is ping, version, analyze, scan, delta, plan, proof, join-build, augment-build, cleanup, dupes, health, arch, flags, style, security, guard, sources, manifests, shutdown. The process reads one request per line until EOF; shutdown ends the loop after its response.",
   "oneOf": [
     {
       "$ref": "#/$defs/request"
@@ -314,7 +314,9 @@
             "style",
             "security",
             "guard",
-            "sources"
+            "sources",
+            "manifests",
+            "shutdown"
           ]
         },
         "payload": {
@@ -528,6 +530,27 @@
                   "root",
                   "gitCommit",
                   "paths"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "manifests"
+              }
+            },
+            "required": [
+              "command"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "required": [
+                  "root"
                 ]
               }
             }

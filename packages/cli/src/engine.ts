@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -172,46 +172,203 @@ interface EngineRun {
   exitCode: number | null;
 }
 
-/**
- * Spawn the engine, send one request, and collect its output. This is shared by
- * the parsed and raw response paths so timeout and protocol handling cannot
- * drift between them.
- */
-async function runEngine(command: string, payload: unknown): Promise<EngineRun> {
-  const started = performance.now();
-  const binary = findEngine();
-  const id = `host_${process.pid}_${++counter}`;
-  const request: EngineRequest = { protocolVersion: "1.0", id, command, payload };
-  const child = spawn(binary, [], { stdio: ["pipe", "pipe", "pipe"] });
-  // Scan responses reach tens of megabytes. Concatenating decoded chunks
-  // rebuilds the string on every write and leaves a trail of intermediates for
-  // the GC; collecting buffers and decoding once is linear and keeps UTF-8
-  // sequences intact across chunk boundaries.
-  const stdoutChunks: Buffer[] = [];
-  const stderrChunks: Buffer[] = [];
-  child.stdout.on("data", (chunk: Buffer) => { stdoutChunks.push(chunk); });
-  child.stderr.on("data", (chunk: Buffer) => { stderrChunks.push(chunk); });
-  child.stdin.write(`${JSON.stringify(request)}\n`);
-  child.stdin.end();
+interface PendingRequest {
+  id: string;
+  command: string;
+  line: string;
+  started: number;
+  resolve: (run: EngineRun) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+function engineTimeout(): number {
   const configured = Number(process.env.SHRIKE_ENGINE_TIMEOUT_MS ?? 60_000);
-  const timeoutMs = Number.isFinite(configured) && configured > 0 ? configured : 60_000;
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    child.kill("SIGKILL");
-  }, timeoutMs);
-  const exitCode = await new Promise<number | null>((resolveExit) => {
-    child.on("close", (code) => resolveExit(code));
-    child.on("error", () => resolveExit(null));
-  });
-  clearTimeout(timer);
-  if (timedOut) {
-    throw new EngineUnavailableError(`engine timed out after ${timeoutMs}ms`);
+  return Number.isFinite(configured) && configured > 0 ? configured : 60_000;
+}
+
+function unref(stream: unknown): void {
+  if (typeof stream !== "object" || stream === null || !("unref" in stream)) return;
+  const candidate = stream as { unref?: unknown };
+  if (typeof candidate.unref === "function") candidate.unref();
+}
+
+/**
+ * One long-lived engine process shared by every command in the CLI process.
+ *
+ * The engine already speaks newline-delimited JSON in a loop, so a report that
+ * analyzes a base and head, then asks for a delta, guard, and cleanup pays the
+ * process start once instead of once per request. Requests are serialized: the
+ * protocol has no multiplexing, and serializing keeps responses ordered even
+ * when an engine is replaced after a crash.
+ *
+ * The child and its pipes are unref'd so an idle session never keeps the host
+ * process alive. A parent exit closes stdin, which the engine treats as EOF.
+ */
+class EngineClient {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private buffer = "";
+  private stderr = "";
+  private active: PendingRequest | null = null;
+  private readonly queue: PendingRequest[] = [];
+
+  request(command: string, payload: unknown): Promise<EngineRun> {
+    counter += 1;
+    const id = `req_${process.pid}_${counter}`;
+    const line = JSON.stringify({
+      protocolVersion: "1.0",
+      id,
+      command,
+      payload,
+    } satisfies EngineRequest);
+    return new Promise<EngineRun>((resolve, reject) => {
+      this.queue.push({
+        id,
+        command,
+        line,
+        started: performance.now(),
+        resolve,
+        reject,
+        timer: null,
+      });
+      this.pump();
+    });
   }
-  logTiming(`engine_${command}_roundtrip`, started);
-  const stdout = Buffer.concat(stdoutChunks);
-  const stderr = Buffer.concat(stderrChunks).toString("utf8");
-  return { id, stdout, stderr, exitCode };
+
+  /** Stop the shared child. Tests use this; CLI processes rely on stdin EOF. */
+  close(): void {
+    const active = this.active;
+    this.active = null;
+    if (active !== null) {
+      if (active.timer !== null) clearTimeout(active.timer);
+      active.reject(new EngineUnavailableError("engine session closed"));
+    }
+    for (const pending of this.queue.splice(0)) {
+      pending.reject(new EngineUnavailableError("engine session closed"));
+    }
+    const child = this.child;
+    this.child = null;
+    this.buffer = "";
+    child?.stdin.end();
+    child?.kill("SIGTERM");
+  }
+
+  private pump(): void {
+    if (this.active !== null || this.queue.length === 0) return;
+    const pending = this.queue.shift() as PendingRequest;
+    this.active = pending;
+    try {
+      this.ensureChild();
+    } catch (error) {
+      this.active = null;
+      pending.reject(error instanceof Error ? error : new Error(String(error)));
+      this.pump();
+      return;
+    }
+    const timeoutMs = engineTimeout();
+    pending.timer = setTimeout(() => {
+      if (this.active !== pending) return;
+      this.active = null;
+      const child = this.child;
+      this.child = null;
+      child?.kill("SIGKILL");
+      pending.reject(new EngineUnavailableError(`engine timed out after ${timeoutMs}ms`));
+      this.pump();
+    }, timeoutMs);
+    // The timer is deliberately ref'd: it keeps the host alive until the
+    // response arrives even though the child and its pipes are unref'd.
+    this.child?.stdin.write(`${pending.line}\n`);
+  }
+
+  private ensureChild(): void {
+    if (this.child !== null) return;
+    const binary = findEngine();
+    // `serve` names the persistent NDJSON loop explicitly. An engine that
+    // predates the argument still loops without it; the flag documents intent
+    // and keeps one-shot callers working.
+    const child = spawn(binary, ["serve"], {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    this.child = child;
+    this.buffer = "";
+    this.stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => this.onData(chunk));
+    child.stderr.on("data", (chunk: string) => {
+      // Diagnostics are bounded: a noisy engine must not grow host memory.
+      this.stderr = (this.stderr + chunk).slice(-16_384);
+    });
+    child.on("error", (error) => this.onClose(child, null, error));
+    child.on("close", (code) => this.onClose(child, code));
+    child.stdin.on("error", (error) => this.onClose(child, null, error));
+    child.unref();
+    unref(child.stdin);
+    unref(child.stdout);
+    unref(child.stderr);
+  }
+
+  private onData(chunk: string): void {
+    this.buffer += chunk;
+    for (;;) {
+      const newline = this.buffer.indexOf("\n");
+      if (newline < 0) break;
+      const line = this.buffer.slice(0, newline).trim();
+      this.buffer = this.buffer.slice(newline + 1);
+      if (line.length === 0) continue;
+      const pending = this.active;
+      if (pending === null) continue;
+      this.active = null;
+      if (pending.timer !== null) clearTimeout(pending.timer);
+      logTiming(`engine_${pending.command}_roundtrip`, pending.started);
+      pending.resolve({
+        id: pending.id,
+        stdout: Buffer.from(line),
+        stderr: this.stderr,
+        exitCode: this.child?.exitCode ?? null,
+      });
+      // Let a one-shot engine's close event run before the next request. The
+      // real engine stays alive and serves the queue from this timer.
+      setImmediate(() => this.pump());
+    }
+  }
+
+  private onClose(child: ChildProcessWithoutNullStreams, code: number | null, error?: Error): void {
+    if (this.child !== child) return;
+    this.child = null;
+    const active = this.active;
+    this.active = null;
+    if (active !== null) {
+      if (active.timer !== null) clearTimeout(active.timer);
+      const detail = error?.message ??
+        (code === null
+          ? "engine produced no response before closing"
+          : `engine produced no response (exited ${code})`);
+      active.reject(
+        new EngineUnavailableError(
+          `${detail}${this.stderr.trim() ? `: ${this.stderr.trim()}` : ""}`,
+        ),
+      );
+    }
+    setImmediate(() => this.pump());
+  }
+}
+
+const engineClient = new EngineClient();
+
+/** Close the shared engine session; the next request starts a new process. */
+export function closeEngineSession(): void {
+  engineClient.close();
+}
+
+/**
+ * Send one request on the shared engine session. This is shared by the parsed
+ * and raw response paths so timeout and protocol handling cannot drift between
+ * them.
+ */
+function runEngine(command: string, payload: unknown): Promise<EngineRun> {
+  return engineClient.request(command, payload);
 }
 
 /** Extract the single non-empty response line and validate its envelope. */
