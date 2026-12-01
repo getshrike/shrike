@@ -206,3 +206,62 @@ test("a corrupt cache entry is recomputed", (t) => {
   const second = analyzeSurface(root, input, { env: true, cacheDir });
   assert.deepEqual(second, first);
 });
+
+test("comments and strings never count as static reads", (t) => {
+  const root = workspace(t, {
+    ".env": "COMMENTED=1\nQUOTED=2\n",
+    "locales/en.json": '{"greeting":"Hello"}\n',
+    "config/app.json": '{"commented":1,"quoted":2}\n',
+    "config/app.schema.json": '{"properties":{"commented":{},"quoted":{}}}\n',
+    "src/app.ts": [
+      'import config from "../config/app.json";',
+      "// process.env.COMMENTED and config.commented are prose",
+      'const hint = "process.env.QUOTED config.quoted t(\\"greeting\\")";',
+      "export const value = hint.length;",
+      "",
+    ].join("\n"),
+  });
+  const report = analyzeSurface(
+    root,
+    snapshot("src/app.ts"),
+    { env: true, i18n: true, config: true },
+  );
+  assert.deepEqual(report.blockers, []);
+  assert.deepEqual(
+    report.candidates.map((candidate) => [candidate.kind, candidate.file, candidate.key]),
+    [
+      ["unused-env-var", ".env", "COMMENTED"],
+      ["unused-env-var", ".env", "QUOTED"],
+      ["unused-config-key", "config/app.json", "commented"],
+      ["unused-config-key", "config/app.json", "quoted"],
+      ["unused-i18n-key", "locales/en.json", "greeting"],
+    ],
+  );
+});
+
+test("component and document text keeps the conservative raw fallback", (t) => {
+  const root = workspace(t, {
+    ".env": "TEMPLATE=1\n",
+    "locales/en.json": '{"template":"Hi"}\n',
+    "config/app.json": '{"template":true}\n',
+    "config/app.schema.json": '{"properties":{"template":{}}}\n',
+    "public/used.svg": "<svg></svg>\n",
+    "index.html": [
+      '<html><body><img src="/used.svg" />',
+      '<script type="module">',
+      'import config from "./config/app.json";',
+      'import { t } from "./src/i18n.ts";',
+      'document.body.dataset.label = t("template");',
+      "console.log(process.env.TEMPLATE, config.template);",
+      "</script></body></html>",
+      "",
+    ].join("\n"),
+  });
+  const report = analyzeSurface(
+    root,
+    snapshot("index.html"),
+    { env: true, i18n: true, config: true, assets: true },
+  );
+  assert.deepEqual(report.blockers, []);
+  assert.deepEqual(report.candidates, []);
+});

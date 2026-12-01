@@ -138,6 +138,45 @@ test("a long declaration line is checked without backtracking", { timeout: 2000 
   assert.equal(hasTopLevelSideEffect(`${"const a ".repeat(5000)}= 1;\n`), false);
 });
 
+test("AST spans ignore regex literals, JSX text, and generic type arguments", () => {
+  const source = [
+    "const pattern = /a != b/;",
+    "const map: Map<string, Array<number>> = new Map();",
+    'const view = <div title="true">{flag === true ? "yes" : "no"}</div>;',
+    "export function check(flag: boolean) { return flag !== false; }",
+    "",
+  ].join("\n");
+  const mutants = mutantsForSource("src/view.tsx", source);
+  assert.ok(mutants.some((mutant) => mutant.mutator === "comparison"));
+  assert.ok(mutants.some((mutant) => mutant.original === "==="));
+  assert.ok(
+    mutants.every((mutant) => mutant.mutator !== "boundary"),
+    "generic angle brackets must not become boundary mutants",
+  );
+  assert.ok(
+    mutants.every((mutant) => mutant.original !== "!="),
+    "a regex literal must not produce a comparison mutant",
+  );
+});
+
+test("comments, strings, and function bodies are not module-load side effects", () => {
+  assert.equal(
+    hasTopLevelSideEffect('// process.exit(0)\nconst label = "process.exit(0)";\n'),
+    false,
+  );
+  assert.equal(hasTopLevelSideEffect("const pattern = /a{2}/;\n"), false);
+  assert.equal(
+    hasTopLevelSideEffect("export class A { usage() { process.exit(1); } }\n"),
+    false,
+  );
+  assert.equal(
+    hasTopLevelSideEffect("export class A { static { process.exit(1); } }\n"),
+    true,
+  );
+  assert.equal(hasTopLevelSideEffect("export const value = { nested: { a: 1 } };\n"), false);
+  assert.equal(hasTopLevelSideEffect("export const value = make();\n"), true);
+});
+
 test("public API files require --include-public", (t) => {
   const root = workspace(t);
   writeFileSync(join(root, "src", "public.ts"), "export const flag = true;\n");

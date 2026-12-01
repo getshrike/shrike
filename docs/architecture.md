@@ -82,8 +82,8 @@ or opens sockets.
 | `protocol` | Private, shared TypeScript types for the wire protocol and JSON artifacts; mirrors `schemas/` |
 | `coverage` | Optional Istanbul/V8 coverage import and symbol join |
 | `type-aware` | Optional TypeScript checker confirmation |
-| `similar` | Optional model-backed semantic similarity with a content-addressed cache |
-| `mutation` | Optional mutation runner with a baseline and timeouts |
+| `similar` | Optional semantic similarity: TypeScript AST shingles, MinHash/LSH proposal, exact cosine, content-addressed cache |
+| `mutation` | Optional TypeScript AST-span mutation runner with a baseline and timeouts |
 | `platform/*` | Metadata and staged native binaries for each target |
 
 ESM, Node 22+, strict TypeScript. The published CLI is a bundle with no runtime
