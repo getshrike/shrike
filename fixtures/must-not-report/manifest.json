@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 316,
+  "count": 323,
   "entries": [
     {
       "id": "page-entry-1",
@@ -748,6 +748,45 @@
       ],
       "mustReport": [
         "src/helper.ts#unusedHelper"
+      ]
+    },
+    {
+      "id": "test-entry-convention-1",
+      "category": "test-entry-convention",
+      "files": [
+        "package.json",
+        "src",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "src/helper.ts#helper1",
+          "reason": "test files are entries by path convention when no runner is installed"
+        }
+      ]
+    },
+    {
+      "id": "shadowed-parameter",
+      "category": "shadowing",
+      "files": [
+        "package.json",
+        "src",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "src/app.ts#shadow",
+          "reason": "package entry export is public API"
+        }
+      ],
+      "mustReport": [
+        "src/status.ts#status"
+      ],
+      "unusedFiles": [
+        "src/status.ts"
+      ],
+      "usedFiles": [
+        "src/app.ts"
       ]
     },
     {
@@ -4411,6 +4450,36 @@
       ]
     },
     {
+      "id": "astro-component",
+      "category": "astro",
+      "files": [
+        "src",
+        "package.json",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "src/pages/index.astro#__module__",
+          "reason": "Astro page module is rendered by the framework"
+        },
+        {
+          "symbol": "src/lib/heading.ts#heading",
+          "reason": "the Astro page imports and renders the heading"
+        }
+      ],
+      "mustReport": [
+        "src/lib/heading.ts#unusedHeading",
+        "src/lib/unused.ts#unusedLibraryValue"
+      ],
+      "unusedFiles": [
+        "src/lib/unused.ts"
+      ],
+      "usedFiles": [
+        "src/pages/index.astro",
+        "src/lib/heading.ts"
+      ]
+    },
+    {
       "id": "nuxt-two-sided",
       "category": "nuxt",
       "files": [
@@ -4431,6 +4500,37 @@
       ],
       "mustReport": [
         "server/models/unused.ts#unusedModel"
+      ]
+    },
+    {
+      "id": "nuxt-component",
+      "category": "nuxt",
+      "files": [
+        "pages",
+        "lib",
+        "nuxt.config.ts",
+        "package.json"
+      ],
+      "protected": [
+        {
+          "symbol": "pages/index.vue#__module__",
+          "reason": "Nuxt file router renders the page component"
+        },
+        {
+          "symbol": "lib/title.ts#title",
+          "reason": "the page script imports the title"
+        }
+      ],
+      "mustReport": [
+        "lib/title.ts#unusedTitle",
+        "lib/unused.ts#unusedLibraryValue"
+      ],
+      "unusedFiles": [
+        "lib/unused.ts"
+      ],
+      "usedFiles": [
+        "pages/index.vue",
+        "lib/title.ts"
       ]
     },
     {
@@ -5767,6 +5867,54 @@
       ]
     },
     {
+      "id": "monorepo-conditional-exports",
+      "category": "monorepo-conditional-exports",
+      "files": [
+        "apps",
+        "packages",
+        "package.json",
+        "tsconfig.json",
+        "tsconfig.base.json"
+      ],
+      "protected": [
+        {
+          "symbol": "apps/web/app/page.tsx#default",
+          "reason": "Next App Router page entry"
+        },
+        {
+          "symbol": "packages/core/src/index.ts#coreValue",
+          "reason": "package root export read through a conditional exports map"
+        },
+        {
+          "symbol": "packages/core/src/feature.ts#feature",
+          "reason": "package subpath export read through a conditional exports map"
+        },
+        {
+          "symbol": "apps/web/src/internal/helper.ts#helper",
+          "reason": "package #imports subpath resolves to the helper"
+        },
+        {
+          "symbol": "apps/web/src/local.ts#local",
+          "reason": "tsconfig extends plus paths alias resolves the helper"
+        }
+      ],
+      "mustReport": [
+        "apps/web/app/page.tsx#unusedWebExport",
+        "apps/web/src/internal/helper.ts#unusedHelperExport",
+        "packages/core/src/dead.ts#deadCore"
+      ],
+      "unusedFiles": [
+        "packages/core/src/dead.ts"
+      ],
+      "usedFiles": [
+        "apps/web/app/page.tsx",
+        "apps/web/src/internal/helper.ts",
+        "apps/web/src/local.ts",
+        "packages/core/src/feature.ts",
+        "packages/core/src/index.ts"
+      ]
+    },
+    {
       "id": "unused-files",
       "category": "unused-file",
       "files": [
@@ -6198,6 +6346,156 @@
       ],
       "mustReport": [
         "src/static.ts#unusedStatic"
+      ]
+    },
+    {
+      "id": "overload-dispatch-two-sided",
+      "category": "overload",
+      "files": [
+        "index.html",
+        "package.json",
+        "src",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "index.html#__module__",
+          "reason": "Vite loads the document and its module script"
+        },
+        {
+          "symbol": "src/api.ts#parse",
+          "reason": "the HTML entry reaches parse through main and use, and its overload signatures collapse to one implementation"
+        },
+        {
+          "symbol": "src/api.ts#format",
+          "reason": "the live use module calls the two-signature format overload"
+        },
+        {
+          "symbol": "src/api.ts#Payload",
+          "reason": "the live overload implementation returns and consumes Payload"
+        },
+        {
+          "symbol": "src/api.ts#Envelope",
+          "reason": "the live use module annotates its argument as Envelope"
+        },
+        {
+          "symbol": "src/main.ts#parsed",
+          "reason": "every export of an index.html script module is loaded by the page"
+        },
+        {
+          "symbol": "src/main.ts#formatted",
+          "reason": "every export of an index.html script module is loaded by the page"
+        }
+      ],
+      "mustReport": [
+        "src/api.ts#unusedOverload",
+        "src/dead.ts#deadHelper"
+      ],
+      "unusedFiles": [
+        "src/dead.ts"
+      ],
+      "usedFiles": [
+        "index.html",
+        "package.json",
+        "src/api.ts",
+        "src/main.ts",
+        "src/use.ts",
+        "tsconfig.json"
+      ]
+    },
+    {
+      "id": "sfc-monorepo-two-sided",
+      "category": "sfc-monorepo",
+      "files": [
+        "apps",
+        "package.json",
+        "packages",
+        "tsconfig.base.json"
+      ],
+      "protected": [
+        {
+          "symbol": "apps/astro/src/pages/index.astro#__module__",
+          "reason": "Astro renders the file-router page"
+        },
+        {
+          "symbol": "apps/astro/src/components/Heading.astro#__module__",
+          "reason": "the Astro page imports and renders the component"
+        },
+        {
+          "symbol": "apps/astro/src/lib/heading.ts#heading",
+          "reason": "the page resolves the package #imports alias and renders the heading"
+        },
+        {
+          "symbol": "apps/nuxt/app/app.vue#__module__",
+          "reason": "Nuxt renders the app component"
+        },
+        {
+          "symbol": "apps/nuxt/app/components/Button.vue#__module__",
+          "reason": "the Nuxt app imports and renders the Vue component"
+        },
+        {
+          "symbol": "apps/svelte/src/routes/+page.svelte#__module__",
+          "reason": "SvelteKit renders the file-router page"
+        },
+        {
+          "symbol": "apps/svelte/src/lib/Card.svelte#__module__",
+          "reason": "the SvelteKit page imports and renders the component"
+        },
+        {
+          "symbol": "apps/svelte/src/lib/theme.ts#theme",
+          "reason": "the imported Svelte component renders the theme"
+        },
+        {
+          "symbol": "packages/ui/src/index.ts#badge",
+          "reason": "conditional exports resolve the workspace package import from the Astro and Nuxt apps"
+        },
+        {
+          "symbol": "packages/ui/src/index.ts#buttonLabel",
+          "reason": "the Nuxt Vue component imports the label through the package entry"
+        },
+        {
+          "symbol": "packages/ui/src/live.ts#badge",
+          "reason": "the package entry re-exports badge to live app imports"
+        },
+        {
+          "symbol": "packages/ui/src/live.ts#buttonLabel",
+          "reason": "the package entry re-exports buttonLabel to the live Vue component"
+        },
+        {
+          "symbol": "packages/ui/src/dead.ts#deadExport",
+          "reason": "a workspace package export is public API even when no app imports it"
+        }
+      ],
+      "mustReport": [
+        "apps/svelte/src/lib/dead.ts#deadHelper",
+        "packages/ui/src/unused-file.ts#unusedLibraryValue"
+      ],
+      "unusedFiles": [
+        "apps/astro/src/components/Unused.astro",
+        "apps/svelte/src/lib/dead.ts",
+        "packages/ui/src/unused-file.ts"
+      ],
+      "usedFiles": [
+        "apps/astro/astro.config.mjs",
+        "apps/astro/package.json",
+        "apps/astro/src/components/Heading.astro",
+        "apps/astro/src/lib/heading.ts",
+        "apps/astro/src/pages/index.astro",
+        "apps/nuxt/app/app.vue",
+        "apps/nuxt/app/components/Button.vue",
+        "apps/nuxt/nuxt.config.ts",
+        "apps/nuxt/package.json",
+        "apps/svelte/package.json",
+        "apps/svelte/svelte.config.js",
+        "apps/svelte/src/lib/Card.svelte",
+        "apps/svelte/src/lib/theme.ts",
+        "apps/svelte/src/routes/+page.svelte",
+        "package.json",
+        "packages/ui/package.json",
+        "packages/ui/src/dead.ts",
+        "packages/ui/src/index.ts",
+        "packages/ui/src/live.ts",
+        "tsconfig.base.json"
       ]
     }
   ]

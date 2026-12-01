@@ -1,5 +1,8 @@
 {
   "name": "corpus-test-entry-unused-export",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "devDependencies": {
+    "jest": "^30.0.0"
+  }
 }

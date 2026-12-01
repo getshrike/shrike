@@ -13,6 +13,7 @@
 | Fixture expected | `node scripts/check-fixture-expected.mjs` | Fixture manifests and deterministic `expected.json` contracts |
 | Cleanup fixtures | `node scripts/check-cleanup-fixtures.mjs` | Unified candidates, misplaced dependencies, flag branches, Guard-and-Go, coverage joins, and string-surface search |
 | Cleanup benchmark | `node scripts/check-cleanup-benchmark.mjs` | Deletion-task scoring, fixture coverage, and false-positive rate |
+| Benchmark truth | `node scripts/check-benchmark-truth.mjs` | Planted dead/live symbols, traps, and delta agreement at 200 files |
 | Duplication fixtures | `node scripts/check-duplication.mjs` | Lexer, normalization, grouping, and family fixtures |
 | Determinism | `node scripts/check-determinism.mjs` | Byte-identical opt-in analyses across thread counts |
 | End-to-end prune | `node scripts/e2e-prune.mjs` | Apply, verify, revert, receipt on real scenarios |
@@ -118,8 +119,19 @@ node benchmarks/harness.mjs --files 10000 --runs 7
 node benchmarks/harness.mjs --files 200 --analysis dupes --runs 5 --warmups 3
 ```
 
+`generate.mjs` writes a TypeScript monorepo with workspace packages,
+conditional `exports`, package `#internal` imports, `tsconfig`
+`extends`/`references`, barrel chains, classes, generics, and shadowed locals.
+It also writes `truth.json`, and the harness scores precision and recall
+against it: anything planted dead that is missed, anything live that is
+reported or never discovered, any trap, or a missed delta edit fails the run.
+
 `--analysis dupes|health|arch|flags|style|security` measures one opt-in
 analysis on the same generated repository after the snapshot cache is warm.
+The default report also includes the warm 1-file edit and the three-step
+`delta --base` pipeline (base commit from the Git object database, edited
+working tree, diff). The 2026-12-01 run is in
+[`../benchmarks/generated-2026-12-01.md`](../benchmarks/generated-2026-12-01.md).
 
 Budgets: 1,000 files ≤ 1.5 s cold / ≤ 400 ms warm; 10,000 files ≤ 6 s cold /
 ≤ 600 MB peak RSS; a 1,000-file warm delta ≤ 1 s. Benchmarks are
