@@ -720,6 +720,65 @@ fn skipped_framework_files_are_entries() {
 }
 
 #[test]
+fn parsed_astro_pages_are_entries() {
+    let snapshot = snapshot(&[
+        (
+            "src/pages/index.astro",
+            "---\nimport { heading } from \"../lib/heading\";\n---\n<h1>{heading}</h1>\n",
+        ),
+        (
+            "src/lib/heading.ts",
+            "export const heading = \"Hello\";\nexport const unusedHeading = 1;\n",
+        ),
+    ]);
+    assert!(
+        entry_symbols(&snapshot).contains(&"src/pages/index.astro#__module__"),
+        "{:?}",
+        entry_symbols(&snapshot)
+    );
+    assert!(
+        snapshot.is_live("src/lib/heading.ts#heading"),
+        "a parsed Astro page must keep its imported helper live: {:?}",
+        snapshot.live
+    );
+    assert!(
+        snapshot.is_candidate("src/lib/heading.ts#unusedHeading"),
+        "unused helpers are still reportable: {:?}",
+        snapshot.candidates
+    );
+}
+
+#[test]
+fn parsed_nuxt_route_components_are_entries() {
+    let snapshot = snapshot(&[
+        ("nuxt.config.ts", "export default defineNuxtConfig({});\n"),
+        (
+            "pages/index.vue",
+            "<script setup lang=\"ts\">\nimport { title } from \"../lib/title\";\nconst heading = title;\n</script>\n<template><h1>{{ heading }}</h1></template>\n",
+        ),
+        (
+            "lib/title.ts",
+            "export const title = \"Hello\";\nexport const unusedTitle = 1;\n",
+        ),
+    ]);
+    assert!(
+        entry_symbols(&snapshot).contains(&"pages/index.vue#__module__"),
+        "{:?}",
+        entry_symbols(&snapshot)
+    );
+    assert!(
+        snapshot.is_live("lib/title.ts#title"),
+        "a parsed Nuxt route must keep its imported helper live: {:?}",
+        snapshot.live
+    );
+    assert!(
+        snapshot.is_candidate("lib/title.ts#unusedTitle"),
+        "unused helpers are still reportable: {:?}",
+        snapshot.candidates
+    );
+}
+
+#[test]
 fn component_script_declarations_stay_live_with_the_imported_component() {
     let snapshot = snapshot(&[
         ("src/main.test.ts", "import App from './App.vue';\nApp();\n"),

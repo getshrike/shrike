@@ -633,6 +633,40 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             }
         }
 
+        // Astro pages are rendered by the framework even when the frontmatter
+        // parses successfully. The parse-failure path in `framework_module`
+        // then never runs, so mark the module here as well.
+        let lower_path = path.to_ascii_lowercase();
+        if lower_path.ends_with(".astro") && in_directory(&lower_path, "src/pages/") {
+            add(
+                builder,
+                module.clone(),
+                "astro",
+                "page",
+                route.clone(),
+                "both",
+            );
+        }
+
+        // Nuxt route components are loaded by the file router. A component
+        // with a parseable script gets a real module symbol, which bypasses
+        // the parse-failure branch that normally protects framework files.
+        let component_name = lower_path.rsplit('/').next().unwrap_or("");
+        let nuxt_route = lower_path.ends_with(".vue")
+            && (matches!(component_name, "app.vue" | "error.vue")
+                || in_directory(&lower_path, "pages/")
+                || in_directory(&lower_path, "layouts/"));
+        if nuxt_route {
+            add(
+                builder,
+                module.clone(),
+                "nuxt",
+                "route",
+                route.clone(),
+                "both",
+            );
+        }
+
         // Astro endpoints under `src/pages` are HTTP handlers.
         let astro_endpoint = in_directory(path, "src/pages/")
             && summary
