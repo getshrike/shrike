@@ -12,7 +12,8 @@ import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
 import { writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
-import { detectRepositoryChecks, type PlannedSpan } from "@shrike/verifier";
+import { plannedSpans, spanText, validByteSpan } from "../removal-plan.ts";
+import { detectRepositoryChecks } from "@shrike/verifier";
 import type { Snapshot, StyleItem, StyleReport } from "../cli-types.ts";
 
 export interface CssRemoval extends SpanRemoval {
@@ -88,11 +89,11 @@ export function cssRemovals(
       skipped.push(`${group.file}#.${[...group.names].sort(compareText).join(",")}`);
       continue;
     }
-    if (group.start < 0 || group.end > content.length || group.end <= group.start) {
+    if (!validByteSpan(content, group.start, group.end)) {
       skipped.push(`${group.file}#.${[...group.names].sort(compareText).join(",")}`);
       continue;
     }
-    const text = content.slice(group.start, group.end);
+    const text = spanText(content, group.start, group.end);
     if (!text.trimStart().startsWith(".") || !text.trimEnd().endsWith("}") || !text.includes("{")) {
       skipped.push(`${group.file}#.${[...group.names].sort(compareText).join(",")}`);
       continue;
@@ -194,11 +195,11 @@ export function cssItemRemovals(
       skipped.push(subject);
       continue;
     }
-    if (group.start < 0 || group.end > content.length || group.end <= group.start) {
+    if (!validByteSpan(content, group.start, group.end)) {
       skipped.push(subject);
       continue;
     }
-    const text = content.slice(group.start, group.end);
+    const text = spanText(content, group.start, group.end);
     if (!validCssItem(action, text, names)) {
       skipped.push(subject);
       continue;
@@ -221,17 +222,6 @@ export function cssItemRemovals(
   return { removals, skipped };
 }
 
-function plannedSpans(removals: CssRemoval[], snapshot: Snapshot): PlannedSpan[] {
-  const byFile = new Map(snapshot.files.map((file) => [file.path, file]));
-  return removals.map((removal) => {
-    const lines = byFile.get(removal.file)?.lines ?? removal.endLine;
-    return {
-      file: removal.file,
-      startLine: Math.max(1, removal.startLine),
-      endLine: Math.max(1, Math.min(lines, removal.endLine)),
-    };
-  });
-}
 
 /**
  * `shrike clean --css|--css-token|--keyframes|--font-face` removes one class

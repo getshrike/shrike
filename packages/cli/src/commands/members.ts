@@ -11,7 +11,8 @@ import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
 import { writeHuman, writeJson } from "../output.ts";
 import { orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
-import { detectRepositoryChecks, type PlannedSpan } from "@shrike/verifier";
+import { plannedSpans } from "../removal-plan.ts";
+import { detectRepositoryChecks } from "@shrike/verifier";
 import type { CleanupCandidate } from "@shrike/protocol";
 import type { Snapshot } from "../cli-types.ts";
 import { compareText } from "../report/format.ts";
@@ -96,17 +97,6 @@ function removalsFor(
   return { removals, skipped: skipped.sort() };
 }
 
-function plannedSpans(removals: MemberRemoval[], snapshot: Snapshot): PlannedSpan[] {
-  const byFile = new Map(snapshot.files.map((file) => [file.path, file]));
-  return removals.map((removal) => {
-    const lines = byFile.get(removal.file)?.lines ?? removal.endLine;
-    return {
-      file: removal.file,
-      startLine: Math.max(1, removal.startLine),
-      endLine: Math.max(1, Math.min(lines, removal.endLine)),
-    };
-  });
-}
 
 /**
  * `shrike clean --members` removes private class members, enum variants, and

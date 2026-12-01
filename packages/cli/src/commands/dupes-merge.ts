@@ -8,19 +8,12 @@ import {
 import { cacheDirectory, engineConfig, loadConfig, type VerificationTier } from "../config.ts";
 import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, UsageError } from "../errors.ts";
-import {
-  commitAll, createBranchWorktree, headCommit, isDirty, restoreAll,
-} from "../git.ts";
-import { writePatch } from "../apply.ts";
-import { loadOrCaptureBaseline } from "../baseline.ts";
+import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
 import { writeHuman, writeJson } from "../output.ts";
 import type { DuplicationReport } from "../cli-types.ts";
 import {
-  writeReceipt,
-} from "@shrike/receipts";
-import {
-  blockingChecks, compareChecks, compareText, deletionCoverageRejection, makeCurrentStateReceipt, orderedChecks, parseTier, rejectionsFor,
+  compareText, orderedChecks, parseTier, runCurrentStateAction,
 } from "../receipts.ts";
 import {
   detectRepositoryChecks, runChecks,
@@ -158,90 +151,58 @@ export async function dupesMergeCleanup(root: string, args: ParsedArgs): Promise
   const head = headCommit(root);
   const suffix = snapshot.graphHash.replace(/^blake3:/, "").slice(0, 12);
   const branch = `${config.pr.branchPrefix}-dupes-${suffix}`;
-  const worktree = createBranchWorktree(root, branch, head);
-  const workingRoot = worktree.directory;
   const batchId = `batch_dupes_${suffix}`;
-  try {
-    const baseline = await loadOrCaptureBaseline(root, workingRoot, head, checks, config);
-    const applied = spawnSync("git", ["apply", "--whitespace=nowarn", patchPath], {
-      cwd: workingRoot,
-      encoding: "utf8",
-    });
-    if (applied.status !== 0) {
-      throw new CliError(
-        ExitCode.COULD_NOT_RUN,
-        "merge-patch-failed",
-        `could not apply merge patch ${patchFlag}`,
-        applied.stderr.trim(),
-      );
-    }
-    const generatedPatchPath = writePatch(root, workingRoot, batchId);
-    const generatedPatch = readFileSync(generatedPatchPath, "utf8");
-    if (generatedPatch.trim() === "") {
-      throw new UsageError(`merge patch ${patchFlag} produced no changes`);
-    }
-    const compared = compareChecks(
-      await runChecks(checks.map((check) => ({ ...check, cwd: workingRoot })), { cwd: workingRoot }),
-      baseline,
-    );
-    const blocking = blockingChecks(compared);
-    const rejected = rejectionsFor(symbols, touched, blocking, "duplicate merge regressed a check");
-    const outcome = rejected.length === 0 ? "verified" : "rejected";
-    const receipt = makeCurrentStateReceipt({
-      root,
-      head,
-      graphHash: snapshot.graphHash,
-      batchId,
-      action: "merge-duplicate",
-      symbols,
-      files: touched,
-      linesRemoved: removedLines(generatedPatch),
-      patchPath: generatedPatchPath,
-      checks: compared,
-      outcome,
-      rejected,
-      evidence: groups.map((group) => ({
-        kind: "duplication",
-        status: "supports" as const,
-        coverage: "complete" as const,
-        detail: `${group.id} has ${group.instances.length} instance(s) across ${group.lines} line(s); ${group.instances.map((instance) => `${instance.file}:${instance.startLine}-${instance.endLine}`).join(", ")}`,
-      })),
-      gaps: [{
-        kind: "merge-patch",
-        reason: "the merge is human/agent-authored; the configured checks are the verification",
-      }],
-    });
-    const receiptPath = writeReceipt(root, receipt);
-    if (outcome === "rejected") {
-      restoreAll(workingRoot);
-      if (booleanFlag(args, "json")) {
-        writeJson({
-          ...summary,
-          outcome: "rejected",
-          receipts: [relative(root, receiptPath)],
-        });
-      } else {
-        writeHuman(
-          `Shrike: duplicate merge rejected by ${rejected.map((item) => item.check).join(", ")}; changes reverted.`,
+  const result = await runCurrentStateAction({
+    root, head, graphHash: snapshot.graphHash, config, branch, batchId,
+    action: "merge-duplicate", symbols, files: touched, checks,
+    planned: [], coverage: "files",
+    apply: (workingRoot) => {
+      const applied = spawnSync("git", ["apply", "--whitespace=nowarn", patchPath], {
+        cwd: workingRoot,
+        encoding: "utf8",
+      });
+      if (applied.status !== 0) {
+        throw new CliError(
+          ExitCode.COULD_NOT_RUN,
+          "merge-patch-failed",
+          `could not apply merge patch ${patchFlag}`,
+          applied.stderr.trim(),
         );
       }
-      return ExitCode.FINDINGS;
-    }
-    commitAll(workingRoot, `shrike: merge ${groups.length} duplicate group(s) (${batchId})`);
+      const unchanged = spawnSync("git", ["diff", "--quiet"], { cwd: workingRoot });
+      if (unchanged.status === 0) {
+        throw new UsageError(`merge patch ${patchFlag} produced no changes`);
+      }
+      return removedLines(patch);
+    },
+    evidence: groups.map((group) => ({
+      kind: "duplication" as const,
+      status: "supports" as const,
+      coverage: "complete" as const,
+      detail: `${group.id} has ${group.instances.length} instance(s) across ${group.lines} line(s); ${group.instances.map((instance) => `${instance.file}:${instance.startLine}-${instance.endLine}`).join(", ")}`,
+    })),
+    gaps: [{
+      kind: "merge-patch",
+      reason: "the merge is human/agent-authored; the configured checks are the verification",
+    }],
+    rejectionReason: "duplicate merge regressed a check",
+    commitMessage: `shrike: merge ${groups.length} duplicate group(s) (${batchId})`,
+  });
+  const receiptPath = relative(root, result.receiptPath);
+  if (result.outcome === "rejected") {
     if (booleanFlag(args, "json")) {
-      writeJson({
-        ...summary,
-        outcome: "verified",
-        receipts: [relative(root, receiptPath)],
-      });
+      writeJson({ ...summary, outcome: "rejected", receipts: [receiptPath] });
     } else {
-      writeHuman(`Verified ${batchId}: merged ${groups.length} duplicate group(s).`);
+      writeHuman(
+        `Shrike: duplicate merge rejected by ${result.rejected.map((item) => item.check).join(", ")}; changes reverted.`,
+      );
     }
-    return ExitCode.OK;
-  } catch (error) {
-    try { restoreAll(workingRoot); } catch { /* best effort */ }
-    throw error;
-  } finally {
-    worktree.cleanup();
+    return ExitCode.FINDINGS;
   }
+  if (booleanFlag(args, "json")) {
+    writeJson({ ...summary, outcome: "verified", receipts: [receiptPath] });
+  } else {
+    writeHuman(`Verified ${batchId}: merged ${groups.length} duplicate group(s).`);
+  }
+  return ExitCode.OK;
 }

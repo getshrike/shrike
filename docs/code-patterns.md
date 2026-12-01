@@ -213,10 +213,11 @@ These were reviewed in the whole-repo audit and kept because changing them would
 alter behavior or rewrite many gates at once. They are not patterns to copy into
 new code.
 
-- `clean --with dupes` and `clean --deps|--move-deps` keep their own verification
-  variants: a human-authored merge patch and a lockfile check do not have the
-  planned line spans that `runCurrentStateAction` measures. All other current
-  state actions share that orchestration.
+- `clean --with dupes` and `clean --deps|--move-deps` share `runCurrentStateAction`
+  through its file-scope coverage mode. Their apply step is a human-authored
+  merge patch or a manifest rewrite; the post-apply lockfile check is returned
+  through the async `afterApply` hook, so its `ComparedCheck` still reaches the
+  receipt. Planning exact removal spans stays in `removal-plan.ts`.
 - The e2e scripts duplicate a small git/write/run setup from `e2e-prune.mjs`.
   This matches the existing pattern; a shared helper would rewrite all gates at
   once.

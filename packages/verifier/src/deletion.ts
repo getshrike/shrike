@@ -48,7 +48,11 @@ function normalizePath(value: string): string {
  * `planned` spans use 1-based lines in the pre-deletion file, matching
  * `git diff -U0` hunk headers.
  */
-export function measureDeletion(patch: string, planned: PlannedSpan[]): DeletionCoverage {
+export function measureDeletion(
+  patch: string,
+  planned: PlannedSpan[],
+  fileScope?: ReadonlySet<string>,
+): DeletionCoverage {
   const spans = new Map<string, PlannedSpan[]>();
   for (const span of planned) {
     const list = spans.get(span.file) ?? [];
@@ -141,7 +145,17 @@ export function measureDeletion(patch: string, planned: PlannedSpan[]): Deletion
     }
     if (raw.startsWith("\\ No newline")) continue;
     if (raw.startsWith("-")) {
-      if (inPlannedSpan(oldLine)) {
+      // Whole-file actions have no planned spans: a removed line is in scope
+      // only when it belongs to a file the action named. Scope is an explicit
+      // input, never inferred from the patch itself.
+      if (fileScope !== undefined) {
+        if (fileScope.has(file)) {
+          removedLines += 1;
+          requiredRemovedLines += 1;
+        } else {
+          outOfScopeLines += 1;
+        }
+      } else if (inPlannedSpan(oldLine)) {
         removedLines += 1;
         if (inRequiredSpan(oldLine)) requiredRemovedLines += 1;
       } else if (raw.slice(1).trim() === "" && blankAdjacentToPlan(oldLine)) removedLines += 1;
@@ -159,6 +173,13 @@ export function measureDeletion(patch: string, planned: PlannedSpan[]): Deletion
     }
   }
 
+  if (fileScope !== undefined) {
+    // Every in-scope removed line is both planned and required by definition,
+    // so a complete file-scoped removal has no retained lines. Out-of-scope
+    // lines still fail closed below.
+    plannedLines = removedLines;
+    requiredLines = removedLines;
+  }
   const retainedLines = Math.max(0, requiredLines - requiredRemovedLines);
   let verdict: DeletionVerdict = "complete";
   if (outOfScopeLines > 0) verdict = "out-of-scope-deletion";
