@@ -46,7 +46,7 @@ What happens, in order:
 1. Shrike analyzes the current tree once and builds a current-state plan from the snapshot. It never reads a branch base; `--all` and `--base` cannot be combined.
 2. A branch worktree is created under `.shrike/worktrees/` from the current `HEAD`, and the baseline checks run there before any edit.
 3. Each batch is applied in the worktree — symbol spans and eligible whole files — and the checks run again.
-4. A regression triggers bisection. Shrike reverts the failing unit, retries the remainder, and commits only the edits that pass. Outcomes are recorded as `verified`, `flaky`, `rejected`, `interaction-failure`, `error`, or `revert-failed`.
+4. A regression triggers bisection. Shrike reverts the failing unit, retries the remainder, and commits only the edits that pass. Outcomes are recorded as `verified`, `flaky`, `rejected`, `known-failure`, `skipped`, `interaction-failure`, `error`, or `revert-failed`. A batch whose required checks were already failing at the baseline (`known-failure`) or did not run (`skipped`) is reverted unless you pass `--accept-baseline-failures`.
 5. Passing batches are committed on a branch named `<branchPrefix>-<plan-id without the plan_ prefix>` (default prefix `shrike/cleanup`). The temporary worktree is removed after the run; the commits and receipts stay.
 6. Add `--pr` to push the branch and open a draft PR with `gh`.
 
@@ -74,6 +74,7 @@ Next:
 | `--tier fast\|standard\|full` | Select the discovered check set. `fast` is typecheck plus lint, `standard` adds test, `full` adds build. |
 | `--build <path>` | Join a Next.js build-evidence export. Evidence can add liveness facts; it never authorizes a deletion. |
 | `--require-build-evidence` | Fail closed when the requested build evidence is missing or unusable. |
+| `--accept-baseline-failures` | Commit a batch whose required checks were `known-failure` or `skipped` instead of reverting it. The receipt keeps the downgraded outcome; it is never `verified`. |
 
 `--no-checks` is rejected: a verified deletion requires at least one project check. `--all` cannot be combined with `--base`; current-state cleanup has no branch base.
 
