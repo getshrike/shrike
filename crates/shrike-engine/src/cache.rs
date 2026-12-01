@@ -20,7 +20,7 @@ use crate::payloads::{CacheManifest, ManifestEntry};
 // by older logic. After a bump, clear `.shrike/cache/` locally. Reviewers:
 // a changed graph-hash fixture without a version bump in the same PR is a
 // blocker (a manual checklist item, deliberately not a git-diff gate).
-const ANALYSIS_VERSION: &str = "99";
+const ANALYSIS_VERSION: &str = "100";
 
 // Wire layout of one cached `FileSummary`. Change it when a `FileSummary`
 // field changes shape without an analysis change (for example a pure serde
