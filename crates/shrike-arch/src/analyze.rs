@@ -240,6 +240,8 @@ pub fn analyze(snapshot: &GraphSnapshot, options: &ArchOptions) -> ArchReport {
             diagnostics.push(ArchDiagnostic {
                 code: "unknown_preset".to_string(),
                 message: format!("unknown architecture preset: {preset}"),
+                category: shrike_core::DiagnosticCategory::Other,
+                actionable: true,
                 file: None,
             });
         } else {
@@ -388,6 +390,8 @@ pub fn analyze(snapshot: &GraphSnapshot, options: &ArchOptions) -> ArchReport {
             diagnostics.push(ArchDiagnostic {
                 code: "unknown_zone".to_string(),
                 message: format!("{count} edge(s) from {file} have no matching zone"),
+                category: shrike_core::DiagnosticCategory::Other,
+                actionable: true,
                 file: Some(file),
             });
         }

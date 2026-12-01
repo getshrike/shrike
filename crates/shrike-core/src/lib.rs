@@ -25,7 +25,7 @@ pub use config::{
     BatchPolicy, ClientBoundaryPolicy, EngineConfig, EntryPolicy, ServerActionPolicy,
     normalize_relative, parent_dir,
 };
-pub use diagnostic::{Diagnostic, Severity};
+pub use diagnostic::{Diagnostic, DiagnosticCategory, Severity};
 pub use error::{ShrikeError, ShrikeResult};
 pub use glob::{glob_match, is_included};
 pub use hash::{content_hash, hash_bytes, hash_json, short_hash};

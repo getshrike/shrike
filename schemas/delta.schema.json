@@ -359,7 +359,9 @@
       "required": [
         "severity",
         "code",
-        "message"
+        "message",
+        "category",
+        "actionable"
       ],
       "properties": {
         "severity": {
@@ -378,6 +380,22 @@
           "type": "string",
           "minLength": 1
         },
+        "category": {
+          "type": "string",
+          "enum": [
+          "parse",
+          "asset-import",
+          "unresolved-import",
+          "boundary",
+          "routing",
+          "react",
+          "next",
+          "types",
+          "build-evidence",
+          "other"
+          ]
+        },
+        "actionable": { "type": "boolean" },
         "file": {
           "$ref": "#/$defs/filePath"
         }

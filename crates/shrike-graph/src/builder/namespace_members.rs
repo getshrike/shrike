@@ -156,6 +156,8 @@ impl Builder<'_> {
             None => (namespace.to_string(), member),
         };
         let mut diagnostic = Diagnostic::warning(
+            shrike_core::DiagnosticCategory::Types,
+            true,
             "unused_namespace_member",
             format!(
                 "`{owner}` declares namespace member `{leaf}` but no project reference reads it"

@@ -117,8 +117,7 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
             } else {
                 let diagnostics = if component {
                     vec![
-                        Diagnostic::info(
-                            "framework_component",
+                        Diagnostic::info(shrike_core::DiagnosticCategory::Other, false, "framework_component",
                             "framework component body is not parsed; it is never a deletion candidate",
                         )
                         .in_file(path),
@@ -126,6 +125,8 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
                 } else {
                     vec![
                         Diagnostic::warning(
+                            shrike_core::DiagnosticCategory::Other,
+                            true,
                             "unsupported_extension",
                             "file is not a supported JavaScript or TypeScript source",
                         )
@@ -237,7 +238,15 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
             unknown: Vec::new(),
             dead_branches: Vec::new(),
             generated,
-            diagnostics: vec![Diagnostic::error("parse_error", message).in_file(path)],
+            diagnostics: vec![
+                Diagnostic::error(
+                    shrike_core::DiagnosticCategory::Parse,
+                    true,
+                    "parse_error",
+                    message,
+                )
+                .in_file(path),
+            ],
         };
     }
 

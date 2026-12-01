@@ -55,7 +55,10 @@ reported with a reason.
 
 ### Advisory diagnostics
 
-Diagnostics are warnings, never deletion candidates. Categories used by the CLI:
+Diagnostics are warnings, never deletion candidates. Each diagnostic declares its
+own `category` and `actionable` flag at the point where it is created; the CLI
+groups by those fields and never re-derives them from a code string or message.
+Categories used by the CLI:
 
 | Category | Examples |
 | --- | --- |

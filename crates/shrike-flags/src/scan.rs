@@ -714,6 +714,8 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
             code: "dynamic_flag_access".to_string(),
             message: "a flag is read through a computed name; no flag in this file is retirable"
                 .to_string(),
+            category: shrike_core::DiagnosticCategory::Other,
+            actionable: true,
             file: Some(file.clone()),
         });
     }

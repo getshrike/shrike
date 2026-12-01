@@ -273,6 +273,21 @@ async function main() {
   if (validator("graph-snapshot")(corrupted)) {
     failures.push("negative self-test: invalid graphHash (number) was accepted");
   }
+  // Negative self-test: a diagnostic without a declared category must fail.
+  // Classification moved to the producer; an omitted category is not `other`.
+  checked += 1;
+  const unclassified = {
+    ...base,
+    diagnostics: [{
+      severity: "warning",
+      code: "unresolved_import",
+      message: "cannot resolve `./missing`",
+    }],
+  };
+  if (validator("graph-snapshot")(unclassified)) {
+    failures.push("negative self-test: a diagnostic without category was accepted");
+  }
+
   // Negative self-test: a report with an unknown mode must be rejected.
   checked += 1;
   const badReport = {

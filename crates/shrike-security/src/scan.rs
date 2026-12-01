@@ -791,6 +791,8 @@ pub fn analyze(inputs: &[SecurityInput], graph_hash: &str) -> SecurityReport {
         diagnostics.push(SecurityDiagnostic {
             code: "security_no_findings".to_string(),
             message: "no source-to-sink candidates were found".to_string(),
+            category: shrike_core::DiagnosticCategory::Other,
+            actionable: false,
             file: None,
         });
     }

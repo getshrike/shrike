@@ -1312,7 +1312,14 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
         diagnostics: options
             .surface_diagnostics
             .iter()
-            .map(|message| shrike_core::Diagnostic::warning("surface-incomplete", message.clone()))
+            .map(|message| {
+                shrike_core::Diagnostic::warning(
+                    shrike_core::DiagnosticCategory::Other,
+                    true,
+                    "surface-incomplete",
+                    message.clone(),
+                )
+            })
             .collect(),
     }
 }

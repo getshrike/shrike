@@ -163,8 +163,8 @@ test("builds a schema-valid current report from snapshot facts only", () => {
     ],
     internalOnly: ["src/lib/keep.ts#keep"],
     diagnostics: [
-      { code: "parse_error", severity: "error", message: "cannot parse", file: "src/broken.ts" },
-      { code: "asset_import", severity: "info", message: "`./x.css` is not analyzed as source", file: "src/a.tsx" },
+      { code: "parse_error", severity: "error", category: "parse", actionable: true, message: "cannot parse", file: "src/broken.ts" },
+      { code: "asset_import", severity: "info", category: "asset-import", actionable: false, message: "`./x.css` is not analyzed as source", file: "src/a.tsx" },
     ],
   });
 
@@ -399,6 +399,8 @@ test("caps diagnostic groups at six and reports totals", () => {
     diagnostics.push({
       code: `code-${index}`,
       severity: "warning",
+      category: "other",
+      actionable: true,
       message: `diagnostic ${index}`,
       file: `src/file-${index}.ts`,
     });

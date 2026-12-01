@@ -19,10 +19,24 @@ export interface Span {
   endLine?: number;
 }
 
+export type DiagnosticCategory =
+  | "parse"
+  | "asset-import"
+  | "unresolved-import"
+  | "boundary"
+  | "routing"
+  | "react"
+  | "next"
+  | "types"
+  | "build-evidence"
+  | "other";
+
 export interface Diagnostic {
   severity: "error" | "warning" | "info";
   code: string;
   message: string;
+  category: DiagnosticCategory;
+  actionable: boolean;
   file?: string;
   span?: Span;
   removalSpan?: Span;
