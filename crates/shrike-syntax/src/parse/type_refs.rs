@@ -44,13 +44,13 @@ struct TypeRefCollector {
 
 impl<'a> Visit<'a> for TypeRefCollector {
     fn visit_ts_import_type(&mut self, it: &TSImportType<'a>) {
-        if let TSType::TSLiteralType(literal) = &it.argument {
-            if let TSLiteral::StringLiteral(value) = &literal.literal {
-                let source = value.value.to_string();
-                let imported = it.qualifier.as_ref().and_then(qualifier_root);
-                self.modules.push(source.clone());
-                self.imports.push(TypeImportRecord { source, imported });
-            }
+        if let TSType::TSLiteralType(literal) = &it.argument
+            && let TSLiteral::StringLiteral(value) = &literal.literal
+        {
+            let source = value.value.to_string();
+            let imported = it.qualifier.as_ref().and_then(qualifier_root);
+            self.modules.push(source.clone());
+            self.imports.push(TypeImportRecord { source, imported });
         }
         walk::walk_ts_import_type(self, it);
     }

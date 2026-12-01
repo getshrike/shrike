@@ -54,7 +54,7 @@ Specific observed limitations:
 
 `oxc_resolver` is absent from `Cargo.toml`. Instead, `crates/shrike-resolve/` maintains custom TypeScript/Node resolution code:
 
-- [`crates/shrike-resolve/src/config.rs`](../../../crates/shrike-resolve/src/config.rs#L1-L200) (734 lines), [`crates/shrike-resolve/src/resolver.rs`](../../../crates/shrike-resolve/src/resolver.rs#L1-L200) (448 lines), and [`crates/shrike-resolve/src/util.rs`](../../../crates/shrike-resolve/src/util.rs#L1-L46) (duplicate/unused helper code).
+- [`crates/shrike-resolve/src/config.rs`](../../../crates/shrike-resolve/src/config.rs#L1-L200) (734 lines), [`crates/shrike-resolve/src/resolver.rs`](../../../crates/shrike-resolve/src/resolver.rs#L1-L200) (448 lines), and `crates/shrike-resolve/src/util.rs` (duplicate/unused helper code).
 - **Missing TypeScript resolution semantics**:
   - Ignores `tsconfig.json` `"extends"` chains, project `"references"` (composite monorepos), per-package `tsconfig.json` resolution (uses workspace root config only), `"rootDirs"`, and `moduleResolution` variants (`bundler` vs `nodenext` vs `node10`).
   - Hardcodes `@/` and `~/` aliases to `<root>/src/`.

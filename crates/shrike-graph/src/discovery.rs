@@ -115,15 +115,15 @@ impl<'a> PathFilter<'a> {
                 // The reference matcher treats a trailing `/**` as zero or
                 // more segments, so `src/**` matches `src`. globset requires
                 // the separator; add the zero-segment form explicitly.
-                if let Some(prefix) = normalized.strip_suffix("/**") {
-                    if !prefix.is_empty() {
-                        builder.add(
-                            GlobBuilder::new(prefix)
-                                .literal_separator(true)
-                                .build()
-                                .ok()?,
-                        );
-                    }
+                if let Some(prefix) = normalized.strip_suffix("/**")
+                    && !prefix.is_empty()
+                {
+                    builder.add(
+                        GlobBuilder::new(prefix)
+                            .literal_separator(true)
+                            .build()
+                            .ok()?,
+                    );
                 }
             }
             builder.build().ok()
@@ -431,6 +431,16 @@ mod tests {
         write(root, "src/types.d.cts", "export type B = number;\n");
         let files = discover_files(root, &EngineConfig::default());
         assert_eq!(files, vec!["src/types.d.cts", "src/types.d.mts"]);
+    }
+
+    #[test]
+    fn discovers_modern_module_files() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        write(root, "src/a.mts", "export const a = 1;\n");
+        write(root, "src/b.cts", "export const b = 2;\n");
+        let files = discover_files(root, &EngineConfig::default());
+        assert_eq!(files, vec!["src/a.mts", "src/b.cts"]);
     }
 
     #[test]

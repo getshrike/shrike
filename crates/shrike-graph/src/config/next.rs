@@ -47,11 +47,11 @@ pub(crate) fn page_extensions(source: &str) -> BTreeSet<String> {
                 while index < bytes.len() && is_identifier_continue(bytes[index]) {
                     index += 1;
                 }
-                if &source[start..index] == "pageExtensions" {
-                    if let Some((values, next)) = parse_value(source, index) {
-                        extensions.extend(values);
-                        index = next;
-                    }
+                if &source[start..index] == "pageExtensions"
+                    && let Some((values, next)) = parse_value(source, index)
+                {
+                    extensions.extend(values);
+                    index = next;
                 }
             }
             _ => index += 1,

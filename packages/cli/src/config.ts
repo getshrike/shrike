@@ -177,6 +177,8 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
     "**/*.d.mts",
     "**/*.d.cts",
     "**/*.tsx",
+    "**/*.mts",
+    "**/*.cts",
     "**/*.js",
     "**/*.jsx",
     "**/*.mjs",

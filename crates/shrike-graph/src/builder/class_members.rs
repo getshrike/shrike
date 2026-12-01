@@ -295,11 +295,10 @@ impl Builder<'_> {
                             // Public members change an exported class contract
                             // and stay advisory. A private member with a known
                             // declaration span is safe for `clean --members`.
-                            if member.is_private {
-                                if let Some(span) = member.declaration_span {
+                            if member.is_private
+                                && let Some(span) = member.declaration_span {
                                     diagnostic = diagnostic.removing(span);
                                 }
-                            }
                             diagnostic
                         });
                     }

@@ -61,10 +61,11 @@ pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed
                 .ok()
                 .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
                 .map_or(0, |value| value.as_nanos());
-            if let Some(entry) = manifest.entries.get(path) {
-                if entry.size == size && entry.mtime_ns == mtime_ns {
-                    return (path.clone(), Some(entry.clone()), None);
-                }
+            if let Some(entry) = manifest.entries.get(path)
+                && entry.size == size
+                && entry.mtime_ns == mtime_ns
+            {
+                return (path.clone(), Some(entry.clone()), None);
             }
             match fs::read_to_string(&full) {
                 Ok(source) => {
@@ -158,10 +159,10 @@ pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed
         }
     }
     for path in &files {
-        if !sources.contains_key(path) {
-            if let Ok(source) = fs::read_to_string(root.join(path)) {
-                sources.insert(path.clone(), source);
-            }
+        if !sources.contains_key(path)
+            && let Ok(source) = fs::read_to_string(root.join(path))
+        {
+            sources.insert(path.clone(), source);
         }
     }
     let source_list: Vec<(String, String)> = files

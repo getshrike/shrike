@@ -64,22 +64,21 @@ pub(super) fn inline_server_action_exports(program: &Program<'_>) -> Vec<String>
         match statement {
             Statement::ExportNamedDeclaration(export) => match &export.declaration {
                 Some(Declaration::FunctionDeclaration(function)) => {
-                    if let Some(id) = &function.id {
-                        if function_body_has_use_server(function.body.as_deref()) {
-                            names.insert(id.name.to_string());
-                        }
+                    if let Some(id) = &function.id
+                        && function_body_has_use_server(function.body.as_deref())
+                    {
+                        names.insert(id.name.to_string());
                     }
                 }
                 Some(Declaration::VariableDeclaration(variable)) => {
                     for declarator in &variable.declarations {
-                        if let BindingPatternKind::BindingIdentifier(id) = &declarator.id.kind {
-                            if declarator
+                        if let BindingPatternKind::BindingIdentifier(id) = &declarator.id.kind
+                            && declarator
                                 .init
                                 .as_ref()
                                 .is_some_and(expression_body_has_use_server)
-                            {
-                                names.insert(id.name.to_string());
-                            }
+                        {
+                            names.insert(id.name.to_string());
                         }
                     }
                 }

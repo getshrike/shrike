@@ -9,10 +9,10 @@ pub(crate) fn resolve_build_item(
     if known_files.contains(item) || known_symbols.contains(item) {
         return Some(item.to_string());
     }
-    if let Some(mapped) = module_ids.get(item) {
-        if let Some(resolved) = resolve_build_item(mapped, known_files, known_symbols, module_ids) {
-            return Some(resolved);
-        }
+    if let Some(mapped) = module_ids.get(item)
+        && let Some(resolved) = resolve_build_item(mapped, known_files, known_symbols, module_ids)
+    {
+        return Some(resolved);
     }
     if let Some((file, name)) = item.rsplit_once('#') {
         let file = normalize_build_path(file);
@@ -28,10 +28,10 @@ pub(crate) fn resolve_build_item(
         return None;
     }
     let normalized = normalize_build_path(item);
-    if let Some(mapped) = module_ids.get(&normalized) {
-        if let Some(resolved) = resolve_build_item(mapped, known_files, known_symbols, module_ids) {
-            return Some(resolved);
-        }
+    if let Some(mapped) = module_ids.get(&normalized)
+        && let Some(resolved) = resolve_build_item(mapped, known_files, known_symbols, module_ids)
+    {
+        return Some(resolved);
     }
     match_file(&normalized, known_files).map(ToString::to_string)
 }
@@ -60,10 +60,10 @@ pub(crate) fn normalize_build_path(input: &str) -> String {
         value = value[index + 1..].to_string();
     }
     // Turbopack appends `[layer] (kind)` to module identifiers.
-    if let Some(index) = value.find(" [") {
-        if value[index..].contains("] (") {
-            value.truncate(index);
-        }
+    if let Some(index) = value.find(" [")
+        && value[index..].contains("] (")
+    {
+        value.truncate(index);
     }
     for prefix in ["turbopack://", "file://", "[project]/"] {
         if let Some(rest) = value.strip_prefix(prefix) {

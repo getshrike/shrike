@@ -84,10 +84,15 @@ the template stays uninterpreted. Script declarations remain live with an
 imported component, because the template may read any of them. `.d.mts` and
 `.d.cts` are public declaration surfaces like `.d.ts`.
 
-Resolution covers relative paths, tsconfig paths and aliases, workspace
-packages, `package.json` `exports`/`main`/`bin`, barrel chains, and platform
-variants (for example Metro's `ios`/`android`/`native` order). Unresolved
-specifiers are recorded, never silently dropped.
+Resolution is filesystem-backed through `oxc_resolver`, then capped by the
+analyzed file set: nearest `tsconfig.json` discovery with `extends` chains and
+project references, tsconfig `paths`/`baseUrl`, workspace packages and
+symlinks, `package.json` `exports`/`imports` including wildcard and nested
+conditional targets, TypeScript extension aliases (`.js` to `.ts`, `.jsx` to
+`.tsx`, `.mjs` to `.mts`, `.cjs` to `.cts`), barrel chains, and platform
+variants (for example Metro's `ios`/`android`/`native` order). A target outside
+the analyzed set stays external or unresolved instead of entering the graph,
+and unresolved specifiers are recorded, never silently dropped.
 
 ## 2. Entries: what keeps code alive
 

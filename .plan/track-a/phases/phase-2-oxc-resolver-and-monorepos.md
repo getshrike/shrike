@@ -23,7 +23,7 @@ Replace Shrike's custom ~1,200-line module resolver in `crates/shrike-resolve/` 
 | [`Cargo.toml`](../../../Cargo.toml), [`crates/shrike-resolve/Cargo.toml`](../../../crates/shrike-resolve/Cargo.toml) | Add `oxc_resolver` (e.g. `11.24.x`, MIT); align workspace `rust-version` with `oxc_resolver` MSRV and CI (`1.100`) after running `cargo deny check`. |
 | [`crates/shrike-resolve/src/config.rs`](../../../crates/shrike-resolve/src/config.rs) | Delete hand-rolled JSONC comment stripper & single-root tsconfig/package alias loader; retain only normalized Shrike config types, deterministic `resolver_hash` calculation, and workspace package discovery. |
 | [`crates/shrike-resolve/src/resolver.rs`](../../../crates/shrike-resolve/src/resolver.rs) | Replace manual filesystem probing and subpath heuristics with `oxc_resolver::Resolver` (`TsconfigDiscovery::Auto` / `Manual`), thread-safe caching, and workspace-boundary classification. |
-| [`crates/shrike-resolve/src/util.rs`](../../../crates/shrike-resolve/src/util.rs) | Delete unused/duplicate helper file cleanly. |
+| `crates/shrike-resolve/src/util.rs` | Delete unused/duplicate helper file cleanly. |
 | `crates/shrike-resolve/src/path.rs`, `crates/shrike-resolve/src/lib.rs` | Keep `#![forbid(unsafe_code)]`; normalize Windows `\` paths and relative package classification deterministically. |
 | `crates/shrike-graph/src/discovery.rs`, `crates/shrike-engine/src/cache.rs` | Verify monorepo workspace package boundaries match `shrike-resolve` package classification; bump `ANALYSIS_VERSION`. |
 

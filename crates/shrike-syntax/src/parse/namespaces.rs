@@ -42,20 +42,20 @@ pub(super) fn collect(
     for statement in &program.body {
         match statement {
             Statement::ExportNamedDeclaration(export) => {
-                if let Some(Declaration::TSModuleDeclaration(module)) = &export.declaration {
-                    if let Some(record) = root_record(module, source, line_index) {
-                        // Unqualified references inside the namespace body can
-                        // read any lexically visible exported member. Record
-                        // them against the root so `Body.helper` credits the
-                        // member read by `Body.entry()`.
-                        let mut body = BodyUseCollector {
-                            object: record.name.clone(),
-                            prefix: Vec::new(),
-                            uses: &mut body_uses,
-                        };
-                        body.visit_root(module);
-                        records.push(record);
-                    }
+                if let Some(Declaration::TSModuleDeclaration(module)) = &export.declaration
+                    && let Some(record) = root_record(module, source, line_index)
+                {
+                    // Unqualified references inside the namespace body can
+                    // read any lexically visible exported member. Record
+                    // them against the root so `Body.helper` credits the
+                    // member read by `Body.entry()`.
+                    let mut body = BodyUseCollector {
+                        object: record.name.clone(),
+                        prefix: Vec::new(),
+                        uses: &mut body_uses,
+                    };
+                    body.visit_root(module);
+                    records.push(record);
                 }
             }
             // A local namespace is not part of the module surface. Its members
@@ -402,16 +402,16 @@ impl<'a> Visit<'a> for UseCollector {
     }
 
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
-        if self.member_object_depth == 0 {
-            if let Some((object, mut path)) = expression_chain(&it.object) {
-                if let Some(property) = literal_property(&it.expression) {
-                    path.push(property);
-                    self.record_chain(Some((object, path)));
-                } else {
-                    // A computed key can select any member. Credit all rather
-                    // than invent a finding.
-                    self.record_whole(object);
-                }
+        if self.member_object_depth == 0
+            && let Some((object, mut path)) = expression_chain(&it.object)
+        {
+            if let Some(property) = literal_property(&it.expression) {
+                path.push(property);
+                self.record_chain(Some((object, path)));
+            } else {
+                // A computed key can select any member. Credit all rather
+                // than invent a finding.
+                self.record_whole(object);
             }
         }
         self.member_object_depth += 1;
@@ -503,10 +503,8 @@ impl<'a> Visit<'a> for UseCollector {
         // The destructured object is a precise member read, not a whole-value
         // escape. Visiting its initializer would credit every member.
         self.visit_binding_pattern(&it.id);
-        if !precise {
-            if let Some(init) = &it.init {
-                self.visit_expression(init);
-            }
+        if !precise && let Some(init) = &it.init {
+            self.visit_expression(init);
         }
     }
 

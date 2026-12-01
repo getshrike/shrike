@@ -128,13 +128,13 @@ struct ClientOnlyDynamicVisitor {
 
 impl<'a> Visit<'a> for ClientOnlyDynamicVisitor {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if self.is_client_only_dynamic(call) {
-            if let Some(argument) = call.arguments.first() {
-                let mut finder = ImportSpecifierFinder {
-                    specifiers: &mut self.specifiers,
-                };
-                finder.visit_argument(argument);
-            }
+        if self.is_client_only_dynamic(call)
+            && let Some(argument) = call.arguments.first()
+        {
+            let mut finder = ImportSpecifierFinder {
+                specifiers: &mut self.specifiers,
+            };
+            finder.visit_argument(argument);
         }
         walk_call_expression(self, call);
     }

@@ -19,16 +19,6 @@ pub(crate) fn split_package(specifier: &str) -> Option<(String, Option<String>)>
     }
 }
 
-pub(crate) fn match_alias(pattern: &str, specifier: &str) -> Option<String> {
-    if let Some(prefix) = pattern.strip_suffix('*') {
-        specifier.strip_prefix(prefix).map(ToString::to_string)
-    } else if pattern == specifier {
-        Some(String::new())
-    } else {
-        None
-    }
-}
-
 /// Normalize a path without touching the filesystem, resolving `..` lexically.
 #[must_use]
 pub fn normalize_path(path: &Path) -> String {
