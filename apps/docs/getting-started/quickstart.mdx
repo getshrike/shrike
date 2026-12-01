@@ -86,7 +86,7 @@ Expected: the plan without source changes. Exit `1` means batches are ready; `0`
 
 ## What changed on disk
 
-- `report`, `scan`, `delta`, `plan`, and `clean --dry-run` do not edit project source or config. Branch-scope commands create and remove a temporary worktree under `.shrike/worktrees/`.
+- `report`, `scan`, `delta`, `plan`, and `clean --dry-run` do not edit project source or config. Branch-scope commands read the base commit from the Git object database and fall back to a temporary worktree under `.shrike/worktrees/` only when those objects are unavailable.
 - They may write content-addressed snapshots to `.shrike/cache/`; `plan` also writes `.shrike/last-plan.json` and a stored plan.
 - `init` writes `shrike.config.ts` and adds `.shrike/` to `.gitignore`.
 - A real `clean` creates commits on a cleanup branch, writes receipts under `.shrike/receipts/`, and removes its temporary worktree after the run.
