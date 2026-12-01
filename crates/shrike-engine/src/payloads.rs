@@ -103,6 +103,19 @@ pub(crate) struct PlanPayload {
     pub(crate) config: EngineConfig,
 }
 
+/// Byte-exact source edits for the host's deletion applier.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EditsPayload {
+    pub(crate) root: String,
+    #[serde(default)]
+    pub(crate) snapshot: crate::edits::Snapshot,
+    #[serde(default)]
+    pub(crate) symbols: Vec<String>,
+    #[serde(default)]
+    pub(crate) whole_files: Vec<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProofPayload {

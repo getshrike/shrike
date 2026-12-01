@@ -11,10 +11,10 @@ schemas ──► crates (Rust engine) ──► engine binary
         fixtures / benchmarks / scripts / skills / .github
 ```
 
-- `schemas/` is the contract: seventeen JSON Schema 2020-12 files for the
-  protocol, graph snapshot, delta, deletion plan, receipt, config, cleanup
-  report, and the opt-in analyses. Changing one is a protocol change; update
-  both runtimes in the same PR.
+- `schemas/` is the contract: eighteen JSON Schema 2020-12 files for the
+  protocol, graph snapshot, delta, deletion plan, byte edits, receipt, config,
+  cleanup report, and the opt-in analyses. Changing one is a protocol change;
+  update both runtimes in the same PR.
 - Rust crates never depend on TypeScript packages. The host talks to the engine
   over newline-delimited JSON, never by linking it.
 - Fixtures and benchmarks are consumers of the engine/host, not libraries.

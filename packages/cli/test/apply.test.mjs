@@ -12,11 +12,9 @@ function scratch() {
   return directory;
 }
 
-function snapshot(content, file, name) {
-  const start = content.indexOf(`export const ${name}`);
-  const end = content.indexOf("};", start) + 2;
+function symbolSnapshot(file, name) {
   return {
-    symbols: [{ key: `${file}#${name}`, file, span: { line: content.slice(0, start).split("\n").length, end } }],
+    symbols: [{ key: `${file}#${name}`, file }],
     live: [`${file}#__module__`],
   };
 }
@@ -42,35 +40,35 @@ function reExportSnapshot(content, file, specifiers) {
   };
 }
 
-test("deleting one inline re-export specifier keeps its live sibling", () => {
+test("deleting one inline re-export specifier keeps its live sibling", async () => {
   const directory = scratch();
   try {
     const file = "src/barrel.ts";
     const content = 'export { live, dead } from "./impl";\n';
     writeFileSync(join(directory, file), content);
     const snapshot = reExportSnapshot(content, file, [{ name: "dead", text: "dead" }]);
-    applySymbols(directory, snapshot, [`${file}#dead`]);
+    await applySymbols(directory, snapshot, [`${file}#dead`]);
     assert.equal(readFileSync(join(directory, file), "utf8"), 'export { live } from "./impl";\n');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("deleting the first inline re-export specifier keeps the trailing sibling", () => {
+test("deleting the first inline re-export specifier keeps the trailing sibling", async () => {
   const directory = scratch();
   try {
     const file = "src/barrel.ts";
     const content = 'export { dead, live } from "./impl";\n';
     writeFileSync(join(directory, file), content);
     const snapshot = reExportSnapshot(content, file, [{ name: "dead", text: "dead" }]);
-    applySymbols(directory, snapshot, [`${file}#dead`]);
+    await applySymbols(directory, snapshot, [`${file}#dead`]);
     assert.equal(readFileSync(join(directory, file), "utf8"), 'export { live } from "./impl";\n');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("deleting an aliased specifier removes the whole specifier, not its target name", () => {
+test("deleting an aliased specifier removes the whole specifier, not its target name", async () => {
   const directory = scratch();
   try {
     const file = "src/barrel.ts";
@@ -79,42 +77,42 @@ test("deleting an aliased specifier removes the whole specifier, not its target 
     const snapshot = reExportSnapshot(content, file, [
       { name: "deadAlias", text: "dead as deadAlias" },
     ]);
-    applySymbols(directory, snapshot, [`${file}#deadAlias`]);
+    await applySymbols(directory, snapshot, [`${file}#deadAlias`]);
     assert.equal(readFileSync(join(directory, file), "utf8"), 'export { live } from "./impl";\n');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("deleting the only inline re-export specifier removes the statement", () => {
+test("deleting the only inline re-export specifier removes the statement", async () => {
   const directory = scratch();
   try {
     const file = "src/barrel.ts";
     const content = 'export { dead } from "./impl";\nexport const live = 1;\n';
     writeFileSync(join(directory, file), content);
     const snapshot = reExportSnapshot(content, file, [{ name: "dead", text: "dead" }]);
-    applySymbols(directory, snapshot, [`${file}#dead`]);
+    await applySymbols(directory, snapshot, [`${file}#dead`]);
     assert.equal(readFileSync(join(directory, file), "utf8"), "export const live = 1;\n");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("deleting the only type re-export specifier removes the statement", () => {
+test("deleting the only type re-export specifier removes the statement", async () => {
   const directory = scratch();
   try {
     const file = "src/barrel.ts";
     const content = 'export type { Dead } from "./impl";\nexport const live = 1;\n';
     writeFileSync(join(directory, file), content);
     const snapshot = reExportSnapshot(content, file, [{ name: "Dead", text: "Dead" }]);
-    applySymbols(directory, snapshot, [`${file}#Dead`]);
+    await applySymbols(directory, snapshot, [`${file}#Dead`]);
     assert.equal(readFileSync(join(directory, file), "utf8"), "export const live = 1;\n");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("deleting the only local export specifier removes the statement", () => {
+test("deleting the only local export specifier removes the statement", async () => {
   const directory = scratch();
   try {
     const file = "src/impl.ts";
@@ -145,14 +143,14 @@ test("deleting the only local export specifier removes the statement", () => {
       }],
       live: [`${file}#__module__`],
     };
-    applySymbols(directory, snapshot, [`${file}#dead`]);
+    await applySymbols(directory, snapshot, [`${file}#dead`]);
     assert.equal(readFileSync(join(directory, file), "utf8"), "export const live = 1;\n");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("deleting every specifier of an inline re-export removes the statement", () => {
+test("deleting every specifier of an inline re-export removes the statement", async () => {
   const directory = scratch();
   try {
     const file = "src/barrel.ts";
@@ -162,14 +160,14 @@ test("deleting every specifier of an inline re-export removes the statement", ()
       { name: "deadOne", text: "deadOne" },
       { name: "deadTwo", text: "deadTwo" },
     ]);
-    applySymbols(directory, snapshot, [`${file}#deadOne`, `${file}#deadTwo`]);
+    await applySymbols(directory, snapshot, [`${file}#deadOne`, `${file}#deadTwo`]);
     assert.equal(readFileSync(join(directory, file), "utf8"), "export const live = 1;\n");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("deleting every specifier of a multi-line re-export removes the statement", () => {
+test("deleting every specifier of a multi-line re-export removes the statement", async () => {
   const directory = scratch();
   try {
     const file = "src/barrel.ts";
@@ -186,14 +184,14 @@ test("deleting every specifier of a multi-line re-export removes the statement",
       { name: "deadOne", text: "deadOne" },
       { name: "deadTwo", text: "deadTwo" },
     ]);
-    applySymbols(directory, snapshot, [`${file}#deadOne`, `${file}#deadTwo`]);
+    await applySymbols(directory, snapshot, [`${file}#deadOne`, `${file}#deadTwo`]);
     assert.equal(readFileSync(join(directory, file), "utf8"), "export const live = 1;\n");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("deleting every specifier including a type removes the statement", () => {
+test("deleting every specifier including a type removes the statement", async () => {
   const directory = scratch();
   try {
     const file = "src/barrel.ts";
@@ -203,7 +201,7 @@ test("deleting every specifier including a type removes the statement", () => {
       { name: "deadOne", text: "deadOne" },
       { name: "DeadTwo", text: "DeadTwo" },
     ]);
-    applySymbols(directory, snapshot, [`${file}#deadOne`, `${file}#DeadTwo`]);
+    await applySymbols(directory, snapshot, [`${file}#deadOne`, `${file}#DeadTwo`]);
     assert.equal(readFileSync(join(directory, file), "utf8"), "export const live = 1;\n");
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -211,6 +209,34 @@ test("deleting every specifier including a type removes the statement", () => {
 });
 
 function importSnapshot(content, file, specifiers) {
+  const start = content.indexOf("import");
+  assert.notEqual(start, -1, "missing import statement");
+  const end = content.indexOf(";", start) + 1;
+  const span = {
+    start,
+    end,
+    line: content.slice(0, start).split("\n").length,
+    endLine: content.slice(0, end).split("\n").length,
+  };
+  const targets = [...new Set(specifiers.map(({ target }) => target.split("#")[0]))];
+  return {
+    // Real import graphs connect the consumer module to each resolved target
+    // module and use the statement span; per-specifier edges only exist for
+    // ambiguous platform variants.
+    symbols: specifiers.map(({ target }) => ({ key: target, file: target.split("#")[0] })),
+    edges: targets.map((target) => ({
+      source: `${file}#__module__`,
+      target: `${target}#__module__`,
+      kind: "import",
+      certainty: "certain",
+      file,
+      span,
+    })),
+    live: [`${file}#__module__`],
+  };
+}
+
+function bindingEdgeSnapshot(content, file, specifiers) {
   return {
     symbols: [],
     edges: specifiers.map(({ target, text }) => {
@@ -230,7 +256,7 @@ function importSnapshot(content, file, specifiers) {
   };
 }
 
-test("deleting a named import specifier keeps its live sibling", () => {
+test("deleting a named import specifier keeps its live sibling", async () => {
   const directory = scratch();
   try {
     const file = "src/consumer.ts";
@@ -239,7 +265,7 @@ test("deleting a named import specifier keeps its live sibling", () => {
     const snapshot = importSnapshot(content, file, [
       { target: "src/impl.ts#dead", text: "dead" },
     ]);
-    applySymbols(directory, snapshot, ["src/impl.ts#dead"]);
+    await applySymbols(directory, snapshot, ["src/impl.ts#dead"]);
     assert.equal(
       readFileSync(join(directory, file), "utf8"),
       'import { live } from "./impl";\nexport const value = live;\n',
@@ -249,7 +275,7 @@ test("deleting a named import specifier keeps its live sibling", () => {
   }
 });
 
-test("deleting every named import removes the statement", () => {
+test("deleting every named import removes the statement", async () => {
   const directory = scratch();
   try {
     const file = "src/consumer.ts";
@@ -259,14 +285,14 @@ test("deleting every named import removes the statement", () => {
       { target: "src/impl.ts#deadOne", text: "deadOne" },
       { target: "src/impl.ts#deadTwo", text: "deadTwo" },
     ]);
-    applySymbols(directory, snapshot, ["src/impl.ts#deadOne", "src/impl.ts#deadTwo"]);
+    await applySymbols(directory, snapshot, ["src/impl.ts#deadOne", "src/impl.ts#deadTwo"]);
     assert.equal(readFileSync(join(directory, file), "utf8"), "export const live = 1;\n");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("deleting every named type import removes the statement", () => {
+test("deleting every named type import removes the statement", async () => {
   const directory = scratch();
   try {
     const file = "src/consumer.ts";
@@ -276,14 +302,14 @@ test("deleting every named type import removes the statement", () => {
       { target: "src/impl.ts#DeadOne", text: "DeadOne" },
       { target: "src/impl.ts#DeadTwo", text: "DeadTwo" },
     ]);
-    applySymbols(directory, snapshot, ["src/impl.ts#DeadOne", "src/impl.ts#DeadTwo"]);
+    await applySymbols(directory, snapshot, ["src/impl.ts#DeadOne", "src/impl.ts#DeadTwo"]);
     assert.equal(readFileSync(join(directory, file), "utf8"), "export const live = 1;\n");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("deleting an aliased import removes the alias and its name", () => {
+test("deleting an aliased import removes the alias and its name", async () => {
   const directory = scratch();
   try {
     const file = "src/consumer.ts";
@@ -292,7 +318,7 @@ test("deleting an aliased import removes the alias and its name", () => {
     const snapshot = importSnapshot(content, file, [
       { target: "src/impl.ts#dead", text: "dead as deadAlias" },
     ]);
-    applySymbols(directory, snapshot, ["src/impl.ts#dead"]);
+    await applySymbols(directory, snapshot, ["src/impl.ts#dead"]);
     assert.equal(
       readFileSync(join(directory, file), "utf8"),
       'import { live } from "./impl";\nexport const value = live;\n',
@@ -302,7 +328,7 @@ test("deleting an aliased import removes the alias and its name", () => {
   }
 });
 
-test("deleting every named import keeps a live default import", () => {
+test("deleting every named import keeps a live default import", async () => {
   const directory = scratch();
   try {
     const file = "src/consumer.ts";
@@ -311,7 +337,7 @@ test("deleting every named import keeps a live default import", () => {
     const snapshot = importSnapshot(content, file, [
       { target: "src/impl.ts#dead", text: "dead" },
     ]);
-    applySymbols(directory, snapshot, ["src/impl.ts#dead"]);
+    await applySymbols(directory, snapshot, ["src/impl.ts#dead"]);
     assert.equal(
       readFileSync(join(directory, file), "utf8"),
       'import impl from "./impl";\nexport const value = impl;\n',
@@ -321,7 +347,26 @@ test("deleting every named import keeps a live default import", () => {
   }
 });
 
-test("deleting a multi-line re-export specifier removes only its line", () => {
+test("a per-specifier import edge still cleans a snapshot without module edges", async () => {
+  const directory = scratch();
+  try {
+    const file = "src/consumer.ts";
+    const content = 'import { live, dead } from "./impl";\nexport const value = live;\n';
+    writeFileSync(join(directory, file), content);
+    const snapshot = bindingEdgeSnapshot(content, file, [
+      { target: "src/impl.ts#dead", text: "dead" },
+    ]);
+    await applySymbols(directory, snapshot, ["src/impl.ts#dead"]);
+    assert.equal(
+      readFileSync(join(directory, file), "utf8"),
+      'import { live } from "./impl";\nexport const value = live;\n',
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("deleting a multi-line re-export specifier removes only its line", async () => {
   const directory = scratch();
   try {
     const file = "src/barrel.ts";
@@ -336,10 +381,69 @@ test("deleting a multi-line re-export specifier removes only its line", () => {
     const snapshot = reExportSnapshot(content, file, [
       { name: "deadAlias", text: "dead as deadAlias" },
     ]);
-    applySymbols(directory, snapshot, [`${file}#deadAlias`]);
+    await applySymbols(directory, snapshot, [`${file}#deadAlias`]);
     assert.equal(
       readFileSync(join(directory, file), "utf8"),
       ['export {', '  live as liveAlias,', '} from "./impl";', ""].join("\n"),
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("deleting one declarator keeps a comma-separated live sibling", async () => {
+  const directory = scratch();
+  try {
+    const file = "src/a.ts";
+    const content = "export const live = 1, dead = 2;\nexport const keep = 3;\n";
+    writeFileSync(join(directory, file), content);
+    const snapshot = {
+      symbols: ["live", "dead", "keep"].map((name) => ({ key: `${file}#${name}`, file })),
+      live: [`${file}#__module__`],
+    };
+    await applySymbols(directory, snapshot, [`${file}#dead`]);
+    assert.equal(
+      readFileSync(join(directory, file), "utf8"),
+      "export const live = 1;\nexport const keep = 3;\n",
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("deleting a specifier from a multiline import with a trailing comma keeps the format", async () => {
+  const directory = scratch();
+  try {
+    const file = "src/consumer.ts";
+    const content = 'import {\n  live,\n  dead,\n} from "./impl";\nexport const value = live;\n';
+    writeFileSync(join(directory, file), content);
+    const snapshot = importSnapshot(content, file, [
+      { target: "src/impl.ts#dead", text: "dead" },
+    ]);
+    await applySymbols(directory, snapshot, ["src/impl.ts#dead"]);
+    assert.equal(
+      readFileSync(join(directory, file), "utf8"),
+      'import {\n  live,\n} from "./impl";\nexport const value = live;\n',
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a multibyte line before the deletion does not shift its byte range", async () => {
+  const directory = scratch();
+  try {
+    const file = "src/a.ts";
+    const content = "// 🚀 日本語\nexport const live = 1;\nconst dead = 2;\n";
+    writeFileSync(join(directory, file), content);
+    const snapshot = {
+      symbols: ["live", "dead"].map((name) => ({ key: `${file}#${name}`, file })),
+      live: [`${file}#__module__`],
+    };
+    await applySymbols(directory, snapshot, [`${file}#dead`]);
+    assert.equal(
+      readFileSync(join(directory, file), "utf8"),
+      "// 🚀 日本語\nexport const live = 1;\n",
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -391,7 +495,7 @@ test("a mid-line span that reaches the end of the line keeps the newline", () =>
   }
 });
 
-test("deleting a locally exported declaration removes its export specifier", () => {
+test("deleting a locally exported declaration removes its export specifier", async () => {
   const directory = scratch();
   try {
     const file = "src/lazy.tsx";
@@ -442,7 +546,7 @@ test("deleting a locally exported declaration removes its export specifier", () 
       }],
       live: [`${file}#__module__`],
     };
-    applySymbols(directory, snapshot, [`${file}#PdfExportSkeleton`]);
+    await applySymbols(directory, snapshot, [`${file}#PdfExportSkeleton`]);
     assert.equal(
       readFileSync(join(directory, file), "utf8"),
       [
@@ -460,7 +564,7 @@ test("deleting a locally exported declaration removes its export specifier", () 
   }
 });
 
-test("deleting a declaration collapses the blank separator", () => {
+test("deleting a declaration collapses the blank separator", async () => {
   const directory = scratch();
   try {
     const file = "src/icons.ts";
@@ -475,7 +579,7 @@ test("deleting a declaration collapses the blank separator", () => {
       "",
     ].join("\n");
     writeFileSync(join(directory, file), content);
-    const removed = applySymbols(directory, snapshot(content, file, "dead"), [`${file}#dead`]);
+    const removed = await applySymbols(directory, symbolSnapshot(file, "dead"), [`${file}#dead`]);
     // Three declaration lines plus the collapsed blank separator.
     assert.equal(removed, 4);
     assert.equal(
@@ -487,7 +591,7 @@ test("deleting a declaration collapses the blank separator", () => {
   }
 });
 
-test("a declaration span that ends past the trailing blank line keeps the next declaration", () => {
+test("a stale plan-time span does not widen the engine edit", async () => {
   const directory = scratch();
   try {
     const file = "src/icons.ts";
@@ -509,13 +613,14 @@ test("a declaration span that ends past the trailing blank line keeps the next d
         name: "dead",
         kind: "function",
         file,
-        // The engine byte span is exclusive and can land on the next
-        // declaration; the inclusive endLine is the authority.
+        // An earlier batch can leave the plan-time span stale. The engine
+        // reparses the file, so an end offset that points at the next
+        // declaration must never widen the actual edit.
         span: { start, end: content.indexOf("export const b"), line: 3, endLine: 5 },
       }],
       live: [`${file}#__module__`],
     };
-    applySymbols(directory, snapshot, [`${file}#dead`]);
+    await applySymbols(directory, snapshot, [`${file}#dead`]);
     assert.equal(
       readFileSync(join(directory, file), "utf8"),
       "export const a = 1;\n\nexport const b = 3;\n",
@@ -525,7 +630,7 @@ test("a declaration span that ends past the trailing blank line keeps the next d
   }
 });
 
-test("deleting the last declaration leaves one trailing newline", () => {
+test("deleting the last declaration leaves one trailing newline", async () => {
   const directory = scratch();
   try {
     const file = "src/icons.ts";
@@ -538,7 +643,7 @@ test("deleting the last declaration leaves one trailing newline", () => {
       "",
     ].join("\n");
     writeFileSync(join(directory, file), content);
-    applySymbols(directory, snapshot(content, file, "dead"), [`${file}#dead`]);
+    await applySymbols(directory, symbolSnapshot(file, "dead"), [`${file}#dead`]);
     assert.equal(readFileSync(join(directory, file), "utf8"), "export const a = 1;\n");
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -549,7 +654,7 @@ function wholeFileSnapshot(files, overrides = {}) {
   return {
     files: files.map((file) => ({
       path: file,
-      contentHash: "blake3:0",
+      contentHash: "",
       moduleKind: "ts",
       parseStatus: "ok",
       generated: false,
@@ -575,12 +680,12 @@ function wholeFileSnapshot(files, overrides = {}) {
   };
 }
 
-test("wholeFiles deletes an eligible file and counts its declared lines", () => {
+test("wholeFiles deletes an eligible file and counts its declared lines", async () => {
   const directory = scratch();
   try {
     writeFileSync(join(directory, "src/old.ts"), "export const dead = 1;\nexport const more = 2;\n");
     const snapshot = wholeFileSnapshot(["src/old.ts"]);
-    const removed = applySymbols(directory, snapshot, [], { wholeFiles: ["src/old.ts"] });
+    const removed = await applySymbols(directory, snapshot, [], { wholeFiles: ["src/old.ts"] });
     assert.equal(removed, 3);
     assert.ok(!existsSync(join(directory, "src/old.ts")));
   } finally {
@@ -588,13 +693,13 @@ test("wholeFiles deletes an eligible file and counts its declared lines", () => 
   }
 });
 
-test("#__module__ deletes the whole file without counting it twice", () => {
+test("#__module__ deletes the whole file without counting it twice", async () => {
   const directory = scratch();
   try {
     writeFileSync(join(directory, "src/old.ts"), "export const dead = 1;\n");
     const snapshot = {
       files: [{
-        path: "src/old.ts", contentHash: "blake3:0", moduleKind: "ts", parseStatus: "ok",
+        path: "src/old.ts", contentHash: "", moduleKind: "ts", parseStatus: "ok",
         generated: false, publicApi: false, package: "fixture", lines: 2,
       }],
       symbols: [
@@ -603,7 +708,7 @@ test("#__module__ deletes the whole file without counting it twice", () => {
       ],
       live: [],
     };
-    const removed = applySymbols(directory, snapshot, ["src/old.ts#__module__", "src/old.ts#dead"]);
+    const removed = await applySymbols(directory, snapshot, ["src/old.ts#__module__", "src/old.ts#dead"]);
     assert.equal(removed, 2);
     assert.ok(!existsSync(join(directory, "src/old.ts")));
   } finally {
@@ -611,7 +716,7 @@ test("#__module__ deletes the whole file without counting it twice", () => {
   }
 });
 
-test("whole-file deletion skips protected, generated, unparsed, missing, and live files", () => {
+test("whole-file deletion skips protected, generated, unparsed, missing, and live files", async () => {
   const directory = scratch();
   try {
     for (const file of ["src/public.ts", "src/generated.ts", "src/broken.ts", "src/live.ts"]) {
@@ -624,7 +729,7 @@ test("whole-file deletion skips protected, generated, unparsed, missing, and liv
     snapshot.files[1].generated = true;
     snapshot.files[2].parseStatus = "error";
     snapshot.live = ["src/live.ts#__module__"];
-    const removed = applySymbols(directory, snapshot, [], {
+    const removed = await applySymbols(directory, snapshot, [], {
       wholeFiles: ["src/public.ts", "src/generated.ts", "src/broken.ts", "src/live.ts", "src/missing.ts"],
     });
     assert.equal(removed, 0);
@@ -636,11 +741,11 @@ test("whole-file deletion skips protected, generated, unparsed, missing, and liv
   }
 });
 
-test("whole-file deletion refuses a path outside the repository", () => {
+test("whole-file deletion refuses a path outside the repository", async () => {
   const directory = scratch();
   try {
     const snapshot = wholeFileSnapshot(["../outside.ts"]);
-    assert.throws(
+    await assert.rejects(
       () => applySymbols(directory, snapshot, [], { wholeFiles: ["../outside.ts"] }),
       /outside the repository/,
     );
