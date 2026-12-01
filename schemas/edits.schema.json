@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shrike.dev/schemas/edits.schema.json",
+  "title": "Shrike deletion edits",
+  "description": "Byte-exact UTF-8 text edits for one verified deletion batch. Ranges are non-overlapping and ascending; the host splices them into the analyzed bytes and refuses stale or out-of-bounds ranges.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["files"],
+  "properties": {
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/fileEdits"
+      }
+    }
+  },
+  "$defs": {
+    "filePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^#]+$"
+    },
+    "textEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startByte", "endByte", "replacement"],
+      "properties": {
+        "startByte": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endByte": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "replacement": {
+          "type": "string"
+        }
+      }
+    },
+    "fileEdits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "delete", "edits", "linesRemoved", "sourceBytes", "editedBytes"],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "delete": {
+          "type": "boolean",
+          "description": "The whole file is removed; edits is empty."
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/textEdit"
+          }
+        },
+        "linesRemoved": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sourceBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "editedBytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

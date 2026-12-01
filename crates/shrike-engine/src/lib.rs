@@ -5,6 +5,7 @@ mod analyze;
 mod cache;
 mod cleanup;
 mod dispatch;
+mod edits;
 mod git;
 mod inputs;
 mod manifests;

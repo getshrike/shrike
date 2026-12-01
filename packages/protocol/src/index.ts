@@ -160,6 +160,29 @@ export interface DeletionPlan {
   diagnostics?: Diagnostic[];
 }
 
+/** One non-overlapping UTF-8 byte replacement computed from a parsed file. */
+export interface TextEdit {
+  startByte: number;
+  endByte: number;
+  replacement: string;
+}
+
+/** The engine's byte-exact plan for one file in a deletion batch. */
+export interface FileEdits {
+  file: string;
+  /** The whole file is removed; `edits` is empty. */
+  delete: boolean;
+  edits: TextEdit[];
+  linesRemoved: number;
+  /** Source and edited byte lengths let the host reject a stale file. */
+  sourceBytes: number;
+  editedBytes: number;
+}
+
+export interface EditsResult {
+  files: FileEdits[];
+}
+
 export interface BuildEvidence {
   source: string;
   version: string;
@@ -320,6 +343,7 @@ export type EngineCommand =
   | "guard"
   | "sources"
   | "manifests"
+  | "edits"
   | "shutdown";
 
 /** Mirror of `shrike_protocol::COMMANDS`. Keep in sync with the Rust constant
@@ -345,6 +369,7 @@ export const ENGINE_COMMANDS = [
   "guard",
   "sources",
   "manifests",
+  "edits",
   "shutdown",
 ] as const satisfies readonly EngineCommand[];
 

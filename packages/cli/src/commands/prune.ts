@@ -327,7 +327,7 @@ export async function runCleanup(
         }
         planned.push({ file, startLine: 1, endLine: Math.max(1, lines) });
       }
-      const lines = applySymbols(workingRoot, currentSnapshot, symbols, { wholeFiles: batchWholeFiles });
+      const lines = await applySymbols(workingRoot, currentSnapshot, symbols, { wholeFiles: batchWholeFiles });
       if (!checksEnabled || lines === 0) {
         return { compared: [], blocking: [], lines, planned };
       }

@@ -145,6 +145,18 @@ async function main() {
         validate("deletion-plan", plan.result, "deletion plan result");
       }
     }
+
+    const editsRequest = request("req_schema", "edits", {
+      root: "fixtures/delta/removed-caller/head",
+      snapshot: base,
+      symbols: [],
+      wholeFiles: [],
+    });
+    validate("protocol", JSON.parse(editsRequest), "edits request envelope");
+    const edits = run(editsRequest);
+    validate("protocol", edits, "edits response envelope");
+    if (edits.ok) validate("edits", edits.result, "edits result");
+    else failures.push(`edits: engine error ${edits.error?.code}`);
   }
 
   // Opt-in analysis commands emit their own schemas.
@@ -164,6 +176,28 @@ async function main() {
     validate("protocol", response, `${command} response envelope`);
     if (response.ok) validate(schema, response.result, `${command} result`);
     else failures.push(`${command}: engine error ${response.error?.code}`);
+  }
+
+  validate("edits", {
+    files: [{
+      file: "src/a.ts",
+      delete: false,
+      edits: [{ startByte: 0, endByte: 1, replacement: "" }],
+      linesRemoved: 1,
+      sourceBytes: 10,
+      editedBytes: 9,
+    }],
+  }, "edits sample");
+  if (validator("edits")({
+    files: [{
+      file: "src/a.ts",
+      delete: false,
+      edits: [],
+      linesRemoved: 0,
+      sourceBytes: 0,
+    }],
+  })) {
+    failures.push("edits: schema accepted a file without editedBytes");
   }
 
   // Host-only analysis reports are not produced by the engine. Validate a

@@ -1,0 +1,1531 @@
+//! Byte-exact source edits for a verified deletion batch.
+//!
+//! The host used to translate a symbol's line span into line deletions and
+//! repair commas and braces with regular expressions. That is correct only for
+//! the formatting the patterns were written for: a multi-declarator statement,
+//! a multiline import, or an aliased re-export could lose a live sibling. This
+//! module builds the edits from the parsed file summary instead, so every byte
+//! range comes from the AST. The host only splices the returned byte ranges.
+//!
+//! Edits are strictly ascending and non-overlapping. A file whose edits do not
+//! reproduce a parseable module fails closed: the host never receives a plan it
+//! could write over the user's source.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path};
+
+use serde::{Deserialize, Serialize};
+use shrike_core::{ShrikeError, ShrikeResult, Span};
+use shrike_syntax::{
+    BindingKind, DeclarationRecord, ExportAllRecord, FileSummary, ImportBinding, ImportRecord,
+    LocalExportRecord, ParseStatus, ReExportRecord,
+};
+
+/// The slice of a graph snapshot the edit planner needs.
+///
+/// The full snapshot is accepted as input because serde ignores unknown fields,
+/// and tests can build a small one without every graph section.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Snapshot {
+    pub(crate) files: Vec<FileEntry>,
+    pub(crate) symbols: Vec<SymbolEntry>,
+    pub(crate) edges: Vec<EdgeEntry>,
+    pub(crate) live: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct FileEntry {
+    pub(crate) path: String,
+    pub(crate) parse_status: String,
+    pub(crate) generated: bool,
+    pub(crate) public_api: bool,
+    pub(crate) lines: u32,
+    /// BLAKE3 hash from the analyzed snapshot. An empty hash is accepted for
+    /// older or synthetic snapshots.
+    pub(crate) content_hash: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct SymbolEntry {
+    pub(crate) key: String,
+    pub(crate) file: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct EdgeEntry {
+    pub(crate) kind: String,
+    pub(crate) file: String,
+    pub(crate) target: String,
+    pub(crate) span: EditSpan,
+}
+
+/// `start`/`end` are the only fields the planner reads. Full spans also carry
+/// line and column data, which serde ignores here.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct EditSpan {
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+}
+
+/// One non-overlapping UTF-8 byte replacement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TextEdit {
+    pub(crate) start_byte: usize,
+    pub(crate) end_byte: usize,
+    pub(crate) replacement: String,
+}
+
+impl TextEdit {
+    fn remove(start: usize, end: usize) -> Self {
+        Self {
+            start_byte: start,
+            end_byte: end,
+            replacement: String::new(),
+        }
+    }
+}
+
+/// Every edit for one file, plus the measured effect the host records.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FileEdits {
+    pub(crate) file: String,
+    /// The whole file is removed; `edits` is empty.
+    pub(crate) delete: bool,
+    pub(crate) edits: Vec<TextEdit>,
+    pub(crate) lines_removed: u32,
+    /// Input and output byte lengths let the host reject a file that changed
+    /// between planning and application before it writes anything.
+    pub(crate) source_bytes: usize,
+    pub(crate) edited_bytes: usize,
+}
+
+/// Plan the edits for the selected symbols and whole-file removals.
+pub(crate) fn compute(
+    root: &Path,
+    snapshot: &Snapshot,
+    symbols: &[String],
+    whole_files: &[String],
+) -> ShrikeResult<Vec<FileEdits>> {
+    let selected: BTreeSet<&str> = symbols.iter().map(String::as_str).collect();
+    let known: BTreeSet<&str> = snapshot
+        .symbols
+        .iter()
+        .map(|symbol| symbol.key.as_str())
+        .collect();
+    let mut whole: BTreeSet<&str> = whole_files.iter().map(String::as_str).collect();
+    for key in &selected {
+        if let Some(file) = module_file(key)
+            && known.contains(key)
+        {
+            whole.insert(file);
+        }
+    }
+
+    let mut symbols_by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for symbol in &snapshot.symbols {
+        if symbol.key.ends_with("#__module__") {
+            continue;
+        }
+        symbols_by_file
+            .entry(symbol.file.as_str())
+            .or_default()
+            .push(symbol.key.as_str());
+    }
+
+    let live: BTreeSet<&str> = snapshot.live.iter().map(String::as_str).collect();
+    let record_for = |file: &str| snapshot.files.iter().find(|record| record.path == file);
+    let eligible = |file: &str| {
+        record_for(file).is_some_and(|record| {
+            !record.public_api
+                && !record.generated
+                && record.parse_status == "ok"
+                && !live.contains(format!("{file}#__module__").as_str())
+        })
+    };
+    let all_selected = |file: &str| {
+        symbols_by_file
+            .get(file)
+            .is_some_and(|keys| !keys.is_empty() && keys.iter().all(|key| selected.contains(key)))
+    };
+    let deleted_files: BTreeSet<&str> = whole
+        .iter()
+        .copied()
+        .chain(symbols_by_file.keys().copied())
+        .filter(|file| (whole.contains(*file) || all_selected(file)) && eligible(file))
+        .collect();
+
+    // Import edges are the only record that a retained file imported a symbol
+    // or module this batch removes. Module edges carry the import statement
+    // span; per-binding edges also exist for ambiguous platform targets and
+    // remain a fallback for synthetic snapshots.
+    let mut import_targets: BTreeMap<&str, BTreeMap<(u32, u32), Vec<&str>>> = BTreeMap::new();
+    let mut binding_edges: BTreeMap<&str, Vec<EditSpan>> = BTreeMap::new();
+    let mut importers: BTreeSet<&str> = BTreeSet::new();
+    let selected_files: BTreeSet<&str> = selected
+        .iter()
+        .filter(|key| known.contains(*key) && !key.ends_with("#__module__"))
+        .filter_map(|key| key.split_once('#').map(|(file, _)| file))
+        .collect();
+    for edge in &snapshot.edges {
+        if edge.kind != "import" || edge.span.end <= edge.span.start {
+            continue;
+        }
+        if let Some(target) = module_file(&edge.target) {
+            import_targets
+                .entry(&edge.file)
+                .or_default()
+                .entry((edge.span.start, edge.span.end))
+                .or_default()
+                .push(target);
+            if deleted_files.contains(target) || selected_files.contains(target) {
+                importers.insert(&edge.file);
+            }
+        } else if selected.contains(edge.target.as_str()) {
+            binding_edges.entry(&edge.file).or_default().push(edge.span);
+            importers.insert(&edge.file);
+        }
+    }
+
+    let mut files: BTreeSet<&str> = deleted_files.clone();
+    for (file, keys) in &symbols_by_file {
+        if keys.iter().any(|key| selected.contains(key)) {
+            files.insert(file);
+        }
+    }
+    files.extend(whole.iter().copied());
+    files.extend(importers);
+
+    let mut results = Vec::new();
+    for file in files {
+        let path = safe_path(root, file)?;
+        let record = record_for(file);
+        if deleted_files.contains(file) {
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                // A missing file was already removed by an earlier step.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(ShrikeError::Analysis(format!(
+                        "could not read {file} for whole-file deletion: {error}"
+                    )));
+                }
+            };
+            verify_bytes(file, &bytes, record)?;
+            let lines = record
+                .filter(|record| record.lines > 0)
+                .map_or_else(|| line_count(&bytes), |record| record.lines);
+            results.push(FileEdits {
+                file: file.to_string(),
+                delete: true,
+                edits: Vec::new(),
+                lines_removed: lines,
+                source_bytes: bytes.len(),
+                edited_bytes: 0,
+            });
+            continue;
+        }
+        if whole.contains(file) {
+            // An explicit whole-file request that is not eligible (public API,
+            // generated, unparsed, or live) is never partially stripped.
+            continue;
+        }
+        let Some((source, summary)) = read_summary(file, &path)? else {
+            continue;
+        };
+        verify_source(file, &source, record)?;
+        let edits = plan_file(
+            file,
+            &source,
+            &summary,
+            &selected,
+            symbols_by_file.get(file).map(Vec::as_slice).unwrap_or(&[]),
+            FileEdges {
+                deleted_files: &deleted_files,
+                targets: import_targets.get(file),
+                binding: binding_edges.get(file).map(Vec::as_slice).unwrap_or(&[]),
+            },
+        )?;
+        if edits.is_empty() {
+            continue;
+        }
+        let edited = apply(file, &source, &edits)?;
+        validate_parse(file, &edited)?;
+        results.push(FileEdits {
+            file: file.to_string(),
+            delete: false,
+            edits,
+            lines_removed: line_count(source.as_bytes())
+                .saturating_sub(line_count(edited.as_bytes())),
+            source_bytes: source.len(),
+            edited_bytes: edited.len(),
+        });
+    }
+    Ok(results)
+}
+
+fn module_file(key: &str) -> Option<&str> {
+    key.strip_suffix("#__module__")
+}
+
+fn safe_path(root: &Path, file: &str) -> ShrikeResult<std::path::PathBuf> {
+    let relative = Path::new(file);
+    let unsafe_path = file.is_empty()
+        || relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)));
+    if unsafe_path {
+        return Err(ShrikeError::Analysis(format!(
+            "refusing to edit a path outside the repository: {file}"
+        )));
+    }
+    Ok(root.join(relative))
+}
+
+fn verify_source(file: &str, source: &str, record: Option<&FileEntry>) -> ShrikeResult<()> {
+    if let Some(record) = record
+        && !record.content_hash.is_empty()
+        && shrike_core::content_hash(source) != record.content_hash
+    {
+        return Err(ShrikeError::Analysis(format!(
+            "{file} changed since analysis; refusing stale deletion edits"
+        )));
+    }
+    Ok(())
+}
+
+fn verify_bytes(file: &str, bytes: &[u8], record: Option<&FileEntry>) -> ShrikeResult<()> {
+    if let Some(record) = record
+        && !record.content_hash.is_empty()
+        && shrike_core::hash_bytes(bytes) != record.content_hash
+    {
+        return Err(ShrikeError::Analysis(format!(
+            "{file} changed since analysis; refusing stale deletion edits"
+        )));
+    }
+    Ok(())
+}
+
+fn read_summary(file: &str, path: &Path) -> ShrikeResult<Option<(String, FileSummary)>> {
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(ShrikeError::Analysis(format!(
+                "could not read {file} for deletion edits: {error}"
+            )));
+        }
+    };
+    let summary = shrike_syntax::parse_source(file, &source);
+    Ok(Some((source, summary)))
+}
+
+struct FileEdges<'a> {
+    deleted_files: &'a BTreeSet<&'a str>,
+    targets: Option<&'a BTreeMap<(u32, u32), Vec<&'a str>>>,
+    binding: &'a [EditSpan],
+}
+
+fn plan_file(
+    file: &str,
+    source: &str,
+    summary: &FileSummary,
+    selected: &BTreeSet<&str>,
+    file_symbols: &[&str],
+    edges: FileEdges<'_>,
+) -> ShrikeResult<Vec<TextEdit>> {
+    let FileEdges {
+        deleted_files,
+        targets,
+        binding,
+    } = edges;
+    let selected_in_file: BTreeSet<&str> = file_symbols
+        .iter()
+        .copied()
+        .filter(|key| selected.contains(key))
+        .collect();
+    let no_imports = binding.is_empty() && targets.is_none_or(|targets| targets.is_empty());
+    if selected_in_file.is_empty() && no_imports {
+        return Ok(Vec::new());
+    }
+    if summary.parse_status != ParseStatus::Ok {
+        return Err(ShrikeError::Analysis(format!(
+            "{file} did not parse; refusing to edit it: {}",
+            summary.parse_message.as_deref().unwrap_or("parse failed")
+        )));
+    }
+
+    let mut planner = Planner {
+        file,
+        source,
+        selected,
+        deleted_files,
+        edits: Vec::new(),
+        covered: BTreeSet::new(),
+    };
+    planner.declarations(&summary.declarations)?;
+    planner.local_exports(&summary.local_exports)?;
+    planner.re_exports(&summary.re_exports)?;
+    planner.export_alls(&summary.export_alls)?;
+    planner.imports(&summary.imports, targets, binding)?;
+    planner.require_coverage(&selected_in_file)?;
+
+    let mut edits = planner.edits;
+    edits.sort_by(|left, right| {
+        left.start_byte
+            .cmp(&right.start_byte)
+            .then_with(|| left.end_byte.cmp(&right.end_byte))
+    });
+    edits.dedup();
+    for edit in &edits {
+        if edit.start_byte >= edit.end_byte {
+            return Err(ShrikeError::Analysis(format!(
+                "{file}: empty edit at byte {}",
+                edit.start_byte
+            )));
+        }
+        if source.get(edit.start_byte..edit.end_byte).is_none() {
+            return Err(ShrikeError::Analysis(format!(
+                "{file}: edit {}..{} is not a UTF-8 byte range",
+                edit.start_byte, edit.end_byte
+            )));
+        }
+    }
+    for pair in edits.windows(2) {
+        if pair[1].start_byte < pair[0].end_byte {
+            return Err(ShrikeError::Analysis(format!(
+                "{file}: overlapping edits {}..{} and {}..{}",
+                pair[0].start_byte, pair[0].end_byte, pair[1].start_byte, pair[1].end_byte
+            )));
+        }
+    }
+    Ok(edits)
+}
+
+struct Planner<'a> {
+    file: &'a str,
+    source: &'a str,
+    selected: &'a BTreeSet<&'a str>,
+    deleted_files: &'a BTreeSet<&'a str>,
+    edits: Vec<TextEdit>,
+    covered: BTreeSet<String>,
+}
+
+impl Planner<'_> {
+    fn declarations(&mut self, declarations: &[DeclarationRecord]) -> ShrikeResult<()> {
+        for declaration in declarations {
+            let keys = self.declaration_keys(declaration);
+            let selected_count = keys
+                .iter()
+                .filter(|key| self.selected.contains(key.as_str()))
+                .count();
+            if selected_count == 0 {
+                continue;
+            }
+            if selected_count == keys.len() {
+                self.statement(declaration.span);
+                self.covered.extend(keys);
+                continue;
+            }
+            if declaration.declarators.is_empty() {
+                return Err(self.partial(declaration.span));
+            }
+            for declarator in &declaration.declarators {
+                let declarator_keys: Vec<String> = declarator
+                    .names
+                    .iter()
+                    .map(|name| format!("{}#{name}", self.file))
+                    .collect();
+                let selected_in_declarator = declarator_keys
+                    .iter()
+                    .filter(|key| self.selected.contains(key.as_str()))
+                    .count();
+                if selected_in_declarator == 0 {
+                    continue;
+                }
+                if selected_in_declarator != declarator_keys.len() {
+                    return Err(self.partial(declarator.span));
+                }
+                self.covered.extend(declarator_keys);
+                let (start, end) = list_item_edit(self.source, span_bytes(declarator.span));
+                self.edits.push(TextEdit::remove(start, end));
+            }
+        }
+        Ok(())
+    }
+
+    fn local_exports(&mut self, records: &[LocalExportRecord]) -> ShrikeResult<()> {
+        let mut groups: BTreeMap<(u32, u32), Vec<&LocalExportRecord>> = BTreeMap::new();
+        for record in records {
+            let exported = format!("{}#{}", self.file, record.exported);
+            let local = format!("{}#{}", self.file, record.local);
+            let mut selected = false;
+            if self.selected.contains(exported.as_str()) {
+                self.covered.insert(exported);
+                selected = true;
+            }
+            if self.selected.contains(local.as_str()) {
+                self.covered.insert(local);
+                selected = true;
+            }
+            if selected {
+                groups
+                    .entry((record.statement_span.start, record.statement_span.end))
+                    .or_default()
+                    .push(record);
+            }
+        }
+        for ((start, end), group) in groups {
+            let same_statement = records
+                .iter()
+                .filter(|record| {
+                    record.statement_span.start == start && record.statement_span.end == end
+                })
+                .count();
+            if group.len() == same_statement {
+                self.statement(group[0].statement_span);
+                continue;
+            }
+            for record in group {
+                let (start, end) = list_item_edit(self.source, span_bytes(record.span));
+                self.edits.push(TextEdit::remove(start, end));
+            }
+        }
+        Ok(())
+    }
+
+    fn re_exports(&mut self, records: &[ReExportRecord]) -> ShrikeResult<()> {
+        let mut groups: BTreeMap<(u32, u32), Vec<&ReExportRecord>> = BTreeMap::new();
+        for record in records {
+            let key = format!("{}#{}", self.file, record.exported);
+            if self.selected.contains(key.as_str()) {
+                groups
+                    .entry((record.statement_span.start, record.statement_span.end))
+                    .or_default()
+                    .push(record);
+                self.covered.insert(key);
+            }
+        }
+        for ((start, end), group) in groups {
+            let same_statement = records
+                .iter()
+                .filter(|record| {
+                    record.statement_span.start == start && record.statement_span.end == end
+                })
+                .count();
+            if group.len() == same_statement {
+                self.statement(group[0].statement_span);
+                continue;
+            }
+            for record in group {
+                let (start, end) = list_item_edit(self.source, span_bytes(record.span));
+                self.edits.push(TextEdit::remove(start, end));
+            }
+        }
+        Ok(())
+    }
+
+    fn export_alls(&mut self, records: &[ExportAllRecord]) -> ShrikeResult<()> {
+        for record in records {
+            let Some(exported) = &record.exported else {
+                // A bare `export *` has no symbol of its own; the statements
+                // disappear with the file or when the source module is gone.
+                continue;
+            };
+            let key = format!("{}#{}", self.file, exported);
+            if self.selected.contains(key.as_str()) {
+                self.statement(record.span);
+                self.covered.insert(key);
+            }
+        }
+        Ok(())
+    }
+
+    fn imports(
+        &mut self,
+        imports: &[ImportRecord],
+        targets: Option<&BTreeMap<(u32, u32), Vec<&str>>>,
+        edges: &[EditSpan],
+    ) -> ShrikeResult<()> {
+        for import in imports {
+            if import.bindings.is_empty() {
+                continue;
+            }
+            let target_files = targets
+                .and_then(|targets| targets.get(&(import.span.start, import.span.end)))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let deleted: Vec<&ImportBinding> = import
+                .bindings
+                .iter()
+                .filter(|binding| {
+                    if target_files.is_empty() {
+                        // A synthetic snapshot without module edges can still
+                        // identify bindings through the per-specifier edges the
+                        // graph records for ambiguous platform targets.
+                        return edges.iter().any(|edge| {
+                            overlaps(
+                                edge.start as usize,
+                                edge.end as usize,
+                                binding.span.start as usize,
+                                binding.span.end as usize,
+                            )
+                        });
+                    }
+                    if target_files
+                        .iter()
+                        .all(|target| self.deleted_files.contains(target))
+                    {
+                        return true;
+                    }
+                    if binding.kind == BindingKind::Namespace {
+                        // A namespace still exposes the live exports of a
+                        // retained module.
+                        return false;
+                    }
+                    // A neutral import can resolve to several platform
+                    // variants. Remove the specifier only when every variant
+                    // of that name is deleted; one dead variant must not strip
+                    // the import that keeps a live sibling variant reachable.
+                    target_files.iter().all(|target| {
+                        self.selected
+                            .contains(format!("{target}#{}", binding.imported).as_str())
+                    })
+                })
+                .collect();
+            if deleted.is_empty() {
+                continue;
+            }
+            if deleted.len() == import.bindings.len() {
+                self.statement(import.span);
+                continue;
+            }
+            let named: Vec<&ImportBinding> = import
+                .bindings
+                .iter()
+                .filter(|binding| binding.kind == BindingKind::Named)
+                .collect();
+            let deleted_named = named
+                .iter()
+                .filter(|binding| {
+                    deleted
+                        .iter()
+                        .any(|candidate| candidate.span == binding.span)
+                })
+                .count();
+            if !named.is_empty() && deleted_named == named.len() {
+                // Every named specifier is gone, but a default binding remains.
+                // Remove `, { ... }` so the import stays valid.
+                let (start, end) = self.named_clause(import, &named)?;
+                self.edits.push(TextEdit::remove(start, end));
+                continue;
+            }
+            for binding in deleted {
+                let (start, end) = list_item_edit(self.source, span_bytes(binding.span));
+                self.edits.push(TextEdit::remove(start, end));
+            }
+        }
+        Ok(())
+    }
+
+    fn named_clause(
+        &self,
+        import: &ImportRecord,
+        named: &[&ImportBinding],
+    ) -> ShrikeResult<(usize, usize)> {
+        let first = named
+            .iter()
+            .map(|binding| binding.span.start as usize)
+            .min()
+            .unwrap_or_default();
+        let last = named
+            .iter()
+            .map(|binding| binding.span.end as usize)
+            .max()
+            .unwrap_or_default();
+        let bytes = self.source.as_bytes();
+        let mut open = first;
+        while open > import.span.start as usize && bytes[open] != b'{' {
+            open -= 1;
+        }
+        let mut close = last;
+        while close < import.span.end as usize && bytes[close] != b'}' {
+            close += 1;
+        }
+        if bytes.get(open) != Some(&b'{') || bytes.get(close) != Some(&b'}') {
+            return Err(ShrikeError::Analysis(format!(
+                "{}: could not locate the named import clause",
+                self.file
+            )));
+        }
+        let mut start = open;
+        let mut cursor = open;
+        while cursor > import.span.start as usize && is_space(bytes[cursor - 1]) {
+            cursor -= 1;
+        }
+        if cursor > import.span.start as usize && bytes[cursor - 1] == b',' {
+            start = cursor - 1;
+        }
+        Ok((start, close + 1))
+    }
+
+    fn statement(&mut self, span: Span) {
+        let (start, end) = statement_edit(self.source, span);
+        self.edits.push(TextEdit::remove(start, end));
+    }
+
+    fn declaration_keys(&self, declaration: &DeclarationRecord) -> Vec<String> {
+        if declaration.default {
+            return vec![format!("{}#default", self.file)];
+        }
+        declaration
+            .names
+            .iter()
+            .map(|name| format!("{}#{}", self.file, name))
+            .collect()
+    }
+
+    fn require_coverage(&self, selected: &BTreeSet<&str>) -> ShrikeResult<()> {
+        let missing: Vec<&&str> = selected
+            .iter()
+            .filter(|key| !self.covered.contains(**key))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let names: Vec<&str> = missing.iter().map(|key| **key).collect();
+        Err(ShrikeError::Analysis(format!(
+            "{}: no byte-exact edit was found for {}",
+            self.file,
+            names.join(", ")
+        )))
+    }
+
+    fn partial(&self, span: Span) -> ShrikeError {
+        ShrikeError::Analysis(format!(
+            "{}: only part of the declaration at byte {} is selected; refusing a partial removal",
+            self.file, span.start
+        ))
+    }
+}
+
+fn span_bytes(value: Span) -> (usize, usize) {
+    (value.start as usize, value.end as usize)
+}
+
+fn overlaps(left_start: usize, left_end: usize, right_start: usize, right_end: usize) -> bool {
+    left_start < right_end && right_start < left_end
+}
+
+fn is_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
+}
+
+fn line_start(source: &str, offset: usize) -> usize {
+    source.as_bytes()[..offset.min(source.len())]
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |index| index + 1)
+}
+
+fn line_end(source: &str, offset: usize) -> usize {
+    let bytes = source.as_bytes();
+    let offset = offset.min(bytes.len());
+    bytes[offset..]
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map_or(bytes.len(), |index| offset + index)
+}
+
+fn line_end_with_newline(source: &str, offset: usize) -> usize {
+    let end = line_end(source, offset);
+    if end < source.len() { end + 1 } else { end }
+}
+
+fn line_is_blank(source: &str, start: usize) -> bool {
+    source[start..line_end(source, start)].trim().is_empty()
+}
+
+/// The start of the line immediately above `offset`, where `offset` begins a
+/// line. Returns `None` at the start of the file.
+fn previous_line_start(source: &str, offset: usize) -> Option<usize> {
+    if offset == 0 {
+        return None;
+    }
+    Some(line_start(source, offset - 1))
+}
+
+/// Attach the comment block immediately above a declaration, never a comment
+/// separated by a blank line and never a trailing comment on code.
+fn leading_comment_start(source: &str, start: usize) -> usize {
+    let mut include = line_start(source, start);
+    while let Some(previous_start) = previous_line_start(source, include) {
+        let previous_end = include - 1;
+        let line = source[previous_start..previous_end].trim();
+        if line.is_empty() {
+            break;
+        }
+        if line.starts_with("//") {
+            include = previous_start;
+            continue;
+        }
+        if !line.ends_with("*/") || !(line.starts_with("/*") || line.starts_with('*')) {
+            break;
+        }
+        let mut block_start = previous_start;
+        let mut opened = source[block_start..previous_end]
+            .trim_start()
+            .starts_with("/*");
+        while !opened {
+            let Some(up) = previous_line_start(source, block_start) else {
+                break;
+            };
+            if !source[up..block_start - 1].trim_start().starts_with('*') {
+                break;
+            }
+            block_start = up;
+            opened = source[block_start..previous_end]
+                .trim_start()
+                .starts_with("/*");
+        }
+        if !opened {
+            break;
+        }
+        include = block_start;
+    }
+    include
+}
+
+/// Remove a complete statement and its attached trivia.
+fn statement_edit(source: &str, span: Span) -> (usize, usize) {
+    let (start, end) = span_bytes(span);
+    let bytes = source.as_bytes();
+    let own_line = bytes[line_start(source, start)..start]
+        .iter()
+        .all(|byte| is_space(*byte));
+    let mut edit_start = if own_line {
+        leading_comment_start(source, start)
+    } else {
+        start
+    };
+    let mut edit_end = end;
+    while edit_end < bytes.len() && matches!(bytes[edit_end], b' ' | b'\t' | b'\r') {
+        edit_end += 1;
+    }
+    if edit_end < bytes.len() && bytes[edit_end] == b';' {
+        edit_end += 1;
+        while edit_end < bytes.len() && matches!(bytes[edit_end], b' ' | b'\t' | b'\r') {
+            edit_end += 1;
+        }
+    }
+    let tail = &source[edit_end..line_end(source, edit_end)];
+    if tail.trim().is_empty() || tail.trim_start().starts_with("//") {
+        edit_end = line_end_with_newline(source, edit_end);
+    }
+    // A declaration between two blank lines owns one of them. Pull in the
+    // preceding blank line so removing the last declaration leaves a single
+    // trailing newline and removing a middle declaration keeps one separator.
+    if own_line {
+        let before_blank = previous_line_start(source, edit_start)
+            .is_some_and(|previous| line_is_blank(source, previous));
+        let after_blank = edit_end >= source.len() || line_is_blank(source, edit_end);
+        if before_blank
+            && after_blank
+            && let Some(previous) = previous_line_start(source, edit_start)
+        {
+            edit_start = previous;
+        }
+    }
+    (edit_start, edit_end)
+}
+
+/// Remove one item from a comma-separated list and one adjacent separator.
+fn list_item_edit(source: &str, (start, end): (usize, usize)) -> (usize, usize) {
+    let bytes = source.as_bytes();
+    let mut cursor = start;
+    while cursor > 0 && is_space(bytes[cursor - 1]) {
+        cursor -= 1;
+    }
+    if cursor > 0 && bytes[cursor - 1] == b',' {
+        return (cursor - 1, end);
+    }
+    let mut cursor = end;
+    while cursor < bytes.len() && is_space(bytes[cursor]) {
+        cursor += 1;
+    }
+    if cursor < bytes.len() && bytes[cursor] == b',' {
+        let mut edit_end = cursor + 1;
+        while edit_end < bytes.len() && matches!(bytes[edit_end], b' ' | b'\t' | b'\r') {
+            edit_end += 1;
+        }
+        if edit_end < bytes.len() && bytes[edit_end] == b'\n' {
+            edit_end += 1;
+            while edit_end < bytes.len() && matches!(bytes[edit_end], b' ' | b'\t') {
+                edit_end += 1;
+            }
+        }
+        return (start, edit_end);
+    }
+    (start, end)
+}
+
+fn apply(file: &str, source: &str, edits: &[TextEdit]) -> ShrikeResult<String> {
+    let mut output = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for edit in edits {
+        let start = edit.start_byte;
+        let end = edit.end_byte;
+        if start < cursor {
+            return Err(ShrikeError::Analysis(format!(
+                "{file}: overlapping edit at byte {start}"
+            )));
+        }
+        let Some(prefix) = source.get(cursor..start) else {
+            return Err(ShrikeError::Analysis(format!(
+                "{file}: edit starts inside a UTF-8 sequence"
+            )));
+        };
+        output.push_str(prefix);
+        output.push_str(&edit.replacement);
+        cursor = end;
+    }
+    let Some(tail) = source.get(cursor..) else {
+        return Err(ShrikeError::Analysis(format!(
+            "{file}: edit ends inside a UTF-8 sequence"
+        )));
+    };
+    output.push_str(tail);
+    Ok(output)
+}
+
+fn validate_parse(file: &str, after: &str) -> ShrikeResult<()> {
+    let parsed = shrike_syntax::parse_source(file, after);
+    if parsed.parse_status == ParseStatus::Ok {
+        return Ok(());
+    }
+    Err(ShrikeError::Analysis(format!(
+        "{file}: edits would break the parse: {}",
+        parsed.parse_message.as_deref().unwrap_or("parse failed")
+    )))
+}
+
+fn line_count(bytes: &[u8]) -> u32 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let newlines = bytes.iter().filter(|byte| **byte == b'\n').count();
+    let lines = newlines + usize::from(!bytes.ends_with(b"\n"));
+    u32::try_from(lines).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use shrike_core::Span;
+    use tempfile::tempdir;
+
+    use super::{
+        EdgeEntry, EditSpan, FileEntry, Snapshot, SymbolEntry, compute, line_count, validate_parse,
+    };
+
+    fn file_record(path: &str, source: &str) -> FileEntry {
+        FileEntry {
+            path: path.to_string(),
+            parse_status: "ok".to_string(),
+            generated: false,
+            public_api: false,
+            lines: line_count(source.as_bytes()),
+            content_hash: shrike_core::content_hash(source),
+        }
+    }
+
+    fn symbol(file: &str, name: &str) -> SymbolEntry {
+        SymbolEntry {
+            key: format!("{file}#{name}"),
+            file: file.to_string(),
+        }
+    }
+
+    fn import_edge(file: &str, target: &str, span: Span) -> EdgeEntry {
+        EdgeEntry {
+            kind: "import".to_string(),
+            file: file.to_string(),
+            target: target.to_string(),
+            span: EditSpan {
+                start: span.start,
+                end: span.end,
+            },
+        }
+    }
+
+    fn apply_all(root: &std::path::Path, edits: &[super::FileEdits]) -> Vec<(String, String)> {
+        edits
+            .iter()
+            .filter(|edit| !edit.delete)
+            .map(|edit| {
+                let source = fs::read_to_string(root.join(&edit.file)).expect("source");
+                let mut output = String::new();
+                let mut cursor = 0;
+                for change in &edit.edits {
+                    output.push_str(&source[cursor..change.start_byte]);
+                    output.push_str(&change.replacement);
+                    cursor = change.end_byte;
+                }
+                output.push_str(&source[cursor..]);
+                (edit.file.clone(), output)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_declarator_from_a_multi_declarator_statement_preserves_the_sibling() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const live = 1, dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "live"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        let edits = compute(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]).expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "export const live = 1;\n"
+        );
+    }
+
+    #[test]
+    fn the_first_declarator_of_a_statement_keeps_its_live_sibling() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const dead = 1, live = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "dead"), symbol("a.ts", "live")],
+            ..Snapshot::default()
+        };
+        let edits = compute(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]).expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "export const live = 2;\n"
+        );
+    }
+
+    #[test]
+    fn removing_every_declarator_removes_the_statement() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const dead = 1, other = 2;\nexport const live = 3;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![
+                symbol("a.ts", "dead"),
+                symbol("a.ts", "other"),
+                symbol("a.ts", "live"),
+            ],
+            ..Snapshot::default()
+        };
+        let edits = compute(
+            temp.path(),
+            &snapshot,
+            &["a.ts#dead".to_string(), "a.ts#other".to_string()],
+            &[],
+        )
+        .expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "export const live = 3;\n"
+        );
+    }
+
+    #[test]
+    fn an_aliased_export_all_is_removed_with_its_symbol() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export * as ns from \"./impl\";\nexport const live = 1;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let summary = shrike_syntax::parse_source("a.ts", source);
+        assert_eq!(summary.export_alls.len(), 1);
+        assert_eq!(summary.export_alls[0].exported.as_deref(), Some("ns"));
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "ns"), symbol("a.ts", "live")],
+            live: vec!["a.ts#__module__".to_string()],
+            ..Snapshot::default()
+        };
+        let edits = compute(temp.path(), &snapshot, &["a.ts#ns".to_string()], &[]).expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "export const live = 1;\n"
+        );
+    }
+
+    #[test]
+    fn a_plain_import_is_cleaned_through_its_module_edge() {
+        let temp = tempdir().expect("tempdir");
+        let source = "import { live, dead } from \"./impl\";\nexport const value = live;\n";
+        let target = "export const live = 1;\nexport const dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        fs::write(temp.path().join("impl.ts"), target).expect("write target");
+        let summary = shrike_syntax::parse_source("a.ts", source);
+        let import_span = summary.imports[0].span;
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source), file_record("impl.ts", target)],
+            symbols: vec![
+                symbol("impl.ts", "__module__"),
+                symbol("impl.ts", "live"),
+                symbol("impl.ts", "dead"),
+            ],
+            edges: vec![EdgeEntry {
+                kind: "import".to_string(),
+                file: "a.ts".to_string(),
+                target: "impl.ts#__module__".to_string(),
+                span: EditSpan {
+                    start: import_span.start,
+                    end: import_span.end,
+                },
+            }],
+            live: vec![
+                "a.ts#__module__".to_string(),
+                "impl.ts#__module__".to_string(),
+            ],
+        };
+        let edits =
+            compute(temp.path(), &snapshot, &["impl.ts#dead".to_string()], &[]).expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "import { live } from \"./impl\";\nexport const value = live;\n"
+        );
+    }
+
+    #[test]
+    fn removing_a_default_import_keeps_the_named_clause() {
+        let temp = tempdir().expect("tempdir");
+        let source = "import impl, { live } from \"./impl\";\nexport const value = live;\n";
+        let target = "export default function impl() { return 1; }\nexport const live = 1;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        fs::write(temp.path().join("impl.ts"), target).expect("write target");
+        let summary = shrike_syntax::parse_source("a.ts", source);
+        let import_span = summary.imports[0].span;
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source), file_record("impl.ts", target)],
+            symbols: vec![
+                symbol("impl.ts", "__module__"),
+                symbol("impl.ts", "default"),
+                symbol("impl.ts", "live"),
+            ],
+            edges: vec![EdgeEntry {
+                kind: "import".to_string(),
+                file: "a.ts".to_string(),
+                target: "impl.ts#__module__".to_string(),
+                span: EditSpan {
+                    start: import_span.start,
+                    end: import_span.end,
+                },
+            }],
+            live: vec![
+                "a.ts#__module__".to_string(),
+                "impl.ts#__module__".to_string(),
+            ],
+        };
+        let edits = compute(
+            temp.path(),
+            &snapshot,
+            &["impl.ts#default".to_string()],
+            &[],
+        )
+        .expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "import { live } from \"./impl\";\nexport const value = live;\n"
+        );
+    }
+
+    #[test]
+    fn an_import_of_a_wholly_deleted_module_is_removed() {
+        let temp = tempdir().expect("tempdir");
+        let consumer = "import { dead } from \"./impl\";\nexport const value = 1;\n";
+        let target = "export const dead = 1;\n";
+        fs::write(temp.path().join("a.ts"), consumer).expect("write consumer");
+        fs::write(temp.path().join("impl.ts"), target).expect("write target");
+        let summary = shrike_syntax::parse_source("a.ts", consumer);
+        let import_span = summary.imports[0].span;
+        let snapshot = Snapshot {
+            files: vec![
+                file_record("a.ts", consumer),
+                file_record("impl.ts", target),
+            ],
+            symbols: vec![symbol("impl.ts", "__module__"), symbol("impl.ts", "dead")],
+            edges: vec![EdgeEntry {
+                kind: "import".to_string(),
+                file: "a.ts".to_string(),
+                target: "impl.ts#__module__".to_string(),
+                span: EditSpan {
+                    start: import_span.start,
+                    end: import_span.end,
+                },
+            }],
+            live: vec!["a.ts#__module__".to_string()],
+        };
+        let edits = compute(
+            temp.path(),
+            &snapshot,
+            &["impl.ts#__module__".to_string(), "impl.ts#dead".to_string()],
+            &[],
+        )
+        .expect("plan");
+        let consumer = edits
+            .iter()
+            .find(|edit| edit.file == "a.ts")
+            .expect("consumer");
+        assert_eq!(edits.iter().filter(|edit| edit.delete).count(), 1);
+        assert_eq!(consumer.edited_bytes, "export const value = 1;\n".len());
+    }
+
+    #[test]
+    fn one_dead_platform_variant_does_not_strip_the_live_import() {
+        let temp = tempdir().expect("tempdir");
+        let source = "import { Button } from \"./Button\";\nexport const value = Button;\n";
+        let live = "export const Button = 1;\n";
+        let dead = "export const Button = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        fs::write(temp.path().join("Button.tsx"), live).expect("write live");
+        fs::write(temp.path().join("Button.ios.tsx"), dead).expect("write dead");
+        let summary = shrike_syntax::parse_source("a.ts", source);
+        let import_span = summary.imports[0].span;
+        let span = EditSpan {
+            start: import_span.start,
+            end: import_span.end,
+        };
+        let snapshot = Snapshot {
+            files: vec![
+                file_record("a.ts", source),
+                file_record("Button.tsx", live),
+                file_record("Button.ios.tsx", dead),
+            ],
+            symbols: vec![
+                symbol("Button.tsx", "__module__"),
+                symbol("Button.tsx", "Button"),
+                symbol("Button.ios.tsx", "__module__"),
+                symbol("Button.ios.tsx", "Button"),
+            ],
+            edges: vec![
+                EdgeEntry {
+                    kind: "import".to_string(),
+                    file: "a.ts".to_string(),
+                    target: "Button.tsx#__module__".to_string(),
+                    span,
+                },
+                EdgeEntry {
+                    kind: "import".to_string(),
+                    file: "a.ts".to_string(),
+                    target: "Button.ios.tsx#__module__".to_string(),
+                    span,
+                },
+                EdgeEntry {
+                    kind: "import".to_string(),
+                    file: "a.ts".to_string(),
+                    target: "Button.ios.tsx#Button".to_string(),
+                    span,
+                },
+            ],
+            live: vec![
+                "a.ts#__module__".to_string(),
+                "Button.tsx#__module__".to_string(),
+                "Button.ios.tsx#__module__".to_string(),
+            ],
+        };
+        let edits = compute(
+            temp.path(),
+            &snapshot,
+            &["Button.ios.tsx#Button".to_string()],
+            &[],
+        )
+        .expect("plan");
+        assert!(!edits.iter().any(|edit| edit.file == "a.ts"));
+    }
+
+    #[test]
+    fn a_namespace_import_survives_a_partial_module_deletion() {
+        let temp = tempdir().expect("tempdir");
+        let source = "import * as impl from \"./impl\";\nexport const value = impl.live;\n";
+        let target = "export const live = 1;\nexport const dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        fs::write(temp.path().join("impl.ts"), target).expect("write target");
+        let summary = shrike_syntax::parse_source("a.ts", source);
+        let import_span = summary.imports[0].span;
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source), file_record("impl.ts", target)],
+            symbols: vec![
+                symbol("impl.ts", "__module__"),
+                symbol("impl.ts", "live"),
+                symbol("impl.ts", "dead"),
+            ],
+            edges: vec![EdgeEntry {
+                kind: "import".to_string(),
+                file: "a.ts".to_string(),
+                target: "impl.ts#__module__".to_string(),
+                span: EditSpan {
+                    start: import_span.start,
+                    end: import_span.end,
+                },
+            }],
+            live: vec![
+                "a.ts#__module__".to_string(),
+                "impl.ts#__module__".to_string(),
+            ],
+        };
+        let edits =
+            compute(temp.path(), &snapshot, &["impl.ts#dead".to_string()], &[]).expect("plan");
+        assert!(!edits.iter().any(|edit| edit.file == "a.ts"));
+    }
+
+    #[test]
+    fn a_multiline_import_loses_only_the_dead_specifier() {
+        let temp = tempdir().expect("tempdir");
+        let source = "import {\n  live,\n  dead,\n} from \"./impl\";\nexport const value = live;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            edges: vec![import_edge("a.ts", "impl.ts#dead", Span::new(19, 23, 3, 3))],
+            live: vec!["a.ts#__module__".to_string()],
+            ..Snapshot::default()
+        };
+        let edits =
+            compute(temp.path(), &snapshot, &["impl.ts#dead".to_string()], &[]).expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "import {\n  live,\n} from \"./impl\";\nexport const value = live;\n"
+        );
+    }
+
+    #[test]
+    fn a_multibyte_comment_does_not_shift_a_declaration_edit() {
+        let temp = tempdir().expect("tempdir");
+        let source = "// — loading helpers\nconst dead = 1;\nconst live = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "dead"), symbol("a.ts", "live")],
+            ..Snapshot::default()
+        };
+        let edits = compute(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]).expect("plan");
+        assert_eq!(apply_all(temp.path(), &edits)[0].1, "const live = 2;\n");
+    }
+
+    #[test]
+    fn an_unsafe_path_is_refused() {
+        let temp = tempdir().expect("tempdir");
+        let snapshot = Snapshot::default();
+        let error = compute(temp.path(), &snapshot, &[], &["../outside.ts".to_string()])
+            .expect_err("outside path");
+        assert!(error.to_string().contains("outside the repository"));
+    }
+
+    #[test]
+    fn a_whole_file_removal_is_marked_delete() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const dead = 1;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "__module__"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        let edits = compute(
+            temp.path(),
+            &snapshot,
+            &["a.ts#__module__".to_string()],
+            &[],
+        )
+        .expect("plan");
+        assert_eq!(edits.len(), 1);
+        assert!(edits[0].delete);
+        assert_eq!(edits[0].lines_removed, 1);
+    }
+
+    #[test]
+    fn a_partial_destructured_declarator_fails_closed() {
+        let temp = tempdir().expect("tempdir");
+        let source = "const { dead, live } = source;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "dead"), symbol("a.ts", "live")],
+            ..Snapshot::default()
+        };
+        let error =
+            compute(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]).expect_err("partial");
+        assert!(error.to_string().contains("partial"));
+    }
+
+    #[test]
+    fn an_edit_that_breaks_the_parse_is_refused() {
+        let error = validate_parse("a.ts", "export const live = ;\n").expect_err("parse");
+        assert!(error.to_string().contains("break the parse"));
+    }
+
+    #[test]
+    fn duplicate_and_adjacent_edits_are_deduplicated_and_accepted() {
+        let temp = tempdir().expect("tempdir");
+        let source = "const a = 1;\nconst b = 2;\nconst live = 3;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![
+                symbol("a.ts", "a"),
+                symbol("a.ts", "b"),
+                symbol("a.ts", "live"),
+            ],
+            ..Snapshot::default()
+        };
+        let edits = compute(
+            temp.path(),
+            &snapshot,
+            &["a.ts#a".to_string(), "a.ts#b".to_string()],
+            &[],
+        )
+        .expect("plan");
+        assert_eq!(apply_all(temp.path(), &edits)[0].1, "const live = 3;\n");
+        assert_eq!(edits[0].lines_removed, 2);
+    }
+
+    #[test]
+    fn a_local_export_specifier_is_removed_with_its_declaration() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const live = 1;\nconst dead = 2;\nexport { dead };\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "live"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        let edits = compute(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]).expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "export const live = 1;\n"
+        );
+    }
+
+    #[test]
+    fn an_aliased_re_export_removes_the_whole_specifier() {
+        let temp = tempdir().expect("tempdir");
+        let source =
+            "export { live, dead as deadAlias } from \"./impl\";\nexport const keep = 1;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "deadAlias"), symbol("a.ts", "keep")],
+            ..Snapshot::default()
+        };
+        let edits =
+            compute(temp.path(), &snapshot, &["a.ts#deadAlias".to_string()], &[]).expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "export { live } from \"./impl\";\nexport const keep = 1;\n"
+        );
+    }
+
+    #[test]
+    fn removing_every_named_import_keeps_a_live_default() {
+        let temp = tempdir().expect("tempdir");
+        let source = "import impl, { dead } from \"./impl\";\nexport const value = impl;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            edges: vec![import_edge(
+                "a.ts",
+                "impl.ts#dead",
+                Span::new(15, 19, 1, 15),
+            )],
+            live: vec!["a.ts#__module__".to_string()],
+            ..Snapshot::default()
+        };
+        let edits =
+            compute(temp.path(), &snapshot, &["impl.ts#dead".to_string()], &[]).expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "import impl from \"./impl\";\nexport const value = impl;\n"
+        );
+    }
+
+    #[test]
+    fn deleting_a_declaration_between_blank_lines_keeps_one_separator() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const a = 1;\n\nexport const dead = () => {\n  return 2;\n};\n\nexport const b = 3;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![
+                symbol("a.ts", "a"),
+                symbol("a.ts", "dead"),
+                symbol("a.ts", "b"),
+            ],
+            ..Snapshot::default()
+        };
+        let edits = compute(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]).expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "export const a = 1;\n\nexport const b = 3;\n"
+        );
+        assert_eq!(edits[0].lines_removed, 4);
+    }
+
+    #[test]
+    fn deleting_the_last_declaration_leaves_one_trailing_newline() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const a = 1;\n\nexport const dead = () => {\n  return 2;\n};\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "a"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        let edits = compute(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]).expect("plan");
+        assert_eq!(apply_all(temp.path(), &edits)[0].1, "export const a = 1;\n");
+    }
+
+    #[test]
+    fn a_source_that_changed_since_analysis_is_refused() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const dead = 1;\nexport const live = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "dead"), symbol("a.ts", "live")],
+            ..Snapshot::default()
+        };
+        fs::write(
+            temp.path().join("a.ts"),
+            "export const dead = 9;\nexport const live = 2;\n",
+        )
+        .expect("write changed source");
+        let error = compute(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[])
+            .expect_err("stale source");
+        assert!(error.to_string().contains("changed since analysis"));
+    }
+
+    #[test]
+    fn a_doc_comment_is_removed_with_its_declaration() {
+        let temp = tempdir().expect("tempdir");
+        let source = "/** The dead helper. */\nexport function dead() {\n  return 1;\n}\nexport function live() {}\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "dead"), symbol("a.ts", "live")],
+            ..Snapshot::default()
+        };
+        let edits = compute(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]).expect("plan");
+        assert_eq!(
+            apply_all(temp.path(), &edits)[0].1,
+            "export function live() {}\n"
+        );
+    }
+}

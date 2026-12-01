@@ -9,8 +9,8 @@ use shrike_syntax::ParseStatus;
 use crate::analyze::{Analyzed, analyze_payload};
 use crate::payloads::{
     AnalyzePayload, ArchPayload, BuildPayload, CleanupPayload, DeltaPayload, DupesPayload,
-    FlagsPayload, GuardPayload, HealthPayload, ManifestsPayload, PlanPayload, ProofPayload,
-    SecurityPayload, SourcesPayload, StylePayload,
+    EditsPayload, FlagsPayload, GuardPayload, HealthPayload, ManifestsPayload, PlanPayload,
+    ProofPayload, SecurityPayload, SourcesPayload, StylePayload,
 };
 
 /// A command result that can be serialized straight into the response.
@@ -354,6 +354,16 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
             let plan = shrike_plan::build_plan(&payload.snapshot, &payload.delta, &payload.config);
             Ok(DispatchResult::Json(serde_json::to_value(plan)?))
         }
+        "edits" => {
+            let payload: EditsPayload = parse(&request.payload)?;
+            let files = crate::edits::compute(
+                Path::new(&payload.root),
+                &payload.snapshot,
+                &payload.symbols,
+                &payload.whole_files,
+            )?;
+            Ok(DispatchResult::Json(json!({ "files": files })))
+        }
         "proof" => {
             let payload: ProofPayload = parse(&request.payload)?;
             let witness = payload
@@ -513,6 +523,7 @@ mod command_contract_tests {
         "guard",
         "sources",
         "manifests",
+        "edits",
         "shutdown",
     ];
 
