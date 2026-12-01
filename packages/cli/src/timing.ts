@@ -8,3 +8,10 @@ export function logTiming(name: string, start: number): void {
     console.error(`shrike cli: ${name}=${Math.round(performance.now() - start)}ms`);
   }
 }
+
+/** Record a discrete contract decision (for example which scan path ran). */
+export function logPhase(name: string, value: string): void {
+  if (timingEnabled()) {
+    console.error(`shrike cli: ${name}=${value}`);
+  }
+}

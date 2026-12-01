@@ -225,6 +225,51 @@ export interface ScanResult {
   snapshot: GraphSnapshot;
   candidates: ScanCandidate[];
   diagnostics?: Diagnostic[];
+  /** Hex byte length of `dependencyInput`, fixed to 16 digits. */
+  dependencyInputBytes?: string;
+}
+
+/** A workspace manifest discovered by the engine, relative to the root. */
+export interface PackageJson {
+  name?: string;
+  scripts?: Record<string, string>;
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+  bin?: string | Record<string, string>;
+  bundleDependencies?: string[] | boolean;
+  bundledDependencies?: string[] | boolean;
+}
+
+export interface PackageManifest {
+  directory: string;
+  json: PackageJson;
+}
+
+/**
+ * The engine's compact dependency projection. It travels in the scan response
+ * envelope so the host can answer a scan without decoding the full snapshot.
+ * The byte length of its JSON is declared in `dependencyInputBytes`.
+ */
+export interface DependencyInput {
+  files: string[];
+  generatedFiles: string[];
+  unparsedFiles: string[];
+  unknowns: { file: string; package?: string | null }[];
+  modules: {
+    path: string;
+    specifiers: string[];
+    external?: string[];
+    typeRefs?: string[];
+  }[];
+  entries: { symbol: string; framework: string }[];
+  moduleKeys: string[];
+  liveModules: string[];
+  packages?: PackageManifest[];
+  diagnostics: Diagnostic[];
+  candidateCount: number;
+  unusedFileCount: number;
 }
 
 export type CleanupKind =

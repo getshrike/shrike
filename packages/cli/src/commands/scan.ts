@@ -5,93 +5,98 @@ import { ExitCode } from "../errors.ts";
 import { formatCount, writeHuman, writeJson, writeRawJson } from "../output.ts";
 import {
   analyzeDependencies, loadPackageManifests, type DependencyReport,
-  type PackageManifest, type SnapshotLike,
+  type SnapshotLike,
 } from "../dependencies.ts";
-import { logTiming } from "../timing.ts";
+import { logPhase, logTiming } from "../timing.ts";
 import { summarizeDiagnostics, type DiagnosticSummary } from "../diagnostics.ts";
-import type { ScanResult, Snapshot } from "../cli-types.ts";
-import type { CleanupProjection } from "@shrike/protocol";
+import type { ScanResult } from "../cli-types.ts";
+import type { CleanupProjection, DependencyInput } from "@shrike/protocol";
 import { watchRepository } from "../watch.ts";
-
-/**
- * The engine's compact dependency projection.
- *
- * Dependency analysis needs module specifiers, entry frameworks, and module
- * liveness. It does not need the full snapshot: edges, witnesses, proofs, and
- * every symbol record stay in the already-serialized result. Sending the
- * projection separately lets the CLI answer a scan without decoding tens of
- * megabytes of JSON.
- */
-interface DependencyInput {
-  files: string[];
-  generatedFiles: string[];
-  unparsedFiles: string[];
-  unknowns: { file: string; package?: string | null }[];
-  modules: {
-    path: string;
-    specifiers: string[];
-    external?: string[];
-    typeRefs?: string[];
-  }[];
-  entries: { symbol: string; framework: string }[];
-  moduleKeys: string[];
-  liveModules: string[];
-  packages?: PackageManifest[];
-  diagnostics: NonNullable<Snapshot["diagnostics"]>;
-  candidateCount: number;
-  unusedFileCount: number;
-}
 
 interface FastScan {
   resultPrefix: Buffer;
+  resultTail: Buffer;
   dependencies: DependencyReport;
   diagnosticsSummary: DiagnosticSummary;
   candidateCount: number;
   unusedFileCount: number;
 }
 
-const DEPENDENCY_MARKER = Buffer.from(',"dependencyInput":');
-const ENVELOPE_SUFFIX = Buffer.from('},"error":null}');
+/** Declared envelope fields of the scan response contract. */
+const LENGTH_FIELD = Buffer.from(',"dependencyInputBytes":"');
+const PROJECTION_FIELD = Buffer.from(',"dependencyInput":');
+const ERROR_FIELD = Buffer.from(',"error":null}');
+const HEX_DIGITS = 16;
+/** The length field is the last envelope field; only a bounded suffix is read. */
+const LENGTH_SEARCH_BYTES = 128;
+
+function isDependencyInput(value: unknown): value is DependencyInput {
+  if (typeof value !== "object" || value === null) return false;
+  const input = value as DependencyInput;
+  return Array.isArray(input.files) && Array.isArray(input.generatedFiles)
+    && Array.isArray(input.unparsedFiles) && Array.isArray(input.unknowns)
+    && Array.isArray(input.modules) && Array.isArray(input.entries)
+    && Array.isArray(input.moduleKeys) && Array.isArray(input.liveModules)
+    && Array.isArray(input.diagnostics)
+    && (input.packages === undefined || Array.isArray(input.packages))
+    && typeof input.candidateCount === "number"
+    && typeof input.unusedFileCount === "number";
+}
 
 /**
- * Split a raw scan response into its serialized result and its compact
- * dependency projection. Returns null for responses from older engines or test
- * doubles, which fall back to the full decode path.
+ * Split a raw scan response into result slices and the compact dependency
+ * projection. The declared `dependencyInputBytes` field gives the exact byte
+ * length, so the host reads only a bounded suffix instead of searching a
+ * tens-of-megabytes buffer for a text marker.
  *
- * The response stays a Buffer: the snapshot is tens of megabytes and is copied
- * straight to stdout without decoding or re-encoding it.
+ * Returns null for older engines or test doubles without the declared field;
+ * those fall back to a full decode. Both slices stay Buffer views: no part of
+ * the snapshot is decoded or re-encoded.
  */
-function splitScanResponse(line: Buffer, id: string): {
+export function splitScanResponse(line: Buffer, id: string): {
   resultPrefix: Buffer;
+  resultTail: Buffer;
   input: DependencyInput;
+  path: "length-prefixed";
 } | null {
   const prefix = Buffer.from(`{"protocolVersion":"1.0","id":${JSON.stringify(id)},"ok":true,"result":`);
   if (line.length < prefix.length || !line.subarray(0, prefix.length).equals(prefix)) return null;
-  const marker = line.lastIndexOf(DEPENDENCY_MARKER);
-  if (marker < prefix.length) return null;
-  const resultEnd = line.lastIndexOf(ENVELOPE_SUFFIX);
-  if (resultEnd <= marker) return null;
-  let input: DependencyInput;
+
+  const tailStart = Math.max(prefix.length, line.length - LENGTH_SEARCH_BYTES);
+  const suffixStart = tailStart + line.subarray(tailStart).lastIndexOf(LENGTH_FIELD);
+  if (suffixStart < tailStart) return null;
+  const hexStart = suffixStart + LENGTH_FIELD.length;
+  const hex = line.subarray(hexStart, hexStart + HEX_DIGITS).toString("ascii");
+  if (!/^[0-9a-f]{16}$/.test(hex) || line[hexStart + HEX_DIGITS] !== 0x22) return null;
+
+  const projectionEnd = suffixStart;
+  const length = Number.parseInt(hex, 16);
+  const projectionStart = projectionEnd - length;
+  if (projectionStart < prefix.length + PROJECTION_FIELD.length) return null;
+  if (
+    !line.subarray(projectionStart - PROJECTION_FIELD.length, projectionStart)
+      .equals(PROJECTION_FIELD)
+  ) return null;
+
+  const errorAt = tailStart + line.subarray(tailStart).lastIndexOf(ERROR_FIELD);
+  if (errorAt < tailStart) return null;
+  const resultEnd = errorAt - 1;
+  if (line[resultEnd] !== 0x7d || resultEnd < projectionEnd) return null;
+
+  let input: unknown;
   try {
-    input = JSON.parse(
-      line.subarray(marker + DEPENDENCY_MARKER.length, resultEnd).toString("utf8"),
-    ) as DependencyInput;
+    input = JSON.parse(line.subarray(projectionStart, projectionEnd).toString("utf8"));
   } catch {
     return null;
   }
-  if (
-    typeof input !== "object" || input === null ||
-    !Array.isArray(input.files) || !Array.isArray(input.generatedFiles) ||
-    !Array.isArray(input.unparsedFiles) || !Array.isArray(input.unknowns) ||
-    !Array.isArray(input.modules) ||
-    !Array.isArray(input.entries) || !Array.isArray(input.moduleKeys) ||
-    !Array.isArray(input.liveModules) || !Array.isArray(input.diagnostics) ||
-    (input.packages !== undefined && !Array.isArray(input.packages)) ||
-    typeof input.candidateCount !== "number" || typeof input.unusedFileCount !== "number"
-  ) {
-    return null;
-  }
-  return { resultPrefix: line.subarray(prefix.length, marker), input };
+  if (!isDependencyInput(input)) return null;
+
+  return {
+    resultPrefix: line.subarray(prefix.length, projectionStart - PROJECTION_FIELD.length),
+    resultTail: line.subarray(projectionEnd, resultEnd),
+    input,
+    path: "length-prefixed",
+  };
 }
 
 function projectionSnapshot(input: DependencyInput): SnapshotLike {
@@ -120,6 +125,7 @@ function fastScan(
   const split = splitScanResponse(line, id);
   if (!split) return null;
   const started = performance.now();
+  logPhase("scan-projection", split.path);
   const dependencies = analyzeDependencies(
     root,
     projectionSnapshot(split.input),
@@ -129,6 +135,7 @@ function fastScan(
   logTiming("dependencies", started);
   return {
     resultPrefix: split.resultPrefix,
+    resultTail: split.resultTail,
     dependencies,
     diagnosticsSummary: summarizeDiagnostics(split.input.diagnostics),
     candidateCount: split.input.candidateCount,
@@ -247,6 +254,7 @@ async function scanOnce(
       const outputStarted = performance.now();
       writeRawJson([
         fast.resultPrefix,
+        fast.resultTail,
         `,"dependencies":${JSON.stringify(fast.dependencies)}`,
         `,"diagnosticsSummary":${JSON.stringify(fast.diagnosticsSummary)}}\n`,
       ]);

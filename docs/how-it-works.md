@@ -178,7 +178,15 @@ base snapshot from the commit's tree in the Git object database, so a branch
 comparison does not add a second checkout. Only a shallow or promisor clone
 that lacks the objects materializes a temporary worktree, prints that fallback
 on stderr, and continues; base suppression comments and guard comparisons read
-the same commit tree through the `sources` command. The delta is then:
+the same commit tree through the `sources` command.
+
+For a `scan`, the engine writes the already-serialized snapshot bytes verbatim
+and adds a compact `dependencyInput` projection with a declared
+`dependencyInputBytes` field (a fixed-width hex byte length). The host reads
+that field from a bounded response suffix and splices the snapshot without
+decoding or re-encoding it; a response without the field falls back to a full
+decode. Both shapes are declared in `schemas/protocol.schema.json`. The delta
+is then:
 
 ```text
 assert comparable(base, head)

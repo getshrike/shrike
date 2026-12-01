@@ -2,6 +2,9 @@ import { existsSync, readFileSync, readdirSync, readlinkSync, type Dirent } from
 import { join } from "node:path";
 import { requestEngine } from "./engine.ts";
 import { compareText } from "./report/format.ts";
+import type { PackageJson, PackageManifest } from "@shrike/protocol";
+
+export type { PackageJson, PackageManifest };
 
 /**
  * Dependency hygiene findings.
@@ -116,24 +119,6 @@ export interface DependencyReport {
     transitive: number;
     unusedByKind: Record<DependencyKind, number>;
   };
-}
-
-export interface PackageJson {
-  name?: string;
-  scripts?: Record<string, string>;
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-  optionalDependencies?: Record<string, string>;
-  peerDependencies?: Record<string, string>;
-  bin?: string | Record<string, string>;
-  bundleDependencies?: string[] | boolean;
-  bundledDependencies?: string[] | boolean;
-}
-
-/** One workspace manifest discovered by the engine, relative to the root. */
-export interface PackageManifest {
-  directory: string;
-  json: PackageJson;
 }
 
 /**
