@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import * as ts from "typescript";
+
+import { lineColToUtf16, utf8ByteOffsetToLineCol, utf8ByteOffsetToUtf16 } from "@shrike/protocol";
 
 /**
  * Optional type-aware confirmation.
@@ -10,6 +14,11 @@ import * as ts from "typescript";
  * The checker can confirm or refute a syntactic candidate, but it never creates
  * one. A missing package, a compiler error, a timeout, or a program over the
  * configured cap produces `unknown`, never `confirmed-dead`.
+ *
+ * Confirmation is semantic: the oracle asks TypeScript for the symbol at a
+ * declaration and follows its references. Text matching (`node.text === name`)
+ * is deliberately not used because it treats a shadowed local or an unrelated
+ * same-named property in another module as a live reference.
  */
 
 /** Code-point comparison. Never use locale collation in analysis output. */
@@ -24,6 +33,8 @@ export interface TypeAwareCandidateInput {
   candidate: string;
   file: string;
   name: string;
+  /** UTF-8 byte offset of the declaration, when the host has a span. */
+  byteOffset?: number;
 }
 
 export interface TypeAwareRecord {
@@ -45,13 +56,45 @@ export interface TypeAwareReport {
   };
 }
 
-export const TYPE_AWARE_VERSION = "1";
+export const TYPE_AWARE_VERSION = "2";
+
+export type TypeAwareBackend = "auto" | "language-service" | "lsp";
 
 export interface TypeAwareOptions {
   tsconfig?: string | null;
   timeoutMs?: number;
   maxProgramFiles?: number;
   cacheDir?: string | null;
+  /** Force a backend; `auto` uses the native LSP when explicitly configured. */
+  backend?: TypeAwareBackend;
+  /** Native TypeScript 7 binary used by the `tsc --lsp --stdio` backend. */
+  nativeTsc?: string | null;
+}
+
+export interface SymbolQuery {
+  file: string;
+  name: string;
+  byteOffset?: number;
+}
+
+export interface MemberQuery extends SymbolQuery {}
+
+export interface ReferenceLocation {
+  file: string;
+  start: number;
+  end: number;
+  declaration: boolean;
+  /** True when every syntactic path to the reference is type-only. */
+  typeOnly?: boolean;
+}
+
+/** The semantic operations `@shrike/type-aware` needs from a compiler. */
+export interface SemanticOracle {
+  findExternalReferences(query: SymbolQuery): Promise<ReferenceLocation[]>;
+  isMemberStructurallyRequired(query: MemberQuery): Promise<boolean>;
+  /** Why a member cannot be removed, or `null` when it is not structurally required. */
+  memberRequirement(query: MemberQuery): Promise<"override" | "interface-contract" | null>;
+  dispose(): Promise<void>;
 }
 
 function programHash(
@@ -59,22 +102,30 @@ function programHash(
   root: string,
   tsconfig: string,
   rootNames: string[],
+  compilerVersion: string,
 ): string {
   // The same repository in two checkout directories must produce the same
   // hash: normalize every path relative to the root before hashing.
   const normalize = (path: string): string => relative(root, path).split(sep).join("/");
   const digest = createHash("sha256")
-    .update(`${graphHash}\0${TYPE_AWARE_VERSION}\0${ts.version}\0`)
+    .update(`${graphHash}\0${TYPE_AWARE_VERSION}\0${compilerVersion}\0`)
     .update(`${normalize(tsconfig)}\0${rootNames.map(normalize).sort().join("\0")}`)
     .digest("hex");
   return `sha256:${digest}`;
+}
+
+interface LoadedProgram {
+  program: ts.Program;
+  tsconfigPath: string;
+  rootNames: string[];
+  error?: string;
 }
 
 function loadProgram(
   root: string,
   snapshotFiles: string[],
   options: TypeAwareOptions,
-): { program: ts.Program; tsconfigPath: string; rootNames: string[]; error?: string } {
+): LoadedProgram {
   const tsconfigPath = resolve(root, options.tsconfig ?? "tsconfig.json");
   let rootNames = snapshotFiles.map((file) => resolve(root, file));
   let compilerOptions: ts.CompilerOptions = {
@@ -105,7 +156,7 @@ function loadProgram(
     rootNames = parsed.fileNames;
   }
   const program = ts.createProgram({ rootNames, options: compilerOptions });
-  return { program, tsconfigPath, rootNames };
+  return { program, tsconfigPath, rootNames, error: undefined };
 }
 
 function hasCompilerError(program: ts.Program): boolean {
@@ -117,20 +168,7 @@ function hasCompilerError(program: ts.Program): boolean {
 }
 
 function isDeclarationFile(file: string): boolean {
-  return file.endsWith(".d.ts");
-}
-
-function declarationNode(node: ts.Node): boolean {
-  return ts.isFunctionDeclaration(node) ||
-    ts.isClassDeclaration(node) ||
-    ts.isInterfaceDeclaration(node) ||
-    ts.isTypeAliasDeclaration(node) ||
-    ts.isEnumDeclaration(node) ||
-    ts.isVariableDeclaration(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isPropertyDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node);
+  return /\.d\.[cm]?ts$/.test(file);
 }
 
 function hasOverride(node: ts.Node): boolean {
@@ -138,73 +176,452 @@ function hasOverride(node: ts.Node): boolean {
   return ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.OverrideKeyword) ?? false;
 }
 
-function interfaceMembers(program: ts.Program, name: string, file: string): boolean {
-  for (const source of program.getSourceFiles()) {
-    if (source.isDeclarationFile && source.fileName !== file) continue;
-    const visit = (node: ts.Node): boolean => {
-      if (ts.isInterfaceDeclaration(node)) {
-        for (const member of node.members) {
-          if (member.name && ts.isIdentifier(member.name) && member.name.text === name) return true;
-        }
-      }
-      if (ts.isClassDeclaration(node) && node.heritageClauses) {
-        for (const clause of node.heritageClauses) {
-          for (const type of clause.types) {
-            const symbol = type.expression.getText(source);
-            if (symbol === name) return true;
-          }
-        }
-      }
-      return ts.forEachChild(node, visit) ?? false;
-    };
-    if (visit(source)) return true;
+function isCandidateDeclaration(node: ts.Node): boolean {
+  return ts.isFunctionDeclaration(node) ||
+    ts.isClassDeclaration(node) ||
+    ts.isInterfaceDeclaration(node) ||
+    ts.isTypeAliasDeclaration(node) ||
+    ts.isEnumDeclaration(node) ||
+    ts.isEnumMember(node) ||
+    ts.isModuleDeclaration(node) ||
+    ts.isVariableDeclaration(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isPropertyDeclaration(node) ||
+    ts.isGetAccessorDeclaration(node) ||
+    ts.isSetAccessorDeclaration(node) ||
+    ts.isMethodSignature(node) ||
+    ts.isPropertySignature(node);
+}
+
+function declaredName(node: ts.Node): string | undefined {
+  if (!isCandidateDeclaration(node)) return undefined;
+  const name = (node as ts.NamedDeclaration).name;
+  if (name === undefined) return undefined;
+  return ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)
+    ? name.text
+    : undefined;
+}
+
+function declarationNodes(source: ts.SourceFile, name: string): ts.Node[] {
+  const nodes: ts.Node[] = [];
+  const visit = (node: ts.Node): void => {
+    if (declaredName(node) === name) nodes.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return nodes;
+}
+
+/** Smallest node whose range contains `position`. */
+function nodeAtPosition(source: ts.SourceFile, position: number): ts.Node {
+  let found: ts.Node = source;
+  const visit = (node: ts.Node): void => {
+    const start = node.getStart(source);
+    const end = node.getEnd();
+    if (position < start || position >= end) return;
+    found = node;
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+/** Find the declaration named `name` that contains `position`. */
+function declarationAt(
+  source: ts.SourceFile,
+  name: string,
+  position: number,
+): ts.Node | undefined {
+  for (let node: ts.Node | undefined = nodeAtPosition(source, position); node; node = node.parent) {
+    if (declaredName(node) === name) return node;
+  }
+  return undefined;
+}
+
+/** True when no runtime path reaches the identifier at `position`. */
+function isTypeOnlyReference(source: ts.SourceFile, position: number): boolean {
+  for (let node: ts.Node | undefined = nodeAtPosition(source, position); node; node = node.parent) {
+    if (
+      ts.isTypeReferenceNode(node) ||
+      ts.isTypeQueryNode(node) ||
+      ts.isImportTypeNode(node) ||
+      ts.isExpressionWithTypeArguments(node)
+    ) {
+      return true;
+    }
+    if (ts.isImportDeclaration(node)) return node.importClause?.isTypeOnly === true;
+    if (ts.isImportSpecifier(node)) {
+      const clause = node.parent?.parent;
+      return node.isTypeOnly || (clause !== undefined && ts.isImportClause(clause) && clause.isTypeOnly);
+    }
+    if (ts.isExportDeclaration(node)) return node.isTypeOnly;
+    if (ts.isExportSpecifier(node)) {
+      const declaration = node.parent?.parent;
+      return node.isTypeOnly ||
+        (declaration !== undefined && ts.isExportDeclaration(declaration) && declaration.isTypeOnly);
+    }
+    if (ts.isSourceFile(node)) break;
   }
   return false;
 }
 
-function referenced(
-  program: ts.Program,
-  file: string,
-  name: string,
-): { live: boolean; typeOnly: boolean; override: boolean; interfaceMember: boolean } {
-  let live = false;
-  let typeOnly = false;
-  let override = false;
-  for (const source of program.getSourceFiles()) {
-    if (source.isDeclarationFile && source.fileName !== file) continue;
-    const visit = (node: ts.Node): void => {
-      if (ts.isIdentifier(node) && node.text === name) {
-        const parent = node.parent;
-        const isDeclarationName =
-          (ts.isFunctionDeclaration(parent) && parent.name === node) ||
-          (ts.isClassDeclaration(parent) && parent.name === node) ||
-          (ts.isInterfaceDeclaration(parent) && parent.name === node) ||
-          (ts.isTypeAliasDeclaration(parent) && parent.name === node) ||
-          (ts.isEnumDeclaration(parent) && parent.name === node) ||
-          (ts.isVariableDeclaration(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-          (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isSetAccessorDeclaration(parent) && parent.name === node);
-        if (isDeclarationName) {
-          if (hasOverride(parent)) override = true;
-        } else if (parent && (ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent) || ts.isImportTypeNode(parent))) {
-          live = true;
-          typeOnly = true;
-        } else {
-          live = true;
+function declarationPosition(source: ts.SourceFile, node: ts.Node): number {
+  const name = (node as ts.NamedDeclaration).name;
+  return (name ?? node).getStart(source);
+}
+
+/**
+ * TypeScript 5/6 in-process Language Service backend.
+ *
+ * One service is created per command and reused for every candidate, so a
+ * batch of confirmations does not rebuild the program for each symbol.
+ */
+export class TsLanguageServiceBackend implements SemanticOracle {
+  private readonly service: ts.LanguageService;
+  private readonly root: string;
+  private readonly sources = new Map<string, ts.SourceFile>();
+
+  constructor(root: string, rootNames: string[], compilerOptions: ts.CompilerOptions) {
+    this.root = root;
+    const host: ts.LanguageServiceHost = {
+      getScriptFileNames: () => rootNames,
+      getScriptVersion: () => "0",
+      getScriptSnapshot: (fileName) => {
+        if (!existsSync(fileName)) return undefined;
+        return ts.ScriptSnapshot.fromString(readFileSync(fileName, "utf8"));
+      },
+      getCurrentDirectory: () => root,
+      getCompilationSettings: () => compilerOptions,
+      getDefaultLibFileName: (options) => ts.getDefaultLibFilePath(options),
+      fileExists: ts.sys.fileExists,
+      readFile: ts.sys.readFile,
+      readDirectory: ts.sys.readDirectory,
+      directoryExists: ts.sys.directoryExists,
+      getDirectories: ts.sys.getDirectories,
+      useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
+    };
+    this.service = ts.createLanguageService(host, ts.createDocumentRegistry());
+  }
+
+  private source(file: string): ts.SourceFile | undefined {
+    const absolute = resolve(this.root, file);
+    const cached = this.sources.get(absolute);
+    if (cached) return cached;
+    const program = this.service.getProgram();
+    const source = program?.getSourceFile(absolute);
+    if (source) this.sources.set(absolute, source);
+    return source;
+  }
+
+  private declarations(query: SymbolQuery): { source: ts.SourceFile; nodes: ts.Node[] } | undefined {
+    const source = this.source(query.file);
+    if (!source) return undefined;
+    const nodes = query.byteOffset === undefined
+      ? declarationNodes(source, query.name)
+      : [declarationAt(source, query.name, utf8ByteOffsetToUtf16(source.text, query.byteOffset))];
+    const resolved = nodes.filter((node): node is ts.Node => node !== undefined);
+    if (resolved.length === 0) return undefined;
+    return { source, nodes: resolved };
+  }
+
+  async findExternalReferences(query: SymbolQuery): Promise<ReferenceLocation[]> {
+    const found = this.declarations(query);
+    if (!found) throw new Error(`declaration-not-found: ${query.file}#${query.name}`);
+    const { source, nodes } = found;
+    const definitionStarts = new Set(
+      nodes.map((node) => `${source.fileName}:${declarationPosition(source, node)}`),
+    );
+    const references: ReferenceLocation[] = [];
+    const seen = new Set<string>();
+    for (const node of nodes) {
+      const entries = this.service.findReferences(source.fileName, declarationPosition(source, node)) ?? [];
+      for (const symbol of entries) {
+        for (const entry of symbol.references) {
+          const key = `${entry.fileName}:${entry.textSpan.start}:${entry.textSpan.length}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const declaration = entry.isDefinition === true ||
+            definitionStarts.has(`${entry.fileName}:${entry.textSpan.start}`);
+          const entrySource = this.service.getProgram()?.getSourceFile(entry.fileName);
+          references.push({
+            file: relative(this.root, entry.fileName).split(sep).join("/"),
+            start: entry.textSpan.start,
+            end: entry.textSpan.start + entry.textSpan.length,
+            declaration,
+            typeOnly: entrySource ? isTypeOnlyReference(entrySource, entry.textSpan.start) : false,
+          });
         }
       }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
+    }
+    references.sort((left, right) =>
+      compareText(left.file, right.file) || left.start - right.start || left.end - right.end);
+    return references;
   }
-  return {
-    live,
-    typeOnly,
-    override,
-    interfaceMember: interfaceMembers(program, name, file),
-  };
+
+  async isMemberStructurallyRequired(query: MemberQuery): Promise<boolean> {
+    return (await this.memberRequirement(query)) !== null;
+  }
+
+  async memberRequirement(query: MemberQuery): Promise<"override" | "interface-contract" | null> {
+    const found = this.declarations(query);
+    if (!found) throw new Error(`declaration-not-found: ${query.file}#${query.name}`);
+    const { source, nodes } = found;
+    for (const node of nodes) {
+      if (hasOverride(node)) return "override";
+      // `getImplementationAtPosition` answers for an interface member ("who
+      // implements this?"), but for a class member it returns the member
+      // itself, which would mark every method as live. Only interface
+      // contracts are meaningful here; class-to-interface references are
+      // already reported by `findReferences`.
+      if (!ts.isMethodSignature(node) && !ts.isPropertySignature(node)) continue;
+      const implementations = this.service.getImplementationAtPosition(
+        source.fileName,
+        declarationPosition(source, node),
+      ) ?? [];
+      if (implementations.length > 0) return "interface-contract";
+    }
+    return null;
+  }
+
+  async dispose(): Promise<void> {
+    this.service.dispose();
+    this.sources.clear();
+  }
+}
+
+interface JsonRpcResponse {
+  id: number;
+  result?: unknown;
+  error?: { code: number; message: string };
+}
+
+interface LspPosition {
+  line: number;
+  character: number;
+}
+
+interface LspLocation {
+  uri: string;
+  range: { start: LspPosition; end: LspPosition };
+}
+
+/**
+ * TypeScript 7 / `tsgo` backend over `tsc --lsp --stdio`.
+ *
+ * The native compiler does not expose the synchronous Language Service API, so
+ * Shrike speaks LSP. Requests are serialized with a monotonically increasing
+ * id and every response is bounded by the command timeout.
+ */
+export class TsNativeLspBackend implements SemanticOracle {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private nextId = 1;
+  private readonly pending = new Map<number, {
+    resolve: (value: unknown) => void;
+    reject: (error: Error) => void;
+    timer: NodeJS.Timeout;
+  }>();
+  private buffer = Buffer.alloc(0);
+  private readonly root: string;
+  private readonly binary: string;
+  private readonly timeoutMs: number;
+  private initialized = false;
+  private unreadable = false;
+
+  constructor(root: string, binary: string, timeoutMs: number) {
+    this.root = root;
+    this.binary = binary;
+    this.timeoutMs = timeoutMs;
+  }
+
+  async initialize(): Promise<void> {
+    if (this.initialized) return;
+    this.child = spawn(this.binary, ["--lsp", "--stdio"], {
+      cwd: this.root,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.child.stdout.on("data", (chunk: Buffer) => this.consume(chunk));
+    this.child.on("exit", (code) => {
+      this.unreadable = true;
+      for (const [id, pending] of this.pending) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error(`native TypeScript LSP exited with code ${code ?? "null"}`));
+        this.pending.delete(id);
+      }
+    });
+    const rootUri = pathToFileURL(this.root).href;
+    await this.request("initialize", {
+      processId: process.pid,
+      rootUri,
+      capabilities: {},
+    });
+    this.notify("initialized", {});
+    this.initialized = true;
+  }
+
+  private consume(chunk: Buffer): void {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    for (;;) {
+      const headerEnd = this.buffer.indexOf("\r\n\r\n");
+      if (headerEnd === -1) return;
+      const header = this.buffer.subarray(0, headerEnd).toString("ascii");
+      const lengthMatch = /Content-Length:\s*(\d+)/i.exec(header);
+      if (!lengthMatch?.[1]) {
+        this.buffer = this.buffer.subarray(headerEnd + 4);
+        continue;
+      }
+      const length = Number.parseInt(lengthMatch[1], 10);
+      const bodyStart = headerEnd + 4;
+      if (this.buffer.length < bodyStart + length) return;
+      const body = this.buffer.subarray(bodyStart, bodyStart + length).toString("utf8");
+      this.buffer = this.buffer.subarray(bodyStart + length);
+      let message: JsonRpcResponse;
+      try {
+        message = JSON.parse(body) as JsonRpcResponse;
+      } catch {
+        continue;
+      }
+      if (typeof message.id !== "number") continue;
+      const pending = this.pending.get(message.id);
+      if (!pending) continue;
+      clearTimeout(pending.timer);
+      this.pending.delete(message.id);
+      if (message.error) pending.reject(new Error(message.error.message));
+      else pending.resolve(message.result);
+    }
+  }
+
+  private frame(payload: Record<string, unknown>): void {
+    const child = this.child;
+    if (!child || this.unreadable) throw new Error("native TypeScript LSP is not running");
+    const body = JSON.stringify({ jsonrpc: "2.0", ...payload });
+    child.stdin.write(`Content-Length: ${Buffer.byteLength(body, "utf8")}\r\n\r\n${body}`);
+  }
+
+  private notify(method: string, params: Record<string, unknown>): void {
+    this.frame({ method, params });
+  }
+
+  private request(method: string, params: Record<string, unknown>): Promise<unknown> {
+    return new Promise((resolvePromise, reject) => {
+      const id = this.nextId;
+      this.nextId += 1;
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`native TypeScript LSP timed out on ${method}`));
+      }, this.timeoutMs);
+      timer.unref();
+      this.pending.set(id, { resolve: resolvePromise, reject, timer });
+      try {
+        this.frame({ id, method, params });
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  private uriFor(file: string): string {
+    return pathToFileURL(resolve(this.root, file)).href;
+  }
+
+  private async locations(method: string, query: SymbolQuery): Promise<LspLocation[]> {
+    await this.initialize();
+    // Without a declaration offset the LSP cannot anchor a semantic query;
+    // returning an empty list would be indistinguishable from "no references".
+    if (query.byteOffset === undefined) {
+      throw new Error(`declaration-offset-required: ${query.file}#${query.name}`);
+    }
+    const source = readFileSync(resolve(this.root, query.file), "utf8");
+    const position = utf8ByteOffsetToLineCol(source, query.byteOffset);
+    const result = await this.request(method, {
+      textDocument: { uri: this.uriFor(query.file) },
+      position,
+      context: { includeDeclaration: true },
+    });
+    if (Array.isArray(result)) return result as LspLocation[];
+    return [];
+  }
+
+  async findExternalReferences(query: SymbolQuery): Promise<ReferenceLocation[]> {
+    const locations = await this.locations("textDocument/references", query);
+    const references: ReferenceLocation[] = [];
+    for (const location of locations) {
+      let file: string;
+      try {
+        file = relative(this.root, fileURLToPath(location.uri)).split(sep).join("/");
+      } catch {
+        continue;
+      }
+      if (file.startsWith("..") || file.includes("node_modules/")) continue;
+      const source = readFileSync(resolve(this.root, file), "utf8");
+      const start = lineColToUtf16(source, location.range.start.line, location.range.start.character);
+      const end = lineColToUtf16(source, location.range.end.line, location.range.end.character);
+      const declaration = file === query.file && start === this.declarationOffset(query);
+      references.push({ file, start, end, declaration });
+    }
+    references.sort((left, right) =>
+      compareText(left.file, right.file) || left.start - right.start || left.end - right.end);
+    return references;
+  }
+
+  private declarationOffset(query: SymbolQuery): number | undefined {
+    if (query.byteOffset === undefined) return undefined;
+    const source = readFileSync(resolve(this.root, query.file), "utf8");
+    return utf8ByteOffsetToUtf16(source, query.byteOffset);
+  }
+
+  async isMemberStructurallyRequired(_query: MemberQuery): Promise<boolean> {
+    // `textDocument/implementation` from a class member returns the member
+    // itself, which would make every method look live. Explicit interface and
+    // override references already appear in `textDocument/references`.
+    return false;
+  }
+
+  async memberRequirement(_query: MemberQuery): Promise<"override" | "interface-contract" | null> {
+    return null;
+  }
+
+  async dispose(): Promise<void> {
+    const child = this.child;
+    this.child = null;
+    if (!child) return;
+    try {
+      if (this.initialized && !this.unreadable) await this.request("shutdown", {});
+      this.notify("exit", {});
+    } catch {
+      // The process may have exited already.
+    }
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("native TypeScript LSP disposed"));
+    }
+    this.pending.clear();
+    child.stdin.end();
+    if (child.exitCode === null && child.signalCode === null) {
+      const timer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+      }, 1_000);
+      timer.unref();
+    }
+  }
+}
+
+function detectNativeTsc(options: TypeAwareOptions): string | null {
+  if (options.backend === "language-service") return null;
+  const configured = options.nativeTsc ?? process.env.SHRIKE_TSC ?? null;
+  if (options.backend === "lsp") return configured ?? "tsc";
+  return configured;
+}
+
+function versionOf(tsc: string): string {
+  try {
+    const result = spawnSync(tsc, ["--version"], { encoding: "utf8", timeout: 10_000 });
+    const version = result.stdout.trim().split(/\s+/).at(-1);
+    return version && /^\d+\.\d+/.test(version) ? version : "unknown";
+  } catch {
+    return "unknown";
+  }
 }
 
 /** Narrow a cached JSON value before trusting it as a type-aware report. */
@@ -224,23 +641,17 @@ function isTypeAwareReport(value: unknown): value is TypeAwareReport {
     typeof report.summary?.unknown === "number";
 }
 
-/** Confirm or refute candidates with the TypeScript checker. Pure per input. */
-export function analyzeTypeAware(
-  root: string,
-  snapshot: { graphHash: string; files: Array<{ path: string }> },
+function emptyReport(
+  graphHash: string,
+  tsVersion: string,
+  hash: string,
   candidates: TypeAwareCandidateInput[],
-  options: TypeAwareOptions = {},
+  reason: string,
 ): TypeAwareReport {
-  const started = Date.now();
-  const timeoutMs = options.timeoutMs ?? 60_000;
-  const maxProgramFiles = options.maxProgramFiles ?? 5_000;
-  const loaded = loadProgram(root, snapshot.files.map((file) => file.path), options);
-  const { program, tsconfigPath, rootNames, error } = loaded;
-  const hash = programHash(snapshot.graphHash, root, tsconfigPath, rootNames);
-  const unknown = (reason: string): TypeAwareReport => ({
+  return {
     schemaVersion: "1.0",
-    graphHash: snapshot.graphHash,
-    tsVersion: ts.version,
+    graphHash,
+    tsVersion,
     programHash: hash,
     candidates: candidates
       .map((candidate) => ({ candidate: candidate.candidate, status: "unknown" as const, reason }))
@@ -250,13 +661,34 @@ export function analyzeTypeAware(
       confirmedLive: 0,
       unknown: candidates.length,
     },
-  });
-  if (error) return unknown(`compiler-error: ${error}`);
+  };
+}
+
+/** Confirm or refute candidates with the TypeScript checker. Pure per input. */
+export async function analyzeTypeAware(
+  root: string,
+  snapshot: { graphHash: string; files: Array<{ path: string }> },
+  candidates: TypeAwareCandidateInput[],
+  options: TypeAwareOptions = {},
+): Promise<TypeAwareReport> {
+  const started = Date.now();
+  const timeoutMs = options.timeoutMs ?? 60_000;
+  const maxProgramFiles = options.maxProgramFiles ?? 5_000;
+  const nativeTsc = detectNativeTsc(options);
+  const native = nativeTsc !== null;
+  const loaded = native ? null : loadProgram(root, snapshot.files.map((file) => file.path), options);
+  const tsconfigPath = loaded?.tsconfigPath ?? resolve(root, options.tsconfig ?? "tsconfig.json");
+  const rootNames = loaded?.rootNames ?? snapshot.files.map((file) => resolve(root, file.path));
+  const tsVersion = native ? versionOf(nativeTsc) : ts.version;
+  const hash = programHash(snapshot.graphHash, root, tsconfigPath, rootNames, tsVersion);
+  if (loaded?.error) return emptyReport(snapshot.graphHash, tsVersion, hash, candidates, `compiler-error: ${loaded.error}`);
   if (rootNames.length > maxProgramFiles) {
-    return unknown(`program-too-large: ${rootNames.length} files exceeds ${maxProgramFiles}`);
+    return emptyReport(snapshot.graphHash, tsVersion, hash, candidates, `program-too-large: ${rootNames.length} files exceeds ${maxProgramFiles}`);
   }
-  if (Date.now() - started > timeoutMs) return unknown("timeout");
-  if (hasCompilerError(program)) return unknown("compiler-error");
+  if (Date.now() - started > timeoutMs) return emptyReport(snapshot.graphHash, tsVersion, hash, candidates, "timeout");
+  if (loaded?.program && hasCompilerError(loaded.program)) {
+    return emptyReport(snapshot.graphHash, tsVersion, hash, candidates, "compiler-error");
+  }
 
   const cachePath = options.cacheDir
     ? join(root, options.cacheDir, "type-aware", `${hash.replace(/^sha256:/, "")}.json`)
@@ -270,35 +702,77 @@ export function analyzeTypeAware(
     }
   }
 
-  const records: TypeAwareRecord[] = [];
-  for (const candidate of candidates) {
-    if (!candidate.name || candidate.name === "__module__") {
-      records.push({ candidate: candidate.candidate, status: "unknown", reason: "module record" });
-      continue;
-    }
-    if (isDeclarationFile(candidate.file)) {
-      records.push({ candidate: candidate.candidate, status: "confirmed-live", reason: "declaration file" });
-      continue;
-    }
-    const result = referenced(program, resolve(root, candidate.file), candidate.name);
-    if (result.live || result.override || result.interfaceMember) {
-      const reason = result.interfaceMember
-        ? "interface contract"
-        : result.override
-          ? "override"
-          : result.typeOnly
-            ? "type-only reference"
-            : "reference in the program";
-      records.push({ candidate: candidate.candidate, status: "confirmed-live", reason });
-    } else {
-      records.push({ candidate: candidate.candidate, status: "confirmed-dead", reason: "no type reference" });
-    }
+  let oracle: SemanticOracle;
+  try {
+    oracle = native
+      ? new TsNativeLspBackend(root, nativeTsc, Math.min(timeoutMs, 15_000))
+      : new TsLanguageServiceBackend(root, rootNames, loaded?.program?.getCompilerOptions() ?? {});
+    if (oracle instanceof TsNativeLspBackend) await oracle.initialize();
+  } catch (error) {
+    return emptyReport(
+      snapshot.graphHash,
+      tsVersion,
+      hash,
+      candidates,
+      `oracle-error: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
+
+  const records: TypeAwareRecord[] = [];
+  try {
+    for (const candidate of candidates) {
+      if (!candidate.name || candidate.name === "__module__") {
+        records.push({ candidate: candidate.candidate, status: "unknown", reason: "module record" });
+        continue;
+      }
+      if (isDeclarationFile(candidate.file)) {
+        records.push({ candidate: candidate.candidate, status: "confirmed-live", reason: "declaration file" });
+        continue;
+      }
+      const query: SymbolQuery = {
+        file: candidate.file,
+        name: candidate.name,
+        ...(candidate.byteOffset === undefined ? {} : { byteOffset: candidate.byteOffset }),
+      };
+      try {
+        const references = await oracle.findExternalReferences(query);
+        const external = references.filter((reference) => !reference.declaration);
+        if (external.length > 0) {
+          const typeOnly = external.every((reference) => reference.typeOnly === true);
+          records.push({
+            candidate: candidate.candidate,
+            status: "confirmed-live",
+            reason: typeOnly ? "type-only reference" : "reference in the program",
+          });
+          continue;
+        }
+        const requirement = await oracle.memberRequirement(query);
+        if (requirement !== null) {
+          records.push({
+            candidate: candidate.candidate,
+            status: "confirmed-live",
+            reason: requirement === "override" ? "override" : "interface contract",
+          });
+          continue;
+        }
+        records.push({ candidate: candidate.candidate, status: "confirmed-dead", reason: "no type reference" });
+      } catch (error) {
+        records.push({
+          candidate: candidate.candidate,
+          status: "unknown",
+          reason: `oracle-error: ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+  } finally {
+    await oracle.dispose();
+  }
+
   records.sort((left, right) => compareText(left.candidate, right.candidate));
   const report: TypeAwareReport = {
     schemaVersion: "1.0",
     graphHash: snapshot.graphHash,
-    tsVersion: ts.version,
+    tsVersion,
     programHash: hash,
     candidates: records,
     summary: {

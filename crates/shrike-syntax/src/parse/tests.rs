@@ -44,6 +44,46 @@ export * from "./all";
 }
 
 #[test]
+fn variable_declarators_keep_exact_spans_distinct_from_the_statement() {
+    let source = "// prefix\nexport const a = 1, { b, c } = make(), d = 4;\n";
+    let parsed = summary(source, "src/a.ts");
+    let declaration = parsed
+        .declarations
+        .iter()
+        .find(|declaration| declaration.names == ["a", "b", "c", "d"])
+        .expect("variable declaration");
+    assert_eq!(declaration.declarators.len(), 3);
+    assert_eq!(declaration.declarators[0].names, ["a"]);
+    assert_eq!(declaration.declarators[1].names, ["b", "c"]);
+    assert_eq!(declaration.declarators[2].names, ["d"]);
+    let text = |span: shrike_core::Span| &source[span.start as usize..span.end as usize];
+    assert_eq!(text(declaration.declarators[0].span), "a = 1");
+    assert_eq!(text(declaration.declarators[1].span), "{ b, c } = make()");
+    assert_eq!(text(declaration.declarators[2].span), "d = 4");
+    assert_eq!(
+        text(declaration.span),
+        "export const a = 1, { b, c } = make(), d = 4;"
+    );
+    assert!(
+        declaration
+            .declarators
+            .iter()
+            .all(|declarator| declarator.span.start > declaration.span.start)
+    );
+}
+
+#[test]
+fn non_variable_declarations_have_no_declarator_spans() {
+    let parsed = summary("export function run() { return 1; }\n", "src/a.ts");
+    let declaration = parsed
+        .declarations
+        .iter()
+        .find(|declaration| declaration.name == "run")
+        .expect("function declaration");
+    assert!(declaration.declarators.is_empty());
+}
+
+#[test]
 fn captures_directives_and_server_actions() {
     let source = r#"
 "use client";

@@ -71,9 +71,11 @@ widens instead of guessing.
 Inventory normalizes paths to `/` separators and records content hashes. Parsing
 uses `oxc` and keeps only summaries: declarations, spans, imports/exports,
 directives, JSX uses, dynamic forms, component props, enum/class/namespace
-members. A parse failure is a diagnostic; **unparsed files never yield
-candidates**. Generated files and public API surfaces are recorded and excluded
-by policy.
+members. A variable symbol records both its statement span and its exact
+declarator span, so `export const a = 1, b = 2` can distinguish removing `a`
+from removing the whole statement. A parse failure is a diagnostic; **unparsed
+files never yield candidates**. Generated files and public API surfaces are
+recorded and excluded by policy.
 
 Resolution covers relative paths, tsconfig paths and aliases, workspace
 packages, `package.json` `exports`/`main`/`bin`, barrel chains, and platform
@@ -232,8 +234,11 @@ baseline → apply → check → compare → revert-or-keep
 1. **Baseline** — record HEAD, dirty state, commands, working directories,
    environment, exit codes, durations, failure signatures, and tool versions.
    Valid for one head commit and one check set.
-2. **Apply** — worktree mode by default (`git worktree add --detach`);
-   `--in-place` is explicit and refuses a dirty tree without `--allow-dirty`.
+2. **Apply** — worktree mode by default (`git worktree add`); the new worktree
+   links the main checkout's workspace `node_modules` installs so project
+   checks run with the same dependency tree, and refuses to run if a link is
+   missing. `--in-place` is explicit and refuses a dirty tree without
+   `--allow-dirty`.
    Each batch restores the tree and re-analyzes it before editing, so a file
    that contributes symbols to more than one batch is patched with current
    spans rather than the plan-time offsets. When every symbol of a file is
@@ -246,9 +251,12 @@ baseline → apply → check → compare → revert-or-keep
    local, full (+build) for CI/PR. Commands come from project scripts or
    `shrike.config.ts`; the verifier does not guess when config supplies one.
 4. **Compare** — against the baseline, not against zero: pass/pass → `pass`,
-   pass/fail → `improvement`, fail/same signature → `known-failure` (does not
-   block), fail/different signature → `new-failure` (blocks), timeout/pass →
-   `timeout` (blocks). A failure on rerun then pass is `flaky`.
+   pass/fail → `improvement`, fail/same signature → `known-failure` (recorded
+   but **not** verified: the batch is reverted unless
+   `--accept-baseline-failures` explicitly accepts the downgrade),
+   fail/different signature → `new-failure` (blocks), timeout/pass →
+   `timeout` (blocks). A skipped required check is `skipped` and is likewise
+   never reported as verified. A failure on rerun then pass is `flaky`.
 5. **Revert or keep** — required regressions revert the batch; a batch with
    more than one unit is bisected by half, the culprit isolated, and the
    remainder retried. If both halves pass but the full batch fails, it is an
@@ -267,7 +275,7 @@ and reverted, `4` could not run, `5` revert failed.
 
 A receipt records base/head commits and graph hashes, plan and batch hashes,
 symbols/files/lines/patches, each check with baseline status and reruns, the
-outcome (`verified`, `rejected`, `known-failure`, `flaky`, `error`,
+outcome (`verified`, `rejected`, `known-failure`, `skipped`, `flaky`, `error`,
 `revert-failed`, `interaction-failure`), rejected sets with failure signatures,
 build evidence status and hash, environment, and policy. The receipt ID derives
 from a SHA-256 hash of the canonical receipt, excluding `createdAt`, `id`, and
@@ -310,8 +318,9 @@ The receipt records `plannedLines`, `removedLines`, `retainedLines`,
 `addedLines`, `outOfScopeLines`, and the verdict. `requireRemovalAssertion`
 adds a generated after-state check that the removed declaration is absent.
 Coverage and type-aware evidence are optional: positive coverage blocks a
-candidate, absence is `unknown`, and a checker-confirmed live symbol blocks.
-The default analysis path loads neither package.
+candidate, absence is `unknown`, and a checker-confirmed live semantic
+reference blocks. A same-named identifier in another scope or module is not a
+reference. The default analysis path loads neither package.
 
 ## 11. Build-graph evidence
 

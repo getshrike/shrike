@@ -100,6 +100,7 @@ export type BatchOutcome =
   | "verified"
   | "rejected"
   | "known-failure"
+  | "skipped"
   | "flaky"
   | "error"
   | "revert-failed"

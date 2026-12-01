@@ -12,11 +12,11 @@ pub use parse::{parse_file, parse_source};
 pub use summary::{
     BindingKind, ClassBindingRecord, ClassMemberKind, ClassMemberRecord, ClassRecord,
     ComponentContractProp, ComponentContractRecord, ComponentPropRecord, DeadBranchRecord,
-    DeclarationKind, DeclarationRecord, DynamicKind, DynamicRecord, DynamicSpecifier,
-    EnumMemberRecord, EnumRecord, ExportAllRecord, ExportedConstValue, ExportedConstValueRecord,
-    FileSummary, ImportBinding, ImportKind, ImportRecord, InvalidServerExportRecord,
-    JsxNamespaceUseRecord, JsxUseRecord, LocalExportRecord, MemberAccess, MisplacedDirectiveRecord,
-    ModuleRefs, NamespaceMemberRecord, NamespaceMemberUseRecord, NamespaceRecord,
-    NextSegmentExportRecord, PageDataKeyRecord, PagesRouterInfo, ParseStatus, ReExportRecord,
-    TypeImportRecord, UnknownRecord, UnknownScope,
+    DeclarationKind, DeclarationRecord, DeclaratorRecord, DynamicKind, DynamicRecord,
+    DynamicSpecifier, EnumMemberRecord, EnumRecord, ExportAllRecord, ExportedConstValue,
+    ExportedConstValueRecord, FileSummary, ImportBinding, ImportKind, ImportRecord,
+    InvalidServerExportRecord, JsxNamespaceUseRecord, JsxUseRecord, LocalExportRecord,
+    MemberAccess, MisplacedDirectiveRecord, ModuleRefs, NamespaceMemberRecord,
+    NamespaceMemberUseRecord, NamespaceRecord, NextSegmentExportRecord, PageDataKeyRecord,
+    PagesRouterInfo, ParseStatus, ReExportRecord, TypeImportRecord, UnknownRecord, UnknownScope,
 };

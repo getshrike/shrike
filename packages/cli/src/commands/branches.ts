@@ -11,6 +11,7 @@ import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
 import { writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
+import { utf8ByteLength, utf8ByteOffsetToUtf16 } from "@shrike/protocol";
 import { detectRepositoryChecks, type PlannedSpan } from "@shrike/verifier";
 import type { Snapshot } from "../cli-types.ts";
 
@@ -57,15 +58,22 @@ export function deadBranchRemovals(
       const subject = `${file.path}#${record.branch}@${record.removalSpan.line}`;
       const span = record.removalSpan;
       const statement = record.span;
+      const bytes = utf8ByteLength(content);
       if (
-        span.start < 0 || span.end > content.length || span.end <= span.start ||
-        statement.start < 0 || statement.end > content.length || statement.end <= statement.start
+        !Number.isInteger(span.start) || !Number.isInteger(span.end)
+        || !Number.isInteger(statement.start) || !Number.isInteger(statement.end)
+        || span.start < 0 || span.end > bytes || span.end <= span.start ||
+        statement.start < 0 || statement.end > bytes || statement.end <= statement.start
       ) {
         skipped.push(subject);
         continue;
       }
-      const statementText = content.slice(statement.start, statement.end).trimStart();
-      const removalText = content.slice(span.start, span.end).trimStart();
+      const spanStart = utf8ByteOffsetToUtf16(content, span.start);
+      const spanEnd = utf8ByteOffsetToUtf16(content, span.end);
+      const statementStart = utf8ByteOffsetToUtf16(content, statement.start);
+      const statementEnd = utf8ByteOffsetToUtf16(content, statement.end);
+      const statementText = content.slice(statementStart, statementEnd).trimStart();
+      const removalText = content.slice(spanStart, spanEnd).trimStart();
       const expectedTest = record.branch === "then" ? "false" : "true";
       const valid = record.test === expectedTest &&
         (record.branch === "then"
@@ -80,10 +88,10 @@ export function deadBranchRemovals(
       seen.add(key);
       const startLine = Math.max(1, span.line);
       const endLine = Math.max(1, span.endLine ?? span.line);
-      const lineStart = content.lastIndexOf("\n", span.start - 1) + 1;
-      const lineEnd = content.indexOf("\n", span.end);
-      const prefix = content.slice(lineStart, span.start);
-      const suffix = content.slice(span.end, lineEnd === -1 ? content.length : lineEnd);
+      const lineStart = content.lastIndexOf("\n", spanStart - 1) + 1;
+      const lineEnd = content.indexOf("\n", spanEnd);
+      const prefix = content.slice(lineStart, spanStart);
+      const suffix = content.slice(spanEnd, lineEnd === -1 ? content.length : lineEnd);
       // A removal that starts or ends mid-line rewrites the boundary lines
       // instead of deleting them; the diff may keep either one as context.
       const partial = prefix.trim() !== "" || suffix.trim() !== "";

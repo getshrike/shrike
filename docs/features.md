@@ -126,7 +126,7 @@ never` exits `0` even when it reports findings.
 | `shrike plugin-check <manifest>` | Validate a host-side plugin manifest without executing it | no |
 | `shrike migrate [--write]` | Read Knip, Fallow, jscpd, ts-prune, depcheck, and unimported configs; print a diff | config |
 | `shrike session brief --base <ref>` | Bounded post-agent brief: delta, Guard-and-Go, new duplicates, unused deps | no |
-| `shrike prune --base <ref>` | Apply, verify, commit; `--pr` opens a draft PR | yes (worktree) |
+| `shrike prune --base <ref>` | Apply, verify, commit; `--pr` opens a draft PR; `--accept-baseline-failures` explicitly commits a downgraded `known-failure` receipt | yes (worktree) |
 | `shrike verify --plan <id>` | Re-run verification for a saved plan | worktree |
 | `shrike receipt <id>` | Show a receipt | no |
 | `shrike receipt --summary` | Receipt totals and deterministic cleanup velocity per verified batch | no |
@@ -236,7 +236,7 @@ authorize a deletion on their own. The verifier remains the only authority.
 | --- | --- | --- |
 | Duplication (`shrike dupes`) | Token/AST clone groups, duplicated lines, and `merge-duplicate` candidates | off |
 | Coverage (`shrike coverage`) | Covered/uncovered/partial/unknown status per symbol; positive coverage blocks, absence is a gap | off |
-| Type-aware (`shrike type-aware`) | Checker confirmation for interfaces, overrides, and type-only symbols | off |
+| Type-aware (`shrike type-aware`) | Semantic reference confirmation through the TypeScript language service (interfaces, overrides, JSX, and type-only symbols) | off |
 | Guard-and-Go (`shrike guard`) | Dead code retained behind a new guard or fallback after a change | on for deltas |
 | Health (`shrike health`) | Cyclomatic complexity, CRAP, and churn hotspots | off |
 | Architecture (`shrike arch`) | SCC cycles and zone-boundary violations | off |

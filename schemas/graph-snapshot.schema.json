@@ -432,6 +432,10 @@
         "span": {
           "$ref": "#/$defs/span"
         },
+        "declaratorSpan": {
+          "$ref": "#/$defs/span",
+          "description": "Exact variable-declarator span when it differs from the statement span, used for surgical removal."
+        },
         "exported": {
           "type": "boolean"
         },

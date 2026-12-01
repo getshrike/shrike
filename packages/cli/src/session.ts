@@ -52,6 +52,9 @@ export async function analyzePair(
     // `prune --dry-run` computes a plan without touching the tree; the flag is
     // owned by prune but must survive this shared validation.
     "dry-run",
+    // `prune` owns the explicit known-failure override; the shared analysis
+    // validation accepts it so the command can decide after the baseline run.
+    "accept-baseline-failures",
     ...(options.extraFlags ?? []),
   ]);
   const config = await loadConfig(root);

@@ -54,6 +54,8 @@ export interface SymbolRecord {
   kind: string;
   file: string;
   span: Span;
+  /** Exact variable-declarator span when it differs from the statement span. */
+  declaratorSpan?: Span;
   exported: boolean;
   entry: boolean;
   publicApi: boolean;
@@ -534,3 +536,5 @@ export interface SecurityReport {
   summary: { candidates: number; sanitized: number; blindSpots: number };
   diagnostics: Array<{ code: string; message: string; file?: string }>;
 }
+
+export * from "./offsets.ts";

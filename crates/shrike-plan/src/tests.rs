@@ -11,6 +11,7 @@ fn symbol(file: &str, name: &str, kind: &str) -> SymbolRecord {
         kind: kind.to_string(),
         file: file.to_string(),
         span: Span::new(0, 1, 1, 1),
+        declarator_span: None,
         exported: true,
         entry: false,
         public_api: false,

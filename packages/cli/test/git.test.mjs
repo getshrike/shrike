@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { commitAll, isDirty, pullRequestBase, remoteRefArgs } from "../src/git.ts";
+import { commitAll, createBranchWorktree, isDirty, linkWorktreeDependencies, pullRequestBase, remoteRefArgs } from "../src/git.ts";
 
 const remotes = ["origin", "upstream"];
 
@@ -152,4 +152,34 @@ test("an option-like ref cannot smuggle --upload-pack into ls-remote", (t) => {
   });
   assert.equal(result.status, 0);
   assert.equal(existsSync(payload), false, "--upload-pack must be treated as a ref, not an option");
+});
+
+test("a branch worktree links the main checkout's installed dependencies", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "shrike-git-worktree-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  git(directory, ["init", "-q", "-b", "main"]);
+  git(directory, ["config", "user.email", "test@example.com"]);
+  git(directory, ["config", "user.name", "Test"]);
+  writeFileSync(join(directory, ".gitignore"), "node_modules/\n");
+  writeFileSync(join(directory, "package.json"), JSON.stringify({ name: "fixture", private: true }));
+  writeFileSync(join(directory, "pnpm-workspace.yaml"), 'packages:\n  - "packages/*"\n');
+  mkdirSync(join(directory, "node_modules", "left-pad"), { recursive: true });
+  writeFileSync(join(directory, "node_modules", "left-pad", "package.json"), "{}\n");
+  mkdirSync(join(directory, "packages", "app", "node_modules"), { recursive: true });
+  writeFileSync(join(directory, "packages", "app", "package.json"), "{}\n");
+  git(directory, ["add", "-A"]);
+  git(directory, ["commit", "-qm", "init"]);
+
+  const worktree = createBranchWorktree(directory, "shrike-test-worktree", "HEAD");
+  t.after(() => worktree.cleanup());
+  const environment = linkWorktreeDependencies(directory, worktree.directory);
+  assert.equal(environment.ready, true, environment.reason);
+  assert.equal(existsSync(join(worktree.directory, "node_modules", "left-pad", "package.json")), true);
+  assert.equal(existsSync(join(worktree.directory, "packages", "app", "node_modules")), true);
+  assert.deepEqual(environment.linked, ["node_modules", "packages/app/node_modules"]);
+  assert.equal(
+    execFileSync("git", ["status", "--porcelain"], { cwd: worktree.directory, encoding: "utf8" }).trim(),
+    "",
+    "dependency links must not dirty the worktree",
+  );
 });

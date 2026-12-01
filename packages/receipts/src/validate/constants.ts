@@ -7,6 +7,7 @@ export const OUTCOMES = new Set([
   "verified",
   "rejected",
   "known-failure",
+  "skipped",
   "flaky",
   "error",
   "revert-failed",

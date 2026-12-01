@@ -174,6 +174,7 @@ pub(super) fn extract_statement(
                         type_only: true,
                         r#async: false,
                         directives: Vec::new(),
+                        declarators: Vec::new(),
                         references,
                     });
                 }
@@ -194,6 +195,7 @@ pub(super) fn extract_statement(
                         type_only: false,
                         r#async: false,
                         directives: Vec::new(),
+                        declarators: Vec::new(),
                         references: module_refs,
                     });
                     summary.dynamic.extend(dynamic);
@@ -262,6 +264,7 @@ pub(super) fn extract_statement(
                 type_only: false,
                 r#async: false,
                 directives: Vec::new(),
+                declarators: Vec::new(),
                 references: refs,
             });
         }
@@ -316,6 +319,7 @@ pub(super) fn extract_statement(
                 type_only: true,
                 r#async: false,
                 directives: Vec::new(),
+                declarators: Vec::new(),
                 references: refs,
             });
         }
@@ -334,6 +338,7 @@ pub(super) fn extract_statement(
                 type_only: true,
                 r#async: false,
                 directives: Vec::new(),
+                declarators: Vec::new(),
                 references: refs,
             });
         }
@@ -352,6 +357,7 @@ pub(super) fn extract_statement(
                 type_only: false,
                 r#async: false,
                 directives: Vec::new(),
+                declarators: Vec::new(),
                 references: refs,
             });
         }
@@ -377,6 +383,7 @@ pub(super) fn extract_statement(
                 type_only: false,
                 r#async: false,
                 directives: Vec::new(),
+                declarators: Vec::new(),
                 references: refs,
             });
         }

@@ -8,9 +8,9 @@ import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts";
 import { formatCount, writeHuman, writeJson, writeStderr } from "../output.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
-import { commitAll, createBranchWorktree, ensureBranch, isDirty, listRemotes, pullRequestBase, remoteRefArgs, restoreAll } from "../git.ts";
+import { commitAll, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDependencies, listRemotes, pullRequestBase, remoteRefArgs, restoreAll, type WorktreeEnvironment } from "../git.ts";
 import {
-  classifyCheck, detectPackageManager, detectRepositoryChecks, measureDeletion, readPackageScripts,
+  classifyCheck, detectPackageManager, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
   runChecks, selectTests, selectedTestCheck,
   type Baseline, type CheckResult, type CheckSpec, type ComparedCheck, type PlannedSpan,
 } from "@shrike/verifier";
@@ -129,6 +129,7 @@ export async function runCleanup(
     "json", "base", "help", "allow-dirty", "pr", "in-place", "verify", "receipt",
     "dry-run", "no-checks", "build", "require-build-evidence", "run-build",
     "build-command", "no-client-boundary-leaks", "tier", "session", "routes",
+    "accept-baseline-failures",
     ...(options.extraFlags ?? []),
   ]);
   if (booleanFlag(args, "routes")) {
@@ -196,7 +197,25 @@ export async function runCleanup(
   if (pair.dirty && useWorktree) {
     throw new UsageError("worktree verification requires a clean tree; use --in-place with --allow-dirty");
   }
+  const acceptBaselineFailures = booleanFlag(args, "accept-baseline-failures");
   const worktree = useWorktree ? createBranchWorktree(root, branch, pair.headCommit) : null;
+  if (worktree) {
+    let environment: WorktreeEnvironment;
+    try {
+      environment = linkWorktreeDependencies(root, worktree.directory);
+    } catch (error) {
+      worktree.cleanup();
+      throw error;
+    }
+    if (!environment.ready) {
+      worktree.cleanup();
+      throw new CliError(
+        ExitCode.COULD_NOT_RUN,
+        "worktree-environment",
+        `verification worktree is not ready: ${environment.reason ?? "unknown environment error"}`,
+      );
+    }
+  }
   const workingRoot = worktree?.directory ?? root;
   const worktreeDirectory = worktree?.directory ?? null;
   let activeBatch: BatchLike | null = null;
@@ -315,13 +334,13 @@ export async function runCleanup(
       // Run the selected tests first. A failure here rejects the batch without
       // paying for the full suite; a pass still runs every configured check.
       const selected = selectTests(currentSnapshot, symbols);
-      const selectedCheck = selectedTestCheck(
+      const selection = selectedTestCheck(
         workingRoot,
         readPackageScripts(workingRoot).test,
         selected,
       );
-      if (selectedCheck !== null) {
-        const [result] = await runChecks([selectedCheck], { cwd: workingRoot });
+      if (selection.status === "ran") {
+        const [result] = await runChecks([selection.check], { cwd: workingRoot });
         const check: ComparedCheck | undefined = result
           ? {
               ...result,
@@ -362,6 +381,22 @@ export async function runCleanup(
       activeBatch = batch;
       activeRecovery = writeRecoverySnapshot(root, pair.headCommit, batch.files);
     };
+    const unverifiedChecks = (checks: ComparedCheck[]): ComparedCheck[] =>
+      checks.filter((check) => check.required && isUnverified(check.classification));
+    const unverifiedOutcome = (checks: ComparedCheck[]): "known-failure" | "skipped" =>
+      checks.some((check) => check.classification === "known-failure") ? "known-failure" : "skipped";
+    const unverifiedRejections = (
+      batch: BatchLike,
+      checks: ComparedCheck[],
+    ): ReceiptRejection[] => checks.map((check) => ({
+      symbols: batch.symbols,
+      files: batch.files,
+      check: check.name,
+      signature: check.signature ?? `status:${check.status}`,
+      reason: check.classification === "known-failure"
+        ? "the check was already failing at the baseline, so the deletion was not verified"
+        : "the check did not run, so the deletion was not verified",
+    }));
     const runAssertion = async (
       working: string,
       batchId: string,
@@ -432,6 +467,30 @@ export async function runCleanup(
           continue;
         }
         if (applied.blocking.length === 0) {
+          const unverified = unverifiedChecks(applied.compared);
+          if (unverified.length > 0 && !acceptBaselineFailures) {
+            restore();
+            const downgraded = unverifiedOutcome(unverified);
+            const receipt = make(
+              { ...batch, lines: applied.lines },
+              applied.compared,
+              downgraded,
+              activePatch,
+              unverifiedRejections(batch, unverified),
+              undefined,
+              deletion,
+            );
+            receipts.push(writeReceipt(root, receipt));
+            hadRejection = true;
+            rejectedBatches += 1;
+            outcome = downgraded;
+            if (!booleanFlag(args, "json")) {
+              writeHuman(
+                `Shrike: rejected ${batch.id} (${downgraded}: ${unverified.map((check) => check.name).join(", ")}); changes reverted.`,
+              );
+            }
+            continue;
+          }
           const assertion = config.cleanup.requireRemovalAssertion
             ? await runAssertion(workingRoot, batch.id, batch.symbols, applied.compared)
             : null;
@@ -451,9 +510,17 @@ export async function runCleanup(
             continue;
           }
           commitAll(workingRoot, `shrike: remove ${batch.symbols.length} dead symbols (${batch.id})`);
-          const receipt = make({ ...batch, lines: applied.lines }, assertion ? [...applied.compared, assertion.check] : applied.compared, "verified", activePatch, [], undefined, deletion, assertion?.reference);
+          const committedOutcome = unverified.length > 0 ? unverifiedOutcome(unverified) : "verified";
+          if (committedOutcome !== "verified") outcome = committedOutcome;
+          const receipt = make({ ...batch, lines: applied.lines }, assertion ? [...applied.compared, assertion.check] : applied.compared, committedOutcome, activePatch, unverified.length > 0 ? unverifiedRejections(batch, unverified) : [], undefined, deletion, assertion?.reference);
           receipts.push(writeReceipt(root, receipt));
-          if (!booleanFlag(args, "quiet") && !booleanFlag(args, "json")) writeHuman(`Verified ${batch.id}: ${batch.symbols.length} symbols, ${batch.files.length} files.`);
+          if (!booleanFlag(args, "quiet") && !booleanFlag(args, "json")) {
+            if (unverified.length > 0) {
+              writeHuman(`Shrike: committed ${batch.id} with unverified checks accepted (${unverified.map((check) => check.name).join(", ")}).`);
+            } else {
+              writeHuman(`Verified ${batch.id}: ${batch.symbols.length} symbols, ${batch.files.length} files.`);
+            }
+          }
           continue;
         }
 
@@ -471,6 +538,17 @@ export async function runCleanup(
         if (bisection.status === "pass") {
           // The full batch passed on a rerun: the original failure was flaky.
           const retry = await applyAndCompare(batch.symbols, batch);
+          const retryUnverified = unverifiedChecks(retry.compared);
+          if (retry.blocking.length === 0 && retryUnverified.length > 0 && !acceptBaselineFailures) {
+            restore();
+            const downgraded = unverifiedOutcome(retryUnverified);
+            const receipt = make({ ...batch, lines: retry.lines }, retry.compared, downgraded, activePatch, unverifiedRejections(batch, retryUnverified));
+            receipts.push(writeReceipt(root, receipt));
+            hadRejection = true;
+            rejectedBatches += 1;
+            outcome = downgraded;
+            continue;
+          }
           if (retry.blocking.length === 0) {
             activeCompared = retry.compared;
             const retryPatch = writePatch(root, workingRoot, batch.id);
@@ -486,7 +564,9 @@ export async function runCleanup(
               continue;
             }
             commitAll(workingRoot, `shrike: remove ${batch.symbols.length} dead symbols (${batch.id})`);
-            const receipt = make({ ...batch, lines: retry.lines }, retry.compared, "flaky", retryPatch, [], undefined, retryDeletion);
+            const retryOutcome = retryUnverified.length > 0 ? unverifiedOutcome(retryUnverified) : "flaky";
+            if (retryOutcome === "known-failure" || retryOutcome === "skipped") outcome = retryOutcome;
+            const receipt = make({ ...batch, lines: retry.lines }, retry.compared, retryOutcome, retryPatch, retryUnverified.length > 0 ? unverifiedRejections(batch, retryUnverified) : [], undefined, retryDeletion);
             receipts.push(writeReceipt(root, receipt));
             if (!booleanFlag(args, "quiet") && !booleanFlag(args, "json")) writeHuman(`Verified ${batch.id} (flaky on first attempt).`);
             continue;
@@ -523,13 +603,20 @@ export async function runCleanup(
         snapshotBatch(batch);
         const remainderRun = await applyAndCompare(remainder, batch);
         activeCompared = remainderRun.compared;
-        if (remainderRun.blocking.length > 0) {
+        const remainderUnverified = unverifiedChecks(remainderRun.compared);
+        if (remainderRun.blocking.length > 0 || (remainderUnverified.length > 0 && !acceptBaselineFailures)) {
           restore();
-          const wholeReceipt = make({ ...batch, lines: remainderRun.lines }, remainderRun.compared, "rejected", activePatch, rejectionsFor(batch.symbols, batch.files, remainderRun.blocking, "remainder failed after bisection"));
+          const remainderOutcome = remainderRun.blocking.length > 0
+            ? "rejected"
+            : unverifiedOutcome(remainderUnverified);
+          const remainderRejections = remainderRun.blocking.length > 0
+            ? rejectionsFor(batch.symbols, batch.files, remainderRun.blocking, "remainder failed after bisection")
+            : unverifiedRejections(batch, remainderUnverified);
+          const wholeReceipt = make({ ...batch, lines: remainderRun.lines }, remainderRun.compared, remainderOutcome, activePatch, remainderRejections);
           receipts.push(writeReceipt(root, wholeReceipt));
           hadRejection = true;
           rejectedBatches += 1;
-          outcome = "rejected";
+          outcome = remainderOutcome;
           continue;
         }
         const remainderBatch = subsetBatch(snapshot, batch, remainder, `${batch.id}-verified`);
@@ -546,7 +633,9 @@ export async function runCleanup(
           continue;
         }
         commitAll(workingRoot, `shrike: remove ${remainder.length} dead symbols (${batch.id})`);
-        const verifiedReceipt = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, "verified", remainderPatch, [], undefined, remainderDeletion);
+        const remainderOutcome = remainderUnverified.length > 0 ? unverifiedOutcome(remainderUnverified) : "verified";
+        if (remainderOutcome !== "verified") outcome = remainderOutcome;
+        const verifiedReceipt = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, remainderOutcome, remainderPatch, remainderUnverified.length > 0 ? unverifiedRejections(remainderBatch, remainderUnverified) : [], undefined, remainderDeletion);
         receipts.push(writeReceipt(root, verifiedReceipt));
         if (!booleanFlag(args, "quiet") && !booleanFlag(args, "json")) writeHuman(`Verified ${remainder.length} of ${batch.symbols.length} symbols from ${batch.id}.`);
       }

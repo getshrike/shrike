@@ -441,6 +441,10 @@ importers:
         version: 5.9.3
 
   packages/type-aware:
+    dependencies:
+      '@shrike/protocol':
+        specifier: workspace:*
+        version: link:../protocol
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
