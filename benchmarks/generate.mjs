@@ -71,6 +71,7 @@ json("package.json", {
   type: "module",
   workspaces: ["apps/*", "packages/*"],
 });
+write(".gitignore", "node_modules\n.shrike\n");
 json("tsconfig.base.json", {
   compilerOptions: {
     module: "esnext",
