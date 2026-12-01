@@ -12,7 +12,7 @@ Every Shrike command returns one of six process exit codes. `0` and `1` are norm
 | `0` | OK | The command completed and found nothing actionable, or the operation was a clean read-only success. |
 | `1` | Findings | The command completed and reported something actionable. This is not necessarily a tool failure. |
 | `2` | Usage | Invalid arguments, conflicting flags, an invalid configuration, a dirty tree where one is required, or a refused operation. |
-| `3` | Verification failed | At least one deletion batch regressed and was reverted. The repository is left without the rejected changes. |
+| `3` | Verification failed | At least one deletion batch regressed, or its required checks were already failing at the baseline (`known-failure`) or did not run (`skipped`), and Shrike reverted it. The repository is left without the rejected changes. |
 | `4` | Could not run | Shrike failed closed: missing engine, unresolved base, no checks, inconclusive bisection, a failed installer action, or another condition that prevents a trustworthy result. |
 | `5` | Revert failed | A revert could not restore the tree. Manual recovery is required before continuing. |
 
@@ -28,7 +28,7 @@ A rejection (`3`) means Shrike ran and made a decision. A `4` means Shrike could
 | `delta` | No newly dead items, or `--fail-on never`. | Newly dead symbols or files found. | The default is `--fail-on newly-dead`; dependencies are not part of the delta. |
 | `plan` | The plan contains no symbols. | The plan contains symbols. | Blocked items alone do not set `1`. |
 | `plan --cleanup` | The cleanup plan has no actionable or blocked candidates. | The cleanup plan has actionable or blocked candidates. | Unlike `plan`, blocked candidates alone set `1`. |
-| `clean` / `prune` | Every batch verified, or there were no deletions. | `--dry-run` found batches. | A real run returns `3` or `4` on failure, not `1`. |
+| `clean` / `prune` | Every batch verified, there were no deletions, or `--accept-baseline-failures` committed a `known-failure` or `skipped` batch. | `--dry-run` found batches. | A real run returns `3` or `4` on failure, not `1`. |
 | `clean --all` | Every batch verified, or there were no deletions. | `--dry-run` found batches. | `--all` with `--base` is `2`. |
 | `clean --session` | Every batch verified, or there were no deletions. | `--dry-run` found batches. | No session base returns `2`, as does combining it with `--all`, `--deps`, or `--move-deps`. |
 | `clean --deps` / `clean --move-deps` | The change verified, or there was nothing to remove or move. | `--dry-run` found changes, or verification rejected the change and it was reverted. | A rejected action returns `1`, not `3`. No detected package manager returns `2`. |
@@ -94,6 +94,7 @@ Exit `4` is deliberate. Examples:
 - A base ref that cannot be resolved by `git merge-base` or `git rev-parse`.
 - No verification checks were found, and `--no-checks` is not supported.
 - A batch could not be bisected conclusively.
+- The verification worktree could not link the main checkout's installed `node_modules`.
 - A requested build-evidence export is missing or unusable with `--require-build-evidence`.
 - An installer action failed, including a path that would escape the repository through a symlink.
 - A `verify` plan is stale because `HEAD`, the merge base, or the tree changed.
@@ -102,7 +103,7 @@ Fix the cause and re-run. Do not rewrite the command to ignore the failure.
 
 ## Verification and revert failures
 
-Exit `3` means at least one batch regressed and Shrike reverted it. Passing batches may still have been committed. Cleanup actions (`clean --deps`, `--move-deps`, `--members`, the CSS actions, `--flags`, `--branches`, and the `--with` surface and `dupes` actions) are the exception: they report a rejected, reverted change as `1`. Read the receipts to see which check failed and which symbols were rejected, then fix the project or the check and re-plan.
+Exit `3` means at least one batch regressed, or could not be verified because a required check was `known-failure` or `skipped`, and Shrike reverted it. Passing batches may still have been committed. Cleanup actions (`clean --deps`, `--move-deps`, `--members`, the CSS actions, `--flags`, `--branches`, and the `--with` surface and `dupes` actions) are the exception: they report a rejected, reverted change as `1`. Read the receipts to see which check failed and which symbols were rejected, then fix the project or the check and re-plan.
 
 Exit `5` means the revert itself failed. Stop. The normal worktree and branch cleanup must not continue until the tree is restored:
 
