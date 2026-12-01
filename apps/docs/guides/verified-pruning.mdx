@@ -38,15 +38,27 @@ npx shrike clean --base origin/main
   This is the mutating step. If you want the plan emitted without applying it, run `npx shrike clean --base origin/main --dry-run` first.
 </Warning>
 
-Expected human output includes one `Verified <batch-id>: N symbols, N files.` line per passing batch, then the branch and worktree path. With `--json` the result is `{ plan, outcome, receipts, branch, worktree }`.
+Expected human output includes one `Verified <batch-id>: N symbols, N files.` line per passing batch, then the branch and worktree path. A batch whose required checks could not verify it prints `Shrike: rejected <batch-id> (<outcome>: <checks>); changes reverted.` instead. With `--json` the result is `{ plan, outcome, receipts, branch, worktree }`.
 
 What happens, in order:
 
 1. Shrike re-plans against the same pair of snapshots and stores the plan.
 2. A baseline of the configured checks is captured (or reused) at `.shrike/baseline.json` before any edit.
-3. Each batch is applied in the worktree. The checks run again and are compared with the baseline by name, command, and signature.
-4. A regression triggers bisection: the failing units are reverted, the remainder is retried, and only passing edits are committed. Outcomes are recorded as `verified`, `flaky`, `rejected`, `interaction-failure`, `error`, or `revert-failed`.
+3. Each batch is applied in the worktree. The worktree links the main checkout's installed `node_modules`, so checks run against the same dependencies; if a link is missing, the command exits `4` before any edit. The checks run again and are compared with the baseline by name, command, and signature.
+4. A regression triggers bisection: the failing units are reverted, the remainder is retried, and only passing edits are committed. Outcomes are recorded as `verified`, `flaky`, `rejected`, `known-failure`, `skipped`, `interaction-failure`, `error`, or `revert-failed`.
 5. Passing batches are committed on a branch named `<branchPrefix>-<plan-id without the plan_ prefix>` (default prefix `shrike/cleanup`). Add `--pr` to push the branch and open a draft PR with `gh`.
+
+### Checks that were already failing
+
+A required check that was already failing at the baseline with the same signature is classified `known-failure`. A required check that did not run is classified `skipped`. Neither one proves the deletion is safe, so Shrike never records the batch as `verified`. By default it reverts the batch, writes a receipt with outcome `known-failure` or `skipped`, and exits `3`.
+
+To commit such a batch anyway, pass `--accept-baseline-failures`:
+
+```bash
+npx shrike clean --base origin/main --accept-baseline-failures
+```
+
+The batch is committed, and its receipt keeps the downgraded `known-failure` or `skipped` outcome and lists the unverified checks under rejected items. Fixing the failing check and re-running is the safer path.
 
 ## 3. Read the receipts
 

@@ -49,9 +49,9 @@ Each entry below gives a symptom, the likely cause, and the next command or acti
 
 **Symptom.** `prune` reports a rejected batch, or `verify` reports a re-verification regression; changes were reverted.
 
-**Likely cause.** A configured check produced a new failure relative to the captured baseline. Shrike bisects the batch, reverts the culprit, and retries the remainder.
+**Likely cause.** A configured check produced a new failure relative to the captured baseline. Shrike bisects the batch, reverts the culprit, and retries the remainder. A batch is also rejected when a required check was already failing at the baseline (`known-failure`) or did not run (`skipped`), because neither proves the deletion is safe.
 
-**Next action.** Read the per-check classification in the receipt (`npx shrike receipt`). Fix the check or the project, then re-plan with `npx shrike plan --base origin/main` and try again. An `error` outcome (inconclusive bisection) exits `4` rather than `3`. See [Verified pruning](/guides/verified-pruning).
+**Next action.** Read the per-check classification in the receipt (`npx shrike receipt`). Fix the check or the project, then re-plan with `npx shrike plan --base origin/main` and try again. To commit a `known-failure` or `skipped` batch without fixing the check, re-run with `--accept-baseline-failures`; the receipt keeps the downgraded outcome. An `error` outcome (inconclusive bisection) exits `4` rather than `3`. See [Verified pruning](/guides/verified-pruning).
 
 ## No checks found (exit 4)
 

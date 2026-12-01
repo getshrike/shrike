@@ -47,7 +47,7 @@ npx shrike explain --all
 | Value | What it adds |
 | --- | --- |
 | `coverage`, `runtime` | Runtime or test coverage joined to symbols. Positive coverage blocks a candidate; absence is a gap. |
-| `type-aware` | TypeScript checker confirmation for interfaces, overrides, and type-only symbols. |
+| `type-aware` | Semantic reference confirmation through the TypeScript language service for interfaces, overrides, JSX, and type-only symbols. A same-named identifier in another scope or module is not a reference. |
 | `dupes` | `duplicate-code` candidates with a `merge-duplicate` action, from the duplication analysis. |
 | `dead-tests` | Test, story, and fixture files whose imports resolve only to cleanup candidates, unused files, or code that is live solely because a test imports it. These stay `probable`, and a framework entry protects stories and fixtures. |
 | `routes` | Compares source route entries with a full build route manifest (`--build <path>` or `build.snapshot`). Report-only: a missing route is `blocked` with a `route` gap. Partial, stale, or route-less build evidence fails closed. |
@@ -64,7 +64,7 @@ Each analysis has its own read-only command. All are off by default and never ru
 | --- | --- | --- |
 | Duplication | `shrike dupes` | Token and AST clone groups and duplicated lines. |
 | Coverage | `shrike coverage` | Covered, uncovered, partial, or unknown status per symbol. |
-| Type-aware | `shrike type-aware` | Checker confirmation for interfaces, overrides, and type-only symbols. |
+| Type-aware | `shrike type-aware` | Semantic reference confirmation through the TypeScript language service for interfaces, overrides, JSX, and type-only symbols. |
 | Guard-and-Go | `shrike guard` | Dead code retained behind a new guard or fallback after a change. |
 | Health | `shrike health` | Cyclomatic complexity, CRAP, and churn hotspots. |
 | Architecture | `shrike arch` | Strongly connected cycles and zone-boundary violations. |
