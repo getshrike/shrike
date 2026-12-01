@@ -1,0 +1,10 @@
+{
+  "name": "bench-nuxt",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@bench/ui": "workspace:*",
+    "nuxt": "^4.0.0",
+    "vue": "^3.5.0"
+  }
+}

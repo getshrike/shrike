@@ -7,7 +7,7 @@ correct" against a corpus where the answer is known before the tools run.
 
 Corpus
 ------
-`fixtures/must-not-report` is Shrike's false-positive gate: 315 minimal
+`fixtures/must-not-report` is Shrike's false-positive gate: 323 minimal
 projects, each with framework-derived labels.
 
   protected    symbols that must never be reported as dead
@@ -355,7 +355,7 @@ def importers_for(case_root):
     """Map a case-relative file to the case-relative files that import it."""
     importers = defaultdict(set)
     for directory, dirs, files in os.walk(case_root):
-        dirs[:] = [name for name in dirs if name not in {"node_modules", ".git", ".shrike", ".fallow", ".knip"}]
+        dirs[:] = [name for name in dirs if name not in {"node_modules", ".git", ".shrike", ".fallow", ".knip", ".next", ".nuxt", ".svelte-kit", ".output", "build", "dist", "out"}]
         for name in files:
             if not name.endswith(SOURCE_EXTENSIONS):
                 continue

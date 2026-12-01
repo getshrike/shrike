@@ -1,0 +1,9 @@
+{
+  "name": "sfc-monorepo-two-sided",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}

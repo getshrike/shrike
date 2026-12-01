@@ -65,6 +65,9 @@ versions and machine in its header.
 | vite | monorepo | https://github.com/vitejs/vite | `v8.0.1` |
 | synthetic-1k | synthetic | `benchmarks/generate.mjs`, seed 42 | 1,000 source files |
 | synthetic-5k | synthetic | `benchmarks/generate.mjs`, seed 42 | 5,000 source files |
+| gt-overload | ground truth | `fixtures/must-not-report/cases/overload-dispatch-two-sided` | TS overloads + Vite entry |
+| gt-sfc-monorepo | ground truth | `fixtures/must-not-report/cases/sfc-monorepo-two-sided` | Astro + Nuxt + SvelteKit monorepo |
+| gt-delta-base | ground truth | `benchmarks/competitors/ground-truth/delta-base` | committed base + working-tree edit |
 
 The OSS fixtures are the same pinned revisions fallow uses for its small and
 large real-world groups. Dependencies are installed with lifecycle scripts
@@ -72,10 +75,20 @@ disabled, matching fallow's download script. The synthetic projects are the
 same generator used for Shrike's engine budgets, so scaling claims have a
 stable input.
 
+The three `gt-*` fixtures are labeled, not just timed. `gt-overload` and
+`gt-sfc-monorepo` are also `must-not-report` cases, so `accuracy.py` scores
+every tool on them through the same labels; `gt-sfc-monorepo` covers
+conditional workspace `exports`, package `#imports`, `tsconfig` `extends`,
+`.astro`/`.vue`/`.svelte` components, and dead TS files in one monorepo.
+`gt-delta-base` is materialized by `setup.sh` as a Git repository with a
+committed base and an uncommitted edit; `bench.py` runs
+`shrike delta --base HEAD --allow-dirty --json` and requires the reported
+newly-dead symbols and files to equal the planted truth exactly.
+
 ## Accuracy
 
 Speed is only half of the comparison. `accuracy.py` runs the same tools over
-`fixtures/must-not-report`, a 315-case labeled corpus with framework-derived
+`fixtures/must-not-report`, a 323-case labeled corpus with framework-derived
 expectations: protected symbols and files that must never be reported dead, and
 must-report symbols and files that must be found. Scoring is at the labeled item
 level (TP/FP/FN, precision, recall, F1), with a closure allowance for used files
@@ -84,7 +97,7 @@ symbols only because they do not report files. The corpus is also Shrike's own
 CI false-positive gate, so Shrike's perfect score is expected by construction
 and is not independent evidence; the competitor scores on the same labels are
 the informative comparison. The full per-case report is
-`benchmarks/competitor-accuracy-2026-11-23.md`.
+`benchmarks/competitor-accuracy-2026-12-01.md`.
 
 ```bash
 python3 benchmarks/competitors/accuracy.py --work /tmp/opencode/bench-v2
@@ -125,7 +138,10 @@ python3 benchmarks/competitors/bench.py \
 
 Results are written to `<work>/results/summary.json` and
 `<work>/results/summary.md`. Raw command output is deleted after validation
-unless `--keep-raw` is passed.
+unless `--keep-raw` is passed. The report includes a `--base` delta table with
+the measured pipeline and an `exact` verdict against `gt-delta-base/truth.json`;
+a mismatch exits non-zero. The 2026-12-01 full run is in
+[`../competitor-2026-12-01.md`](../competitor-2026-12-01.md).
 
 If the command runner limits wall time, run the suite in chunks and merge the
 summaries; each fixture still gets the full paired protocol:
@@ -144,7 +160,7 @@ The merged metadata records each chunk's fixture list and load averages.
 - Cold/warm cache semantics differ by tool. Shrike removes `.shrike/cache`,
   fallow uses `--no-cache`, knip uses no `--cache` cold and `--cache` warm.
 - Findings are compared only for validation. Accuracy is measured separately
-  on the labeled corpus in `benchmarks/competitor-accuracy-2026-11-23.md`;
+  on the labeled corpus in `benchmarks/competitor-accuracy-2026-12-01.md`;
   dependency accuracy remains the agreement study in
   `benchmarks/competitor-2026-11-22.md`.
 - The OSS fixtures are source checkouts with installed dependencies where the
@@ -152,7 +168,8 @@ The merged metadata records each chunk's fixture list and load averages.
   not `next build`. When a fixture has no installed dependencies, knip can
   still scan it unless one of its config files imports an unbuilt workspace
   or plugin package; those runs are marked invalid and excluded from the
-  comparison. In the 2026-11-23 run knip is valid on 10/12 fixtures and
-  unavailable on query and vite for this reason.
+  comparison. In the 2026-12-01 run knip is valid on 14/15 fixtures and
+  unavailable on vite for this reason; ts-unused-exports is additionally
+  invalid on preact, fastify, vite, and the SFC fixture.
 - A run with an invalid configuration is shown as `—` in the summary tables and
   is listed under "Invalid configurations" in the raw analysis.

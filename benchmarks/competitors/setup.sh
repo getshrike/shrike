@@ -43,6 +43,35 @@ clone zod v3.24.2 https://github.com/colinhacks/zod.git
 clone query v5.90.3 https://github.com/TanStack/query.git
 clone vite v8.0.1 https://github.com/vitejs/vite.git
 
+# Ground-truth fixtures are copied, not linked: a benchmark run writes tool
+# caches into the fixture and must not touch the checked-in corpus.
+copy_fixture() {
+  local name="$1" source="$2"
+  rm -rf "$WORK/repos/$name"
+  cp -R "$source" "$WORK/repos/$name"
+  rm -rf "$WORK/repos/$name/.shrike" "$WORK/repos/$name/.fallow" \
+    "$WORK/repos/$name/.knip" "$WORK/repos/$name/node_modules"
+}
+
+copy_fixture gt-overload "$ROOT/fixtures/must-not-report/cases/overload-dispatch-two-sided"
+copy_fixture gt-sfc-monorepo "$ROOT/fixtures/must-not-report/cases/sfc-monorepo-two-sided"
+
+# The --base fixture is a Git repository with a committed base and an
+# uncommitted working-tree edit, so `shrike delta --base HEAD` runs the
+# object-database pipeline instead of a worktree diff.
+delta_root="$ROOT/benchmarks/competitors/ground-truth/delta-base"
+delta_dst="$WORK/repos/gt-delta-base"
+rm -rf "$delta_dst"
+cp -R "$delta_root/base" "$delta_dst"
+cp "$delta_root/truth.json" "$delta_dst/truth.json"
+(
+  cd "$delta_dst"
+  git init -q
+  git add -A
+  git -c user.name="Shrike Benchmark" -c user.email="bench@example.invalid" commit -qm "benchmark base"
+  cp -R "$delta_root/head/." .
+)
+
 install_npm() {
   local name="$1"
   if [ -d "$WORK/repos/$name/node_modules" ]; then
@@ -83,11 +112,11 @@ for size in 1000 5000; do
   fi
 done
 
-if [ ! -x "$TOOLS/node_modules/.bin/knip" ]; then
+if [ ! -x "$TOOLS/node_modules/.bin/knip" ] || [ ! -x "$TOOLS/node_modules/.bin/fallow" ]; then
   echo "installing competitor tools"
   (cd "$TOOLS" && npm init -y >/dev/null 2>&1 && \
     npm install --ignore-scripts --no-audit --no-fund \
-      knip@6.47.0 depcheck@1.4.7 ts-prune@0.10.3 ts-unused-exports@11.0.1 typescript@5.9.3)
+      fallow@3.46.0 knip@6.47.0 depcheck@1.4.7 ts-prune@0.10.3 ts-unused-exports@11.0.1 typescript@5.9.3)
 else
   echo "competitor tools: present"
 fi
