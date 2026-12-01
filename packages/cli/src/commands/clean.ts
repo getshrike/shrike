@@ -169,6 +169,7 @@ export async function cleanCommand(root: string, args: ParsedArgs): Promise<numb
           dirty: built.dirty,
           build: built.build,
           baseDirectory: repository,
+          baseObjects: false,
           cleanup: () => {},
         };
         storePlan(repository, pair, built.plan, tier);
@@ -225,6 +226,7 @@ export async function cleanCommand(root: string, args: ParsedArgs): Promise<numb
         dirty: built.dirty,
         build: built.build,
         baseDirectory: repository,
+        baseObjects: false,
         cleanup: () => {},
       };
       storePlan(repository, pair, built.plan, tier);

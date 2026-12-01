@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use shrike_core::{
     EngineConfig, PROTOCOL_VERSION, SNAPSHOT_SCHEMA_VERSION, ShrikeResult, TOOL_VERSION,
 };
+use shrike_syntax::FileSummary;
 
 use crate::payloads::{CacheManifest, ManifestEntry};
 
@@ -18,6 +20,138 @@ use crate::payloads::{CacheManifest, ManifestEntry};
 // a changed graph-hash fixture without a version bump in the same PR is a
 // blocker (a manual checklist item, deliberately not a git-diff gate).
 const ANALYSIS_VERSION: &str = "99";
+
+// Wire layout of one cached `FileSummary`. Change it when a `FileSummary`
+// field changes shape without an analysis change (for example a pure serde
+// attribute edit). Analysis changes bump `ANALYSIS_VERSION` instead.
+const SUMMARY_FORMAT_VERSION: &str = "1";
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Content-addressed per-file summary cache.
+///
+/// A shard is keyed by the analysis version, the summary wire version, the
+/// source profile (extension), and the source content hash. The path is not
+/// part of the key, so a rename or a second file with identical bytes hits the
+/// same shard. `FileSummary` embeds its path in the file and its diagnostics,
+/// so the cached copy is canonicalized to an empty path and relocated on load.
+pub(crate) struct SummaryCache {
+    directory: PathBuf,
+}
+
+impl SummaryCache {
+    pub(crate) fn new(cache_dir: &Path) -> Self {
+        Self {
+            directory: cache_dir
+                .join(format!("v{ANALYSIS_VERSION}"))
+                .join("summaries"),
+        }
+    }
+
+    pub(crate) fn load(&self, path: &str, content_hash: &str) -> Option<FileSummary> {
+        let key = summary_cache_key(path, content_hash);
+        let target = self.shard_path(&key);
+        let Ok(bytes) = fs::read(&target) else {
+            return None;
+        };
+        let Ok(mut summary) = postcard::from_bytes::<FileSummary>(&bytes) else {
+            // A truncated or old shard must never poison a run. Removing it
+            // lets the miss path rewrite a current encoding.
+            let _ = fs::remove_file(&target);
+            return None;
+        };
+        if summary.content_hash != content_hash {
+            let _ = fs::remove_file(&target);
+            return None;
+        }
+        relocate_summary(&mut summary, path);
+        Some(summary)
+    }
+
+    pub(crate) fn store(&self, path: &str, summary: &FileSummary) {
+        let key = summary_cache_key(path, &summary.content_hash);
+        let target = self.shard_path(&key);
+        if target.exists() {
+            return;
+        }
+        let Ok(bytes) = postcard::to_stdvec(&canonical_summary(summary)) else {
+            return;
+        };
+        // Cache writes are an optimization. A read-only checkout or a
+        // concurrent writer must not fail the analysis.
+        let _ = atomic_write(&target, &bytes);
+    }
+
+    fn shard_path(&self, key: &str) -> PathBuf {
+        let shard = key.get(..2).unwrap_or("00");
+        self.directory.join(shard).join(format!("{key}.pc"))
+    }
+}
+
+fn summary_cache_key(path: &str, content_hash: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(ANALYSIS_VERSION.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(SUMMARY_FORMAT_VERSION.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(parse_profile(path).as_bytes());
+    hasher.update(b"\0");
+    hasher.update(content_hash.as_bytes());
+    hasher.finalize().to_hex().to_string()
+}
+
+/// The parser profile that must participate in the cache key. `parse_source`
+/// chooses its parser and `module_kind` from the suffix, so identical bytes at
+/// `.ts` and `.tsx` are not interchangeable.
+fn parse_profile(path: &str) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    for (suffix, profile) in [
+        (".d.mts", "d.mts"),
+        (".d.cts", "d.cts"),
+        (".d.ts", "d.ts"),
+        (".tsx", "tsx"),
+        (".ts", "ts"),
+        (".mts", "mts"),
+        (".cts", "cts"),
+        (".jsx", "jsx"),
+        (".mjs", "mjs"),
+        (".cjs", "cjs"),
+        (".js", "js"),
+        (".mdx", "mdx"),
+        (".md", "md"),
+        (".vue", "vue"),
+        (".svelte", "svelte"),
+        (".astro", "astro"),
+        (".html", "html"),
+    ] {
+        if lower.ends_with(suffix) {
+            return profile;
+        }
+    }
+    "other"
+}
+
+fn canonical_summary(summary: &FileSummary) -> FileSummary {
+    let mut cached = summary.clone();
+    cached.path.clear();
+    for diagnostic in &mut cached.diagnostics {
+        if diagnostic.file.as_deref() == Some(summary.path.as_str()) {
+            diagnostic.file = Some(String::new());
+        }
+    }
+    cached
+}
+
+fn relocate_summary(summary: &mut FileSummary, path: &str) {
+    let stored = std::mem::take(&mut summary.path);
+    summary.path = path.to_string();
+    for diagnostic in &mut summary.diagnostics {
+        let current = diagnostic.file.as_deref();
+        if current == Some("") || (!stored.is_empty() && current == Some(stored.as_str())) {
+            diagnostic.file = Some(path.to_string());
+        }
+    }
+}
 
 pub(crate) fn load_manifest(path: &Path) -> CacheManifest {
     fs::read(path)
@@ -72,14 +206,162 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> ShrikeResult<()> {
         return Ok(());
     };
     fs::create_dir_all(parent)?;
+    let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = parent.join(format!(
-        ".{}.{}.tmp",
+        ".{}.{}.{}.tmp",
         path.file_stem()
             .and_then(|value| value.to_str())
             .unwrap_or("cache"),
-        std::process::id()
+        std::process::id(),
+        unique
     ));
     fs::write(&temporary, bytes)?;
-    fs::rename(&temporary, path)?;
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error.into());
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shrike_syntax::parse_source;
+
+    fn roundtrip_summary(path: &str, summary: &FileSummary) -> FileSummary {
+        let bytes = postcard::to_stdvec(&canonical_summary(summary)).expect("serialize");
+        let mut decoded: FileSummary = postcard::from_bytes(&bytes).expect("deserialize");
+        relocate_summary(&mut decoded, path);
+        assert_eq!(&decoded, summary, "{path}");
+        decoded
+    }
+
+    fn roundtrip(path: &str, source: &str) -> FileSummary {
+        roundtrip_summary(path, &parse_source(path, source))
+    }
+
+    #[test]
+    fn postcard_roundtrips_file_summaries() {
+        for (path, source) in [
+            ("src/ok.ts", "export const a: number = 1;\n"),
+            (
+                "src/error.ts",
+                "export const a: number = ;\nif (false) { console.log(a); }\n",
+            ),
+            (
+                "src/directives.tsx",
+                "\"use client\";\nexport const A = () => <div />;\n",
+            ),
+            ("src/component.vue", "<script>export const a = 1;</script>"),
+            (
+                "src/eval.ts",
+                "export const value = eval(\"1\");\n\
+                 export const runtime = \"edge\";\n",
+            ),
+        ] {
+            roundtrip(path, source);
+        }
+    }
+
+    #[test]
+    fn postcard_roundtrips_tagged_records() {
+        let summary = roundtrip(
+            "app/page.tsx",
+            "export const value = eval(\"1\");\nexport const runtime = \"edge\";\n",
+        );
+        assert!(
+            summary
+                .unknown
+                .iter()
+                .any(|unknown| matches!(unknown.scope, shrike_syntax::UnknownScope::File)),
+            "{:?}",
+            summary.unknown
+        );
+        assert!(!summary.exported_const_values.is_empty());
+    }
+
+    #[test]
+    fn postcard_roundtrips_every_enum_variant() {
+        use shrike_core::Span;
+        use shrike_syntax::{
+            ExportedConstValue, ExportedConstValueRecord, UnknownRecord, UnknownScope,
+        };
+
+        let mut summary = parse_source("app/page.tsx", "export const runtime = \"edge\";\n");
+        summary.exported_const_values = [
+            ("string", ExportedConstValue::String("x".to_string())),
+            ("number", ExportedConstValue::Number("1".to_string())),
+            ("boolean", ExportedConstValue::Boolean(true)),
+            ("null", ExportedConstValue::Null),
+            ("array", ExportedConstValue::Array),
+            ("object", ExportedConstValue::Object),
+            ("regexp", ExportedConstValue::RegExp),
+        ]
+        .into_iter()
+        .map(|(name, value)| ExportedConstValueRecord {
+            name: name.to_string(),
+            value,
+            span: Span::default(),
+        })
+        .collect();
+        summary.unknown = vec![
+            UnknownRecord {
+                reason: "repo".to_string(),
+                scope: UnknownScope::Repo,
+                span: Span::default(),
+            },
+            UnknownRecord {
+                reason: "package".to_string(),
+                scope: UnknownScope::Package("pkg".to_string()),
+                span: Span::default(),
+            },
+            UnknownRecord {
+                reason: "module".to_string(),
+                scope: UnknownScope::Module("module".to_string()),
+                span: Span::default(),
+            },
+            UnknownRecord {
+                reason: "file".to_string(),
+                scope: UnknownScope::File,
+                span: Span::default(),
+            },
+        ];
+        roundtrip_summary("app/page.tsx", &summary);
+    }
+
+    #[test]
+    fn parses_profiles_from_the_full_suffix() {
+        assert_eq!(parse_profile("src/a.d.ts"), "d.ts");
+        assert_eq!(parse_profile("src/a.d.mts"), "d.mts");
+        assert_eq!(parse_profile("src/a.tsx"), "tsx");
+        assert_eq!(parse_profile("src/a.mts"), "mts");
+        assert_eq!(parse_profile("src/a.TS"), "ts");
+        assert_eq!(parse_profile("src/a"), "other");
+    }
+
+    #[test]
+    fn cache_keys_include_profile_and_content() {
+        let ts = summary_cache_key("src/a.ts", "blake3:1");
+        assert_eq!(ts, summary_cache_key("other/name.ts", "blake3:1"));
+        assert_ne!(ts, summary_cache_key("src/a.tsx", "blake3:1"));
+        assert_ne!(ts, summary_cache_key("src/a.ts", "blake3:2"));
+    }
+
+    #[test]
+    fn relocates_cached_paths_and_diagnostics() {
+        let summary = roundtrip("src/original.ts", "export const a: number = ;\n");
+        assert_eq!(
+            summary.diagnostics[0].file.as_deref(),
+            Some("src/original.ts")
+        );
+
+        let cached = canonical_summary(&summary);
+        assert!(cached.path.is_empty());
+        assert_eq!(cached.diagnostics[0].file.as_deref(), Some(""));
+
+        let mut loaded = cached;
+        relocate_summary(&mut loaded, "src/moved.ts");
+        assert_eq!(loaded.path, "src/moved.ts");
+        assert_eq!(loaded.diagnostics[0].file.as_deref(), Some("src/moved.ts"));
+    }
 }

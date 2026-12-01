@@ -18,6 +18,7 @@ use std::path::Path;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde_json::Value;
+use shrike_core::SourceTree;
 
 const DEFAULT_FIXTURES_DIR: &str = "__fixtures__";
 const DEFAULT_FIXTURE_SUFFIX: &str = "fixture";
@@ -47,9 +48,18 @@ impl CosmosConfig {
     /// Read `cosmos.config.json` from a workspace package. A missing or
     /// malformed file uses the documented defaults.
     #[must_use]
-    pub(crate) fn load(root: &Path, package_directory: &str) -> Self {
-        let path = root.join(package_directory).join("cosmos.config.json");
-        let Ok(text) = fs::read_to_string(path) else {
+    pub(crate) fn load(root: &Path, package_directory: &str, tree: Option<&SourceTree>) -> Self {
+        let relative = if package_directory.is_empty() {
+            "cosmos.config.json".to_string()
+        } else {
+            format!("{package_directory}/cosmos.config.json")
+        };
+        let text = if let Some(tree) = tree {
+            tree.read_text(&relative).map(ToString::to_string)
+        } else {
+            fs::read_to_string(root.join(&relative)).ok()
+        };
+        let Some(text) = text else {
             return Self::default();
         };
         let Ok(value) = serde_json::from_str::<Value>(&text) else {
@@ -312,13 +322,13 @@ mod tests {
             r#"{"fixturesDir":"examples","fixtureFileSuffix":"demo"}"#,
         )
         .expect("config");
-        let config = CosmosConfig::load(root, "apps/web");
+        let config = CosmosConfig::load(root, "apps/web", None);
         assert_eq!(config.fixtures_dir.as_deref(), Some("examples"));
         assert_eq!(config.fixture_suffix, "demo");
 
         std::fs::write(root.join("apps/web/cosmos.config.json"), "{broken").expect("bad config");
         assert_eq!(
-            CosmosConfig::load(root, "apps/web"),
+            CosmosConfig::load(root, "apps/web", None),
             CosmosConfig::default()
         );
     }

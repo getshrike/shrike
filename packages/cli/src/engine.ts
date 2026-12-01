@@ -270,7 +270,7 @@ export function parseEngineLine<T = unknown>(line: string | Buffer, id: string):
     ) {
       throw new EngineUnavailableError("engine error response omitted its code or message");
     }
-    throw new EngineUnavailableError(`${error.code}: ${error.message}`);
+    throw new EngineUnavailableError(`${error.code}: ${error.message}`, error.code);
   }
   throw new EngineUnavailableError("engine response did not contain a boolean ok field");
 }

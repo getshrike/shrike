@@ -1,12 +1,13 @@
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use oxc_resolver::{
-    ResolveContext, ResolveOptions, TsConfig, TsconfigDiscovery, TsconfigOptions,
-    TsconfigReferences,
+    FileMetadata, FileSystem, ResolveContext, ResolveOptions, ResolverGeneric, TsConfig,
+    TsconfigDiscovery, TsconfigOptions, TsconfigReferences,
 };
-use shrike_core::{EngineConfig, hash_json, normalize_relative};
+use shrike_core::{EngineConfig, SourceTree, hash_json, normalize_relative};
 
 use crate::config::{discover_tsconfigs, load_workspaces};
 use crate::path::{normalize_path, parent_dir, split_package};
@@ -89,6 +90,103 @@ fn platform_base(target: &str) -> String {
     target.to_string()
 }
 
+/// `oxc_resolver` filesystem backed by a commit tree.
+///
+/// Paths under the repository root are served exclusively from the tree, so a
+/// file that did not exist at that commit cannot resolve. Paths outside the
+/// root, and every path when no tree is set, use the operating system. The
+/// tree never contains `node_modules`: a commit checkout made by
+/// `git worktree add` does not have it either, and bare package specifiers are
+/// classified as external without consulting the installed dependency tree.
+#[derive(Debug, Clone)]
+pub(crate) struct OverlayFs {
+    root: PathBuf,
+    tree: Option<Arc<SourceTree>>,
+}
+
+impl OverlayFs {
+    pub(crate) fn new(root: PathBuf, tree: Option<Arc<SourceTree>>) -> Self {
+        Self { root, tree }
+    }
+
+    /// The tree and relative path for any path inside the root while a tree
+    /// is active. Paths that do not exist at the commit are still intercepted,
+    /// so filesystem reads cannot fall through to untracked working-tree
+    /// files.
+    fn tree_path(&self, path: &Path) -> Option<(&SourceTree, String)> {
+        let tree = self.tree.as_deref()?;
+        let relative = path.strip_prefix(&self.root).ok()?;
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        Some((tree, normalize_relative(&relative)))
+    }
+}
+
+fn not_found(path: &Path) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, path.display().to_string())
+}
+
+impl FileSystem for OverlayFs {
+    fn new() -> Self {
+        Self {
+            root: PathBuf::new(),
+            tree: None,
+        }
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        if let Some((tree, relative)) = self.tree_path(path) {
+            return tree
+                .read(&relative)
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| not_found(path));
+        }
+        std::fs::read(path)
+    }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        if let Some((tree, relative)) = self.tree_path(path) {
+            return tree
+                .read_text(&relative)
+                .map(str::to_string)
+                .ok_or_else(|| not_found(path));
+        }
+        std::fs::read_to_string(path)
+    }
+
+    fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        if let Some((tree, relative)) = self.tree_path(path) {
+            let is_file = tree.is_file(&relative);
+            let is_dir = tree.is_dir(&relative);
+            if is_file || is_dir {
+                return Ok(FileMetadata::new(is_file, is_dir, false));
+            }
+            return Err(not_found(path));
+        }
+        std::fs::metadata(path).map(FileMetadata::from)
+    }
+
+    fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        self.metadata(path)
+    }
+
+    fn read_link(&self, path: &Path) -> Result<PathBuf, oxc_resolver::ResolveError> {
+        if self.tree_path(path).is_some() {
+            return Err(oxc_resolver::ResolveError::from(not_found(path)));
+        }
+        std::fs::read_link(path).map_err(oxc_resolver::ResolveError::from)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        if let Some((tree, relative)) = self.tree_path(path) {
+            if tree.is_file(&relative) || tree.is_dir(&relative) {
+                return Ok(self.root.join(relative));
+            }
+            return Err(not_found(path));
+        }
+        std::fs::canonicalize(path)
+    }
+}
+
 fn resolve_options(root: &Path, config: &EngineConfig) -> ResolveOptions {
     // `tsconfig.json` is the conventional root config and the host default.
     // Auto discovery finds it for root files and lets nested workspace
@@ -132,8 +230,30 @@ fn resolve_options(root: &Path, config: &EngineConfig) -> ResolveOptions {
 }
 
 impl Resolver {
+    /// Resolver over the current working tree.
     #[must_use]
     pub fn new(root: &Path, files: &[String], config: &EngineConfig) -> Self {
+        Self::build(root, files, config, None)
+    }
+
+    /// Resolver over a commit tree. Configuration, manifests, and every
+    /// resolved file come from the tree instead of the working directory.
+    #[must_use]
+    pub fn new_in_tree(
+        root: &Path,
+        files: &[String],
+        config: &EngineConfig,
+        tree: Arc<SourceTree>,
+    ) -> Self {
+        Self::build(root, files, config, Some(tree))
+    }
+
+    fn build(
+        root: &Path,
+        files: &[String],
+        config: &EngineConfig,
+        tree: Option<Arc<SourceTree>>,
+    ) -> Self {
         // Canonicalize once so oxc_resolver's symlink-resolved paths line up
         // with the repository-relative analysis set. Fall back to the given
         // path for virtual roots (unit tests, in-memory callers).
@@ -143,10 +263,10 @@ impl Resolver {
         sorted.dedup();
         let files_set: BTreeSet<String> = sorted.into_iter().collect();
 
-        let packages = load_workspaces(&root, &files_set, config);
+        let packages = load_workspaces(&root, &files_set, config, tree.as_deref());
         let packages_list: Vec<PackageInfo> = packages.values().cloned().collect();
         let root_text = root.to_string_lossy().to_string();
-        let tsconfigs: Vec<serde_json::Value> = discover_tsconfigs(&root)
+        let tsconfigs: Vec<serde_json::Value> = discover_tsconfigs(&root, tree.as_deref())
             .into_iter()
             .map(|(path, text)| {
                 // Hash contents without host-specific absolute roots or line
@@ -168,15 +288,44 @@ impl Resolver {
             "tsconfigs": tsconfigs,
             "packages": packages_list,
         });
-        let oxc = oxc_resolver::Resolver::new(resolve_options(&root, config));
+        let oxc = ResolverGeneric::new_with_file_system(
+            OverlayFs::new(root.clone(), tree.clone()),
+            resolve_options(&root, config),
+        );
         Self {
             root,
             files: files_set,
             packages,
             resolver_hash: hash_json(&hash_input),
             packages_list,
+            tree,
             oxc,
         }
+    }
+
+    /// Read a repository-relative file from the commit tree or working tree.
+    #[must_use]
+    pub fn source_text(&self, relative: &str) -> Option<String> {
+        if let Some(tree) = &self.tree {
+            return tree.read_text(relative).map(ToString::to_string);
+        }
+        std::fs::read_to_string(self.root.join(relative)).ok()
+    }
+
+    /// Whether a repository-relative file exists in the analyzed view.
+    #[must_use]
+    pub fn has_file(&self, relative: &str) -> bool {
+        if let Some(tree) = &self.tree {
+            return tree.is_file(relative);
+        }
+        self.root.join(relative).is_file()
+    }
+
+    /// The analyzed commit tree, when this resolver is not reading the
+    /// working directory.
+    #[must_use]
+    pub fn tree(&self) -> Option<&SourceTree> {
+        self.tree.as_deref()
     }
 
     #[must_use]
@@ -439,13 +588,13 @@ impl Resolver {
     fn fallback_tsconfig(&self, importer: &str) -> Option<Arc<TsConfig>> {
         let mut directory = parent_dir(importer);
         loop {
-            let candidate = if directory.is_empty() {
-                self.root.join("tsconfig.json")
+            let relative = if directory.is_empty() {
+                "tsconfig.json".to_string()
             } else {
-                self.root.join(&directory).join("tsconfig.json")
+                format!("{directory}/tsconfig.json")
             };
-            if candidate.is_file() {
-                return self.oxc.resolve_tsconfig(candidate).ok();
+            if self.has_file(&relative) {
+                return self.oxc.resolve_tsconfig(self.root.join(relative)).ok();
             }
             if directory.is_empty() {
                 return None;
@@ -688,4 +837,39 @@ fn is_program_importer(path: &str) -> bool {
         extension,
         "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use shrike_core::SourceTree;
+
+    use super::*;
+
+    #[test]
+    fn overlay_hides_untracked_files_under_the_root() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().to_path_buf();
+        std::fs::write(root.join("tracked.ts"), "tracked").expect("tracked");
+        std::fs::write(root.join("untracked.ts"), "untracked").expect("untracked");
+        let tree = Arc::new(SourceTree::new([(
+            "tracked.ts".to_string(),
+            b"tracked".to_vec(),
+        )]));
+        let overlay = OverlayFs::new(root.clone(), Some(tree));
+
+        assert_eq!(
+            overlay
+                .read_to_string(&root.join("tracked.ts"))
+                .expect("tracked file"),
+            "tracked"
+        );
+        let error = overlay
+            .read_to_string(&root.join("untracked.ts"))
+            .expect_err("untracked file must not be readable");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(overlay.metadata(&root.join("untracked.ts")).is_err());
+        assert!(overlay.canonicalize(&root.join("untracked.ts")).is_err());
+    }
 }

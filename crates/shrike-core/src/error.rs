@@ -22,6 +22,8 @@ pub enum ShrikeError {
     Resolve(String),
     #[error("analysis error: {0}")]
     Analysis(String),
+    #[error("git objects unavailable: {0}")]
+    GitObjects(String),
     #[error("incomparable snapshots: {0}")]
     Incomparable(String),
     #[error("build evidence error: {0}")]
@@ -41,6 +43,7 @@ impl ShrikeError {
             Self::Snapshot(_) => "snapshot_error",
             Self::Resolve(_) => "resolve_error",
             Self::Analysis(_) => "analysis_error",
+            Self::GitObjects(_) => "git_objects_missing",
             Self::Incomparable(_) => "incomparable",
             Self::Evidence(_) => "evidence_error",
         }

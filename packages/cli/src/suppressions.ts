@@ -7,7 +7,7 @@
  * never hide an unknown edge. A suppression without a reason is reported, not
  * silently accepted.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { CleanupCandidate, CleanupProjection, Diagnostic } from "@shrike/protocol";
@@ -42,16 +42,26 @@ export interface SuppressionsReport {
 const SUPPRESSION = /shrike-ignore-(next-line|file)\s+([A-Za-z0-9_*,-]+)(?:\s*--\s*(.*))?/;
 
 export function parseSuppressions(root: string, files: string[]): Suppression[] {
+  const contents = new Map<string, string>();
+  for (const file of files) {
+    try {
+      contents.set(file, readFileSync(join(root, file), "utf8"));
+    } catch {
+      // A missing file has no suppressions.
+    }
+  }
+  return parseSuppressionsFromText(files, contents);
+}
+
+/** Parse suppressions from source text already loaded from a base revision. */
+export function parseSuppressionsFromText(
+  files: readonly string[],
+  contents: ReadonlyMap<string, string>,
+): Suppression[] {
   const suppressions: Suppression[] = [];
   for (const file of [...files].sort()) {
-    const path = join(root, file);
-    if (!existsSync(path)) continue;
-    let content: string;
-    try {
-      content = readFileSync(path, "utf8");
-    } catch {
-      continue;
-    }
+    const content = contents.get(file);
+    if (content === undefined) continue;
     const lines = content.split("\n");
     for (let index = 0; index < lines.length; index += 1) {
       const match = SUPPRESSION.exec(lines[index] ?? "");

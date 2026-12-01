@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use shrike_core::{EngineConfig, normalize_relative};
+use shrike_core::{EngineConfig, SourceTree, normalize_relative};
 
 use crate::path::{normalize_path, parent_dir};
 use crate::types::PackageInfo;
@@ -9,7 +9,43 @@ use crate::types::PackageInfo;
 /// Read every `tsconfig*.json` under the repository root for the resolver
 /// hash. The contents are included so a cache key changes when a config's
 /// `paths`, `baseUrl`, or `extends` chain changes.
-pub(crate) fn discover_tsconfigs(root: &Path) -> Vec<(String, String)> {
+///
+/// Tree mode reads the commit's paths and contents, so historical analysis
+/// sees the historical configuration rather than the working tree.
+pub(crate) fn discover_tsconfigs(root: &Path, tree: Option<&SourceTree>) -> Vec<(String, String)> {
+    fn is_config_name(name: &str) -> bool {
+        name == "tsconfig.json"
+            || name == "jsconfig.json"
+            || (name.starts_with("tsconfig.") && name.ends_with(".json"))
+    }
+    const SKIP: &[&str] = &[
+        "node_modules",
+        ".git",
+        ".next",
+        "dist",
+        "build",
+        "out",
+        "coverage",
+        ".shrike",
+    ];
+    if let Some(tree) = tree {
+        let mut configs = BTreeMap::new();
+        for path in tree.paths() {
+            if path.matches('/').count() > 8
+                || path.split('/').any(|segment| SKIP.contains(&segment))
+            {
+                continue;
+            }
+            let name = path.rsplit('/').next().unwrap_or(path);
+            if !is_config_name(name) {
+                continue;
+            }
+            if let Some(text) = tree.read_text(path) {
+                configs.insert(path.to_string(), text.to_string());
+            }
+        }
+        return configs.into_iter().collect();
+    }
     fn walk(root: &Path, directory: &Path, depth: usize, output: &mut BTreeMap<String, String>) {
         if depth > 8 {
             return;
@@ -22,26 +58,13 @@ pub(crate) fn discover_tsconfigs(root: &Path) -> Vec<(String, String)> {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             if path.is_dir() {
-                if matches!(
-                    name.as_str(),
-                    "node_modules"
-                        | ".git"
-                        | ".next"
-                        | "dist"
-                        | "build"
-                        | "out"
-                        | "coverage"
-                        | ".shrike"
-                ) {
+                if SKIP.contains(&name.as_str()) {
                     continue;
                 }
                 children.push(path);
                 continue;
             }
-            let is_tsconfig = name == "tsconfig.json"
-                || name == "jsconfig.json"
-                || (name.starts_with("tsconfig.") && name.ends_with(".json"));
-            if !is_tsconfig {
+            if !is_config_name(&name) {
                 continue;
             }
             let Ok(text) = std::fs::read_to_string(&path) else {
@@ -61,10 +84,61 @@ pub(crate) fn discover_tsconfigs(root: &Path) -> Vec<(String, String)> {
     configs.into_iter().collect()
 }
 
+fn path_depth(path: &str) -> usize {
+    path.matches('/').count()
+}
+
+fn workspace_globs(text: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    match value.get("workspaces") {
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(ToString::to_string)
+            .collect(),
+        Some(serde_json::Value::Object(map)) => map
+            .get("packages")
+            .and_then(serde_json::Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+fn pnpm_globs(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let rest = line.strip_prefix("- ")?;
+            let base = rest
+                .trim_matches('\'')
+                .trim_matches('"')
+                .trim_end_matches("/*")
+                .trim_end_matches("/**");
+            (!base.contains('*') && !base.starts_with('#')).then(|| base.to_string())
+        })
+        .collect()
+}
+
+/// Workspace member directories directly below `base` in a commit tree.
+fn tree_children<'a>(tree: &'a SourceTree, base: &str) -> impl Iterator<Item = &'a str> {
+    tree.directories()
+        .filter(move |directory| !directory.is_empty() && parent_dir(directory) == base)
+}
+
 pub(crate) fn load_workspaces(
     root: &Path,
     files: &BTreeSet<String>,
     config: &EngineConfig,
+    tree: Option<&SourceTree>,
 ) -> BTreeMap<String, PackageInfo> {
     let mut packages = BTreeMap::new();
     let mut directories = BTreeSet::new();
@@ -72,116 +146,95 @@ pub(crate) fn load_workspaces(
         if file.ends_with("/package.json") || file == "package.json" {
             let dir = parent_dir(file);
             if !dir.is_empty() {
-                directories.insert(dir);
+                directories.insert(dir.to_string());
             }
         }
     }
-    // Discover workspace packages by walking shallow directories. Analysis
-    // sets contain source files, not package.json, so this cannot rely on the
-    // file list alone.
-    fn discover_package_dirs(
-        root: &Path,
-        directory: &Path,
-        depth: usize,
-        output: &mut BTreeSet<String>,
-    ) {
-        if depth > 4 {
-            return;
-        }
-        let Ok(entries) = std::fs::read_dir(directory) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().to_string();
-            if matches!(
-                name.as_str(),
-                "node_modules"
-                    | ".git"
-                    | ".next"
-                    | "dist"
-                    | "build"
-                    | "out"
-                    | "coverage"
-                    | ".shrike"
-            ) {
-                continue;
-            }
-            if path.join("package.json").is_file()
-                && let Ok(relative) = path.strip_prefix(root)
+    if let Some(tree) = tree {
+        // Tracked manifests are the authoritative package set. The shallow
+        // depth limit mirrors the working-tree walk below.
+        for path in tree.paths() {
+            if path == "package.json" {
+                directories.insert(String::new());
+            } else if let Some(directory) = path.strip_suffix("/package.json")
+                && path_depth(directory) <= 4
             {
-                let normalized = normalize_path(relative);
-                if !normalized.is_empty() {
-                    output.insert(normalized);
-                }
+                directories.insert(directory.to_string());
             }
-            discover_package_dirs(root, &path, depth + 1, output);
         }
-    }
-    discover_package_dirs(root, root, 0, &mut directories);
-    // The repository root is itself a package when it has a package.json. This
-    // matters for self-references such as importing your own package name from
-    // an example or app directory inside the same repository.
-    if root.join("package.json").is_file() {
-        directories.insert(String::new());
-    }
-    // Also discover package.json files from the workspace globs, even when the
-    // host did not include them in the analysis set.
-    if let Ok(text) = std::fs::read_to_string(root.join("package.json"))
-        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
-        && let Some(workspaces) = value.get("workspaces")
-    {
-        let globs: Vec<String> = match workspaces {
-            serde_json::Value::Array(items) => items
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(ToString::to_string)
-                .collect(),
-            serde_json::Value::Object(map) => map
-                .get("packages")
-                .and_then(serde_json::Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(ToString::to_string)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        for glob in globs {
-            let base = glob.trim_end_matches("/*").trim_end_matches("/**");
-            if base.contains('*') {
-                continue;
+        if let Some(text) = tree.read_text("package.json") {
+            for glob in workspace_globs(text) {
+                let base = glob.trim_end_matches("/*").trim_end_matches("/**");
+                if base.contains('*') {
+                    continue;
+                }
+                directories.extend(tree_children(tree, base).map(ToString::to_string));
             }
-            if let Ok(entries) = std::fs::read_dir(root.join(base)) {
-                for entry in entries.flatten() {
-                    if entry.path().is_dir() {
-                        let relative = normalize_relative(&format!(
-                            "{base}/{}",
-                            entry.file_name().to_string_lossy()
-                        ));
-                        directories.insert(relative);
+        }
+        if let Some(text) = tree.read_text("pnpm-workspace.yaml") {
+            for base in pnpm_globs(text) {
+                directories.extend(tree_children(tree, &base).map(ToString::to_string));
+            }
+        }
+    } else {
+        // Discover workspace packages by walking shallow directories.
+        // Analysis sets contain source files, not package.json, so this
+        // cannot rely on the file list alone.
+        fn discover_package_dirs(
+            root: &Path,
+            directory: &Path,
+            depth: usize,
+            output: &mut BTreeSet<String>,
+        ) {
+            if depth > 4 {
+                return;
+            }
+            let Ok(entries) = std::fs::read_dir(directory) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
+                if matches!(
+                    name.as_str(),
+                    "node_modules"
+                        | ".git"
+                        | ".next"
+                        | "dist"
+                        | "build"
+                        | "out"
+                        | "coverage"
+                        | ".shrike"
+                ) {
+                    continue;
+                }
+                if path.join("package.json").is_file()
+                    && let Ok(relative) = path.strip_prefix(root)
+                {
+                    let normalized = normalize_path(relative);
+                    if !normalized.is_empty() {
+                        output.insert(normalized);
                     }
                 }
+                discover_package_dirs(root, &path, depth + 1, output);
             }
         }
-    }
-    // pnpm workspace members.
-    if let Ok(text) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
-        for line in text.lines() {
-            let line = line.trim();
-            if let Some(rest) = line.strip_prefix("- ") {
-                let base = rest
-                    .trim_matches('\'')
-                    .trim_matches('"')
-                    .trim_end_matches("/*")
-                    .trim_end_matches("/**");
-                if base.contains('*') || base.starts_with('#') {
+        discover_package_dirs(root, root, 0, &mut directories);
+        // The repository root is itself a package when it has a package.json.
+        // This matters for self-references such as importing your own package
+        // name from an example or app directory inside the same repository.
+        if root.join("package.json").is_file() {
+            directories.insert(String::new());
+        }
+        // Also discover package.json files from the workspace globs, even when
+        // the host did not include them in the analysis set.
+        if let Ok(text) = std::fs::read_to_string(root.join("package.json")) {
+            for glob in workspace_globs(&text) {
+                let base = glob.trim_end_matches("/*").trim_end_matches("/**");
+                if base.contains('*') {
                     continue;
                 }
                 if let Ok(entries) = std::fs::read_dir(root.join(base)) {
@@ -197,11 +250,36 @@ pub(crate) fn load_workspaces(
                 }
             }
         }
+        // pnpm workspace members.
+        if let Ok(text) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
+            for base in pnpm_globs(&text) {
+                if let Ok(entries) = std::fs::read_dir(root.join(&base)) {
+                    for entry in entries.flatten() {
+                        if entry.path().is_dir() {
+                            let relative = normalize_relative(&format!(
+                                "{base}/{}",
+                                entry.file_name().to_string_lossy()
+                            ));
+                            directories.insert(relative);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     for directory in directories {
-        let path = root.join(&directory).join("package.json");
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let manifest = if directory.is_empty() {
+            "package.json".to_string()
+        } else {
+            format!("{directory}/package.json")
+        };
+        let text = if let Some(tree) = tree {
+            tree.read_text(&manifest).map(ToString::to_string)
+        } else {
+            std::fs::read_to_string(root.join(&manifest)).ok()
+        };
+        let Some(text) = text else {
             continue;
         };
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {

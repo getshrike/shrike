@@ -45,9 +45,13 @@ export class ConfigError extends CliError {
 }
 
 export class EngineUnavailableError extends CliError {
-  constructor(message: string) {
+  /** Engine error code when the process answered with a structured error. */
+  readonly engineCode: string | undefined;
+
+  constructor(message: string, engineCode?: string) {
     super(ExitCode.COULD_NOT_RUN, "engine-unavailable", message);
     this.name = "EngineUnavailableError";
+    this.engineCode = engineCode;
   }
 }
 

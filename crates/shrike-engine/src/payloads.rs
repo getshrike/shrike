@@ -26,6 +26,31 @@ pub(crate) struct AnalyzePayload {
     pub(crate) config: EngineConfig,
     #[serde(default)]
     pub(crate) cache_dir: Option<String>,
+    /// Analyze the commit tree instead of the working tree.
+    #[serde(default)]
+    pub(crate) git_commit: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn analyze_payload_accepts_an_optional_git_commit() {
+        let payload: AnalyzePayload = serde_json::from_value(serde_json::json!({
+            "root": "/repo",
+            "gitCommit": "0123456789abcdef0123456789abcdef01234567",
+        }))
+        .expect("payload");
+        assert_eq!(
+            payload.git_commit.as_deref(),
+            Some("0123456789abcdef0123456789abcdef01234567")
+        );
+
+        let worktree: AnalyzePayload =
+            serde_json::from_value(serde_json::json!({ "root": "/repo" })).expect("payload");
+        assert!(worktree.git_commit.is_none());
+    }
 }
 
 #[derive(Deserialize)]
@@ -48,6 +73,18 @@ pub(crate) struct GuardPayload {
     pub(crate) head_root: String,
     pub(crate) base_snapshot: shrike_graph::GraphSnapshot,
     pub(crate) head_snapshot: shrike_graph::GraphSnapshot,
+    /// Read base sources from this commit tree instead of `base_root`.
+    #[serde(default)]
+    pub(crate) git_commit: Option<String>,
+}
+
+/// Read source text for repository-relative paths from a commit tree.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SourcesPayload {
+    pub(crate) root: String,
+    pub(crate) git_commit: String,
+    pub(crate) paths: Vec<String>,
 }
 
 #[derive(Deserialize)]

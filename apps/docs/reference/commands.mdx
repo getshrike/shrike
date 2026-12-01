@@ -12,7 +12,7 @@ The `getshrike` binary is equivalent to `shrike`. The examples use `shrike` afte
 | Command | Syntax | Purpose | Mutates | `--json` |
 | --- | --- | --- | --- | --- |
 | `init` | `shrike init [--force]` | Create `shrike.config.ts` and ignore `.shrike/` | Config and `.gitignore` | Yes |
-| `report` | `shrike report [--base <ref>] [--cleanup] [--with <analysis>] [--build <path>] [--baseline <file>] [--format sarif\|codeclimate\|gitlab\|github] [--verbose] [--quiet] [--width <n>] [--no-tui] [--allow-dirty]` | Dead-weight report (always plain; run `shrike` with no command for the TUI). `--cleanup` adds unified cleanup candidates; `--format` prints machine-readable findings for CI and code scanning | Cache only; branch scope also uses a temporary worktree | Yes |
+| `report` | `shrike report [--base <ref>] [--cleanup] [--with <analysis>] [--build <path>] [--baseline <file>] [--format sarif\|codeclimate\|gitlab\|github] [--verbose] [--quiet] [--width <n>] [--no-tui] [--allow-dirty]` | Dead-weight report (always plain; run `shrike` with no command for the TUI). `--cleanup` adds unified cleanup candidates; `--format` prints machine-readable findings for CI and code scanning | Cache only; branch scope reads base Git objects | Yes |
 | `scan` | `shrike scan [--cleanup] [--watch]` | Current-state dead-code evidence and candidates; `--watch` re-runs after edits | Cache only | Yes |
 | `deps` | `shrike deps` | Unused and unlisted dependency evidence | Cache only | Yes |
 | `delta` | `shrike delta --base <ref> [--fail-on newly-dead\|never]` | Whole-graph PR orphan delta | Cache only | Yes |
@@ -59,7 +59,7 @@ The `getshrike` binary is equivalent to `shrike`. The examples use `shrike` afte
 | `clean` | `prune` | Same branch cleanup workflow; `clean` is the public name. `clean --all` is different. |
 | `why <path#Name>` | — | Human-readable proof. `why --json` is the raw engine proof object; `proof` exposes the same object directly, while `why` adds symbol metadata in text form. |
 
-`scan`, `delta`, `plan`, and `report` are read-only with respect to project source. They may write snapshots to `.shrike/cache/`; `plan` also stores the plan for later commands. Branch-scope commands (`report --base`, `delta`, `plan`, and dry-run cleanup) create and remove a temporary worktree under `.shrike/worktrees/`.
+`scan`, `delta`, `plan`, and `report` are read-only with respect to project source. They may write snapshots to `.shrike/cache/`; `plan` also stores the plan for later commands. Branch-scope commands (`report --base`, `delta`, `plan`, and dry-run cleanup) read the base commit from the Git object database and create a temporary worktree under `.shrike/worktrees/` only when those objects are unavailable.
 
 ## Cleanup scope
 

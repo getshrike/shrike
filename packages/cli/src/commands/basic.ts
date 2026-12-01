@@ -12,7 +12,7 @@ import { SafePathError } from "../safe-path.ts";
 import { VERSION, PROTOCOL_VERSION } from "../version.ts";
 import { loadBuildEvidence } from "../build.ts";
 import { readReceipt, listReceipts, receiptsDir, summarizeReceipts } from "@shrike/receipts";
-import { analyze, analyzePair, toReceiptBuild } from "../session.ts";
+import { analyze, analyzePair, baseSourceTexts, guardPayload, toReceiptBuild } from "../session.ts";
 import { storePlan } from "../plan-store.ts";
 import { renderDelta, renderPlan } from "../render.ts";
 import type { BuildJoinResult, GuardReport, Plan, Snapshot } from "../cli-types.ts";
@@ -63,11 +63,12 @@ export async function deltaCommand(root: string, args: ParsedArgs): Promise<numb
   args.values.delete("fail-on");
   const pair = await analyzePair(root, args);
   try {
-    const { addedSuppressionWarnings, parseSuppressions, symbolLineMap } =
+    const { addedSuppressionWarnings, parseSuppressions, parseSuppressionsFromText, symbolLineMap } =
       await import("../suppressions.ts");
-    const baseSuppressions = parseSuppressions(
-      pair.baseDirectory,
-      pair.base.files.map((file) => file.path),
+    const baseFiles = pair.base.files.map((file) => file.path);
+    const baseSuppressions = parseSuppressionsFromText(
+      baseFiles,
+      await baseSourceTexts(pair, baseFiles),
     );
     const headSuppressions = parseSuppressions(
       root,
@@ -101,12 +102,7 @@ export async function planCommand(root: string, args: ParsedArgs): Promise<numbe
     if (cleanupRequested) {
       const { projectCleanupForRoot, guardCandidates } = await import("../cleanup.ts");
       const { buildCleanupPlan, renderCleanupPlan } = await import("../cleanup-plan.ts");
-      const guard = await requestEngine<GuardReport>("guard", {
-        baseRoot: pair.baseDirectory,
-        headRoot: root,
-        baseSnapshot: pair.base,
-        headSnapshot: pair.head,
-      });
+      const guard = await requestEngine<GuardReport>("guard", guardPayload(pair, root));
       const { projection, suppressions } = await projectCleanupForRoot(
         root,
         pair.head,

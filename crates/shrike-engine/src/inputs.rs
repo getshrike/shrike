@@ -43,7 +43,7 @@ pub(crate) fn is_test_file(path: &str) -> bool {
         || lower.starts_with("e2e/")
 }
 
-fn has_extension(path: &str, extensions: &[&str]) -> bool {
+pub(crate) fn has_extension(path: &str, extensions: &[&str]) -> bool {
     let extension = path
         .rsplit_once('.')
         .map_or("", |(_, extension)| extension)

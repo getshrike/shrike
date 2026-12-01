@@ -935,7 +935,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             }
         }
         if builder.config.entry_policy != EntryPolicy::Production
-            && is_vercel_function(builder.resolver.root(), path)
+            && is_vercel_function(&builder.resolver, path)
         {
             add(
                 builder,

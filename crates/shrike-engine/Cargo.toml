@@ -27,6 +27,11 @@ shrike-security = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 blake3 = { workspace = true }
+postcard = { workspace = true }
+gix-discover = { workspace = true }
+gix-hash = { workspace = true }
+gix-object = { workspace = true }
+gix-odb = { workspace = true }
 rayon = { workspace = true }
 
 [dev-dependencies]

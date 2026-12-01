@@ -173,7 +173,12 @@ static imports.
 
 ## 5. Snapshots and the orphan delta
 
-A snapshot is serialized once per commit. The delta is then:
+A snapshot is serialized once per commit. The host asks the engine for the
+base snapshot from the commit's tree in the Git object database, so a branch
+comparison does not add a second checkout. Only a shallow or promisor clone
+that lacks the objects materializes a temporary worktree, prints that fallback
+on stderr, and continues; base suppression comments and guard comparisons read
+the same commit tree through the `sources` command. The delta is then:
 
 ```text
 assert comparable(base, head)
@@ -380,6 +385,26 @@ and snapshot hashes use BLAKE3 (`blake3:`); receipt content hashes use SHA-256
 The snapshot cache key hashes the analysis version, snapshot schema, tool and
 protocol versions, config, resolver, and file hashes. **Any change to analysis output must bump `ANALYSIS_VERSION` in
 `crates/shrike-engine/src/cache.rs`**, otherwise a stale snapshot can survive.
+
+Whole-snapshot entries are backed by a content-addressed per-file summary
+cache under `.shrike/cache/v<ANALYSIS_VERSION>/summaries/<xx>/<hash>.pc`.
+A summary key covers the analysis version, the summary wire layout, the source
+profile (extension), and the source content hash, but not the path: a rename
+or a second file with identical bytes can reuse the shard. The cached record
+stores an empty path and is relocated when it is loaded. When the whole
+snapshot misses, only files whose summary shard is absent are read and
+parsed; corrupt or mismatched shards are discarded and rewritten. The cache
+is always optional, so a read-only checkout still analyzes. Set
+`SHRIKE_TIMING=1` to report `summary_hits` and `summary_misses` alongside the
+other phases.
+
+`analyze` accepts an optional `gitCommit` object id and then reads that commit's
+tree and blobs directly from the Git object database. Discovery, committed
+`.gitignore` files, `tsconfig`/`jsconfig`, workspace manifests, and module
+resolution all read the historical tree; untracked files and an installed
+`node_modules` on disk are not consulted. Missing objects, as in a shallow or
+promisor clone, fail with the `git_objects_missing` error so the host can fall
+back to a checkout instead of silently dropping files.
 
 Opt-in analyses are cached separately under
 `.shrike/cache/analyses/<analysis>/<hash>.json`. The key covers the cache

@@ -7,7 +7,7 @@ import { requestEngine } from "../engine.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { git } from "../git.ts";
 import { writeHuman, writeJson } from "../output.ts";
-import { analyzePair } from "../session.ts";
+import { analyzePair, guardPayload } from "../session.ts";
 import type { DuplicationReport, GuardFinding, GuardReport, Snapshot } from "../cli-types.ts";
 import { compareText } from "../report/format.ts";
 
@@ -95,12 +95,7 @@ export async function sessionCommand(root: string, args: ParsedArgs): Promise<nu
     const files = changedFiles(root, pair.baseCommit);
     const fileSet = new Set(files);
     const spans = symbolSpans(pair.head);
-    const guard = await requestEngine<GuardReport>("guard", {
-      baseRoot: pair.baseDirectory,
-      headRoot: root,
-      baseSnapshot: pair.base,
-      headSnapshot: pair.head,
-    });
+    const guard = await requestEngine<GuardReport>("guard", guardPayload(pair, root));
 
     const duplicates = await requestEngine<DuplicationReport>("dupes", {
       root,
