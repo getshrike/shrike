@@ -74,8 +74,13 @@ test("batches by action, kind, and confidence", () => {
   ]));
   assert.equal(plan.totals.actionable, 3);
   assert.equal(plan.totals.batches, 2);
-  assert.deepEqual(plan.batches.map((batch) => batch.action), ["delete-symbol", "remove-member"]);
-  assert.deepEqual(plan.batches[0].subjects, ["src/a.ts#one", "src/b.ts#two"]);
+  assert.deepEqual(
+    plan.batches.map((batch) => batch.action).sort(),
+    ["delete-symbol", "remove-member"],
+  );
+  const symbols = plan.batches.find((batch) => batch.action === "delete-symbol");
+  assert.deepEqual(symbols.subjects, ["src/a.ts#one", "src/b.ts#two"]);
+  for (const batch of plan.batches) assert.match(batch.id, /^batch_[0-9a-f]{16}$/);
 });
 
 test("same-action candidates share a batch even in the same file", () => {

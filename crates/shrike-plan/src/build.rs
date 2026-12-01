@@ -78,31 +78,26 @@ pub fn build_plan(
 
     let max_symbols = config.batch_policy.max_symbols.max(1) as usize;
     let max_files = config.batch_policy.max_files.max(1) as usize;
-    let mut batches = Vec::new();
+    let mut groups: Vec<(Vec<String>, Vec<String>, u32)> = Vec::new();
     let mut current_symbols: Vec<String> = Vec::new();
     let mut current_files: Vec<String> = Vec::new();
-    let flush =
-        |symbols: &mut Vec<String>, files: &mut Vec<String>, batches: &mut Vec<PlanBatch>| {
-            if symbols.is_empty() {
-                return;
-            }
-            symbols.sort();
-            symbols.dedup();
-            files.sort();
-            files.dedup();
-            let lines: u32 = symbols
-                .iter()
-                .filter_map(|key| by_key.get(key.as_str()).copied())
-                .map(|symbol| symbol.lines)
-                .sum();
-            batches.push(PlanBatch {
-                id: format!("batch_{}", batches.len() + 1),
-                symbols: std::mem::take(symbols),
-                files: std::mem::take(files),
-                lines,
-                patch: String::new(),
-            });
-        };
+    let flush = |symbols: &mut Vec<String>,
+                 files: &mut Vec<String>,
+                 groups: &mut Vec<(Vec<String>, Vec<String>, u32)>| {
+        if symbols.is_empty() {
+            return;
+        }
+        symbols.sort();
+        symbols.dedup();
+        files.sort();
+        files.dedup();
+        let lines: u32 = symbols
+            .iter()
+            .filter_map(|key| by_key.get(key.as_str()).copied())
+            .map(|symbol| symbol.lines)
+            .sum();
+        groups.push((std::mem::take(symbols), std::mem::take(files), lines));
+    };
     for (_sort, symbols, files) in units {
         let new_files = files
             .iter()
@@ -112,7 +107,7 @@ pub fn build_plan(
             && (current_symbols.len() + symbols.len() > max_symbols
                 || current_files.len() + new_files > max_files)
         {
-            flush(&mut current_symbols, &mut current_files, &mut batches);
+            flush(&mut current_symbols, &mut current_files, &mut groups);
         }
         current_symbols.extend(symbols);
         for file in files {
@@ -121,7 +116,29 @@ pub fn build_plan(
             }
         }
     }
-    flush(&mut current_symbols, &mut current_files, &mut batches);
+    flush(&mut current_symbols, &mut current_files, &mut groups);
+
+    // The plan seed is content-addressed before any id is minted, so a batch
+    // id cannot depend on list position. Sorted symbols are the batch identity.
+    let delta_hash = delta.hash();
+    // `selected` is a BTreeSet, so the seed does not inherit the input order
+    // of the delta items. The wire `delta_hash` is kept as plan metadata.
+    let seed = hash_json(&(&selected, &groups, &blocked, &config.config_hash()));
+    let plan_id = format!("plan_{}", short_hash(&seed));
+    let mut batches: Vec<PlanBatch> = groups
+        .into_iter()
+        .map(|(symbols, files, lines)| PlanBatch {
+            id: format!(
+                "batch_{}",
+                short_hash(&hash_json(&(plan_id.clone(), &symbols)))
+            ),
+            symbols,
+            files,
+            lines,
+            patch: String::new(),
+        })
+        .collect();
+    batches.sort_by(|left, right| left.id.cmp(&right.id));
 
     let total_symbols: usize = batches.iter().map(|batch| batch.symbols.len()).sum();
     let total_files: usize = batches
@@ -130,16 +147,9 @@ pub fn build_plan(
         .collect::<BTreeSet<_>>()
         .len();
     let total_lines: u32 = batches.iter().map(|batch| batch.lines).sum();
-    let delta_hash = delta.hash();
-    let id_input = hash_json(&(
-        delta_hash.clone(),
-        &batches,
-        &blocked,
-        &config.config_hash(),
-    ));
     DeletionPlan {
         schema_version: "1.0".to_string(),
-        id: format!("plan_{}", short_hash(&id_input)),
+        id: plan_id,
         base: delta.base.clone(),
         head: delta.head.clone(),
         delta_hash,

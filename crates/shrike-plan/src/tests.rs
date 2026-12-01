@@ -202,3 +202,36 @@ fn a_dead_declaration_and_its_barrel_specifier_share_a_batch() {
             .any(|symbol| symbol == "lib/decl.ts#dead0")
     }));
 }
+
+#[test]
+fn batch_ids_do_not_depend_on_input_order() {
+    let mut forward = Vec::new();
+    for name in ["a", "b", "c", "d"] {
+        forward.push(symbol("lib/one.ts", name, "function"));
+        forward.push(symbol("lib/two.ts", name, "function"));
+    }
+    let mut reversed = forward.clone();
+    reversed.reverse();
+    let config = EngineConfig::default();
+    let left = build_plan(
+        &snapshot(forward.clone(), Vec::new()),
+        &delta(&snapshot(forward, Vec::new())),
+        &config,
+    );
+    let right = build_plan(
+        &snapshot(reversed.clone(), Vec::new()),
+        &delta(&snapshot(reversed, Vec::new())),
+        &config,
+    );
+    assert_eq!(left.id, right.id);
+    assert_eq!(
+        serde_json::to_value(&left.batches).expect("left batches"),
+        serde_json::to_value(&right.batches).expect("right batches")
+    );
+    assert!(
+        left.batches
+            .iter()
+            .all(|batch| batch.id.starts_with("batch_")),
+        "batch ids must still use the declared prefix"
+    );
+}

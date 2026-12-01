@@ -292,8 +292,9 @@ export async function buildCurrentPlan(
     delta,
     config: engineConfig(config),
   });
-  return {
-    plan: recountCurrentPlan(plan, snapshot, changedFiles),
-    snapshot, head, dirty, build, delta,
-  };
+  // Compatibility step: the engine plans once from the synthetic delta, but
+  // e2e-clean-all and e2e-session require the host to re-attribute whole-file
+  // candidates to batches before applying them. Track A Phase 5 owns the
+  // deletion-plan schema change that will let the engine own this pass.
+  return { plan: recountCurrentPlan(plan, snapshot, changedFiles), snapshot, head, dirty, build, delta };
 }
