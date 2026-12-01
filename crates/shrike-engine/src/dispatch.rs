@@ -83,9 +83,41 @@ fn write_snapshot_result<W: std::io::Write>(
         let mut input = DependencyInput::from(snapshot);
         input.packages = packages;
         writer.write_all(b",\"dependencyInput\":")?;
-        serde_json::to_writer(&mut *writer, &input)?;
+        let bytes = {
+            let mut counted = CountingWriter {
+                inner: &mut *writer,
+                bytes: 0,
+            };
+            serde_json::to_writer(&mut counted, &input)?;
+            counted.bytes
+        };
+        // A declared envelope field carries the exact projection byte length.
+        // The host reads it from a bounded suffix scan and splices the snapshot
+        // without searching the whole response or decoding it.
+        writer.write_all(b",\"dependencyInputBytes\":\"")?;
+        write!(writer, "{:016x}", bytes)?;
+        writer.write_all(b"\"")?;
     }
     writer.write_all(b"},\"error\":null}\n")
+}
+
+/// Count bytes written without buffering the value. Only the small dependency
+/// projection goes through here; the snapshot is still written verbatim.
+struct CountingWriter<'a, W: ?Sized> {
+    inner: &'a mut W,
+    bytes: u64,
+}
+
+impl<W: std::io::Write + ?Sized> std::io::Write for CountingWriter<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.inner.write(bytes)?;
+        self.bytes += written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// The subset of the snapshot dependency analysis needs.
@@ -560,5 +592,69 @@ mod command_contract_tests {
             dispatch(&request("definitely-not-a-command")),
             Err(ShrikeError::UnknownCommand(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod envelope_tests {
+    use std::fs;
+
+    use shrike_core::EngineConfig;
+    use tempfile::tempdir;
+
+    use super::write_snapshot_result;
+    use crate::analyze::analyze_payload;
+    use crate::payloads::AnalyzePayload;
+
+    /// A scan response declares the exact projection byte length so the host
+    /// can splice the snapshot by offset instead of searching for a marker.
+    #[test]
+    fn scan_response_declares_exact_projection_length() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path();
+        fs::write(root.join("package.json"), r#"{"name":"scan-envelope"}"#).expect("manifest");
+        fs::write(root.join("a.ts"), "export const a = 1;\n").expect("source");
+        let analyzed = analyze_payload(&AnalyzePayload {
+            root: root.to_string_lossy().into_owned(),
+            config: EngineConfig::default(),
+            cache_dir: Some(temp.path().join("cache").to_string_lossy().into_owned()),
+            git_commit: None,
+        })
+        .expect("analyzed");
+
+        let mut out = Vec::new();
+        write_snapshot_result(
+            &mut out,
+            "req_scan",
+            &analyzed,
+            Some(&[]),
+            Some((&analyzed.snapshot, &[])),
+        )
+        .expect("write");
+        let line = String::from_utf8(out).expect("utf8");
+
+        const PROJECTION_FIELD_LEN: usize = ",\"dependencyInput\":".len();
+        let field = ",\"dependencyInputBytes\":\"";
+        let field_at = line.rfind(field).expect("length field");
+        let hex = &line[field_at + field.len()..field_at + field.len() + 16];
+        assert!(
+            hex.bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        );
+        let length = u64::from_str_radix(hex, 16).expect("hex length");
+        let result_end = line.rfind(",\"error\":null}").expect("error field") - 1;
+        assert_eq!(line.as_bytes()[result_end], b'}');
+        let projection_start = field_at - length as usize;
+        assert_eq!(
+            &line[projection_start - PROJECTION_FIELD_LEN..projection_start],
+            ",\"dependencyInput\":"
+        );
+        let projection: serde_json::Value =
+            serde_json::from_str(&line[projection_start..field_at]).expect("projection json");
+        assert!(projection["candidateCount"].is_number());
+        assert!(projection["diagnostics"].is_array());
+        let envelope: serde_json::Value = serde_json::from_str(line.trim_end()).expect("envelope");
+        assert_eq!(envelope["result"]["dependencyInputBytes"], hex);
+        assert_eq!(envelope["result"]["dependencyInput"], projection);
     }
 }

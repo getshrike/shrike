@@ -86,6 +86,69 @@
         }
       }
     },
+    "dependencyInputBytes": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "Fixed-width hex byte length of result.dependencyInput. The host reads it from a bounded suffix and splices the snapshot without decoding it."
+    },
+    "dependencyInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files", "generatedFiles", "unparsedFiles", "unknowns", "modules",
+        "entries", "moduleKeys", "liveModules", "diagnostics", "candidateCount",
+        "unusedFileCount"
+      ],
+      "properties": {
+        "files": { "type": "array", "items": { "type": "string" } },
+        "generatedFiles": { "type": "array", "items": { "type": "string" } },
+        "unparsedFiles": { "type": "array", "items": { "type": "string" } },
+        "unknowns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file"],
+            "properties": {
+              "file": { "type": "string" },
+              "package": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "specifiers"],
+            "properties": {
+              "path": { "type": "string" },
+              "specifiers": { "type": "array", "items": { "type": "string" } },
+              "external": { "type": "array", "items": { "type": "string" } },
+              "typeRefs": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["symbol", "framework"],
+            "properties": {
+              "symbol": { "type": "string" },
+              "framework": { "type": "string" }
+            }
+          }
+        },
+        "moduleKeys": { "type": "array", "items": { "type": "string" } },
+        "liveModules": { "type": "array", "items": { "type": "string" } },
+        "packages": { "type": "array", "items": { "type": "object" } },
+        "diagnostics": { "type": "array", "description": "The snapshot diagnostics, in the graph-snapshot diagnostic shape." },
+        "candidateCount": { "type": "number" },
+        "unusedFileCount": { "type": "number" }
+      }
+    },
     "batchPolicy": {
       "type": "object",
       "additionalProperties": false,
@@ -624,7 +687,15 @@
         "result": {
           "oneOf": [
             {
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "dependencyInput": {
+                  "$ref": "#/$defs/dependencyInput"
+                },
+                "dependencyInputBytes": {
+                  "$ref": "#/$defs/dependencyInputBytes"
+                }
+              }
             },
             {
               "type": "null"
