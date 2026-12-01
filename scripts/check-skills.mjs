@@ -22,17 +22,12 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { commandNames } from "../packages/cli/src/commands/spec.ts";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const skillsRoot = join(root, "skills");
 const distSkillsRoot = join(root, "packages", "cli", "dist", "skills");
-const COMMANDS = new Set([
-  "arch", "badge", "baseline", "cache", "ci", "clean", "coverage", "dashboard",
-  "delta", "deps", "dupes", "evidence", "explain", "flags", "guard", "health",
-  "hook", "init", "install", "lsp", "mcp", "migrate", "mutation", "plan",
-  "plugin-check", "proof", "prune", "receipt", "recover", "report", "scan",
-  "security", "session", "similar", "style", "suppressions", "type-aware",
-  "verify", "version", "viz", "why",
-]);
+const COMMANDS = new Set(commandNames());
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ABSOLUTE_PATHS = [
   /\/home\//, /\/Users\//, /\/tmp\//, /\/var\//, /\/etc\//,

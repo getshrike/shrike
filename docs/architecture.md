@@ -111,7 +111,7 @@ after changes.
 | Unified candidate, evidence, or confidence | `crates/shrike-core/src/cleanup.rs` → `crates/shrike-engine/src/cleanup.rs` |
 | Clone, health, architecture, CSS, flag, or security analysis | matching `crates/shrike-*` crate and `crates/shrike-engine/src/optin.rs` |
 | Coverage, type-aware, similar, or mutation behavior | matching `packages/*` package and `packages/cli/src/commands/` |
-| New CLI flag or output | `packages/cli/src/` (+ schema if JSON shape changes) |
+| New CLI command or flag | `packages/cli/src/commands/spec.ts` (name, help, arity, engine mapping, lazy handler) → `args.ts` / `render.ts` / `main.ts` (+ schema if JSON shape changes) |
 | Verifier check/baseline behavior | `packages/verifier/src/` |
 | Receipt field | `schemas/receipt.schema.json`, `packages/receipts` |
 | New fixture or gate | [testing.md](testing.md) |
