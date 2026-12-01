@@ -50,3 +50,22 @@ fn output_is_deterministic() {
     let second = serde_json::to_vec(&report(source)).unwrap();
     assert_eq!(first, second);
 }
+
+#[test]
+fn comments_and_strings_do_not_trigger_findings() {
+    let report = report(
+        "// exec(req.query.cmd) would be unsafe\nexport function run() {\n  const note = \"exec(req.query.cmd)\";\n  return note;\n}\n",
+    );
+    assert_eq!(report.summary.candidates, 0);
+    assert_eq!(report.summary.blind_spots, 0);
+}
+
+#[test]
+fn unrelated_validated_name_does_not_sanitize_a_sink() {
+    let report = report(
+        "export function handler(req) {\n  const validated = false;\n  const cmd = req.query.cmd;\n  exec(cmd);\n}\n",
+    );
+    assert_eq!(report.summary.candidates, 1);
+    assert!(!report.candidates[0].sanitized);
+    assert_eq!(report.candidates[0].confidence, "probable");
+}

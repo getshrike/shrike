@@ -241,9 +241,9 @@ authorize a deletion on their own. The verifier remains the only authority.
 | Guard-and-Go (`shrike guard`) | Dead code retained behind a new guard or fallback after a change | on for deltas |
 | Health (`shrike health`) | Cyclomatic complexity, CRAP, and churn hotspots | off |
 | Architecture (`shrike arch`) | SCC cycles and zone-boundary violations | off |
-| Flags (`shrike flags`) | Feature-flag reads, providers, retirement reasons, and optional age | off |
-| Styling (`shrike style`) | Unused CSS Module classes, keyframes, font faces, custom-property tokens, duplicate blocks, broken references | off |
-| Security (`shrike security`) | Source-to-sink candidates and blind spots; never auto-fixes | off |
+| Flags (`shrike flags`) | Feature-flag reads, providers, retirement reasons, and optional age; reads are AST-resolved, so comments and strings never count | off |
+| Styling (`shrike style`) | Unused CSS Module classes, keyframes, font faces, custom-property tokens, duplicate blocks, broken references; `composes` and `:global`/`:local` scopes are respected | off |
+| Security (`shrike security`) | AST source-to-sink candidates and blind spots; never auto-fixes | off |
 | Similarity (`shrike similar`) | Optional AST-shingle pairs with MinHash/LSH proposal, cached by input hash | off |
 | Mutation (`shrike mutation`) | Surviving AST-span mutants against a baseline; skips vendor, generated, side-effectful, and public files by default | off |
 

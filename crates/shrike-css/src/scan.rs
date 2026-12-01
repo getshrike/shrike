@@ -63,6 +63,7 @@ struct Parsed {
     token_defs: Vec<CssDef>,
     vars: BTreeSet<String>,
     var_refs: Vec<(String, String, Span)>,
+    composes: BTreeSet<String>,
     values: Vec<String>,
     animation_dynamic: bool,
     font_family_dynamic: bool,
@@ -160,35 +161,145 @@ fn compound_is_class_only(part: &str) -> bool {
     saw_class
 }
 
-fn classes_in_selector(selector: &str) -> Vec<String> {
+fn classes_in_selector(selector: &str) -> Vec<(String, bool)> {
+    let bytes = selector.as_bytes();
     let mut names = Vec::new();
-    let mut chars = selector.char_indices().peekable();
-    while let Some((_, ch)) = chars.next() {
-        if ch == '.' {
-            let mut name = String::new();
-            while let Some((_, next)) = chars.peek() {
-                if next.is_alphanumeric() || *next == '_' || *next == '-' {
-                    name.push(*next);
-                    chars.next();
-                } else {
-                    break;
+    // `:global(...)`/`:local(...)` scopes, keyed by paren depth. The bool is
+    // true for global scope. A bare `:global`/`:local` keeps applying until a
+    // later scope overrides it.
+    let mut scopes: Vec<(usize, bool)> = Vec::new();
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\'' | b'"' => {
+                let quote = bytes[index];
+                index += 1;
+                while index < bytes.len() {
+                    if bytes[index] == b'\\' {
+                        index += 2;
+                        continue;
+                    }
+                    if bytes[index] == quote {
+                        break;
+                    }
+                    index += 1;
+                }
+                index += 1;
+            }
+            b'(' => {
+                depth += 1;
+                index += 1;
+            }
+            b')' => {
+                if scopes
+                    .last()
+                    .is_some_and(|(scope_depth, _)| *scope_depth == depth)
+                {
+                    scopes.pop();
+                }
+                depth = depth.saturating_sub(1);
+                index += 1;
+            }
+            b':' => {
+                index += 1;
+                if index < bytes.len() && bytes[index] == b':' {
+                    index += 1;
+                }
+                let start = index;
+                while index < bytes.len()
+                    && (bytes[index].is_ascii_alphanumeric()
+                        || bytes[index] == b'_'
+                        || bytes[index] == b'-')
+                {
+                    index += 1;
+                }
+                let pseudo = &selector[start..index];
+                if pseudo == "global" || pseudo == "local" {
+                    let global = pseudo == "global";
+                    if index < bytes.len() && bytes[index] == b'(' {
+                        depth += 1;
+                        index += 1;
+                    }
+                    scopes.push((depth, global));
                 }
             }
-            if !name.is_empty() {
-                names.push(name);
+            b'.' => {
+                index += 1;
+                let start = index;
+                while index < bytes.len()
+                    && (bytes[index].is_ascii_alphanumeric()
+                        || bytes[index] == b'_'
+                        || bytes[index] == b'-'
+                        || bytes[index] >= 0x80)
+                {
+                    index += 1;
+                }
+                if index > start {
+                    let global = scopes.last().is_some_and(|(_, global)| *global);
+                    names.push((selector[start..index].to_string(), !global));
+                }
             }
+            _ => index += 1,
         }
     }
     names
 }
 
+/// Class names referenced by a `composes` declaration.
+///
+/// `global(...)` names a class outside the module, and anything after `from`
+/// is the stylesheet import specifier. Both are skipped.
+fn composes_classes(value: &str) -> Vec<String> {
+    let mut classes = Vec::new();
+    let lower = value.to_ascii_lowercase();
+    let head = lower
+        .find(" from ")
+        .map_or(value, |position| &value[..position]);
+    let mut rest = head;
+    while !rest.is_empty() {
+        let trimmed = rest.trim_start();
+        if trimmed.len() != rest.len() {
+            rest = trimmed;
+            continue;
+        }
+        if let Some(stripped) = rest.strip_prefix("global(") {
+            let mut depth = 1usize;
+            let mut consumed = stripped.len();
+            for (offset, ch) in stripped.char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            consumed = offset + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            rest = &stripped[consumed..];
+            continue;
+        }
+        let end = rest
+            .char_indices()
+            .find(|(_, ch)| !(ch.is_alphanumeric() || *ch == '_' || *ch == '-' || !ch.is_ascii()))
+            .map_or(rest.len(), |(offset, _)| offset);
+        if end == 0 {
+            let width = rest.chars().next().map_or(0, char::len_utf8);
+            rest = &rest[width..];
+        } else {
+            classes.push(rest[..end].to_string());
+            rest = &rest[end..];
+        }
+    }
+    classes
+}
+
 fn declarations(body: &str, body_start: usize) -> Vec<Decl> {
     let mut result = Vec::new();
-    let mut cursor = 0;
-    while cursor < body.len() {
-        let end = body[cursor..]
-            .find(';')
-            .map_or(body.len(), |offset| cursor + offset);
+    for (cursor, end) in declaration_parts(body) {
         let part = &body[cursor..end];
         if let Some(colon) = part.find(':') {
             let property = part[..colon].trim();
@@ -205,13 +316,49 @@ fn declarations(body: &str, body_start: usize) -> Vec<Decl> {
                 });
             }
         }
-        cursor = if end < body.len() {
-            end + 1
-        } else {
-            body.len()
-        };
     }
     result
+}
+
+/// Ranges of top-level declarations.
+///
+/// A `;` inside a quoted string or `url(...)` is not a declaration boundary.
+fn declaration_parts(body: &str) -> Vec<(usize, usize)> {
+    let bytes = body.as_bytes();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut index = 0;
+    let mut quote: Option<u8> = None;
+    let mut depth = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match quote {
+            Some(open) => {
+                if byte == b'\\' {
+                    index += 2;
+                    continue;
+                }
+                if byte == open {
+                    quote = None;
+                }
+            }
+            None => match byte {
+                b'\'' | b'"' => quote = Some(byte),
+                b'(' => depth += 1,
+                b')' => depth = depth.saturating_sub(1),
+                b';' if depth == 0 => {
+                    parts.push((start, index));
+                    start = index + 1;
+                }
+                _ => {}
+            },
+        }
+        index += 1;
+    }
+    if start < body.len() {
+        parts.push((start, body.len()));
+    }
+    parts
 }
 
 /// Exact span for a declaration that owns its line, including the newline.
@@ -464,6 +611,37 @@ fn var_references(body: &str) -> Vec<String> {
     names
 }
 
+/// The first `{` or `;` outside quotes and parentheses.
+fn next_rule_boundary(source: &str, start: usize, end: usize) -> Option<(usize, u8)> {
+    let bytes = source.as_bytes();
+    let mut index = start;
+    let mut quote: Option<u8> = None;
+    let mut depth = 0usize;
+    while index < end {
+        let byte = bytes[index];
+        match quote {
+            Some(open) => {
+                if byte == b'\\' {
+                    index += 2;
+                    continue;
+                }
+                if byte == open {
+                    quote = None;
+                }
+            }
+            None => match byte {
+                b'\'' | b'"' => quote = Some(byte),
+                b'(' => depth += 1,
+                b')' => depth = depth.saturating_sub(1),
+                b'{' | b';' if depth == 0 => return Some((index, byte)),
+                _ => {}
+            },
+        }
+        index += 1;
+    }
+    None
+}
+
 fn parse_css(input: &CssInput) -> Parsed {
     let source = strip_comments(&input.source);
     let index = LineIndex::new(&input.source);
@@ -488,22 +666,45 @@ fn parse_range(
     let mut cursor = start;
     let mut segment = start;
     while cursor < end {
-        let Some(open) = source[cursor..end].find('{').map(|offset| cursor + offset) else {
+        let Some((boundary, kind)) = next_rule_boundary(source, cursor, end) else {
             break;
         };
+        if kind == b';' {
+            // A statement at-rule (`@value`, `@import`, `@charset`, ...) or a
+            // preprocessor variable has no block. Skip it so the following
+            // selector is not swallowed into this segment.
+            cursor = boundary + 1;
+            segment = cursor;
+            continue;
+        }
+        let open = boundary;
         let selector = source[segment..open].trim().to_string();
         let mut depth = 1usize;
         let mut close = open + 1;
+        let mut quote: Option<u8> = None;
         while close < end {
-            match source.as_bytes()[close] {
-                b'{' => depth += 1,
-                b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
+            let byte = source.as_bytes()[close];
+            match quote {
+                Some(open_quote) => {
+                    if byte == b'\\' {
+                        close += 2;
+                        continue;
+                    }
+                    if byte == open_quote {
+                        quote = None;
                     }
                 }
-                _ => {}
+                None => match byte {
+                    b'\'' | b'"' => quote = Some(byte),
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                },
             }
             close += 1;
         }
@@ -592,23 +793,28 @@ fn parse_range(
             parsed.token_defs.extend(inner.token_defs);
             parsed.vars.extend(inner.vars);
             parsed.var_refs.extend(inner.var_refs);
+            parsed.composes.extend(inner.composes);
             parsed.values.extend(inner.values);
             parsed.animation_dynamic |= inner.animation_dynamic;
             parsed.font_family_dynamic |= inner.font_family_dynamic;
         } else if !selector.starts_with('@') {
-            let rule_classes = classes_in_selector(&selector);
+            let selector_classes = classes_in_selector(&selector);
+            let rule_classes: Vec<String> = selector_classes
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect();
             let selector_start =
                 segment + (source[segment..open].len() - source[segment..open].trim_start().len());
             let removal_span = (top_level && selector_is_class_only(&selector))
                 .then(|| index.span(&input.source, selector_start as u32, (close + 1) as u32));
-            for name in &rule_classes {
+            for (name, local) in &selector_classes {
                 parsed.classes.push(ClassDef {
                     name: name.clone(),
                     file: input.path.clone(),
                     span,
                     removal_span,
                     rule_classes: rule_classes.clone(),
-                    module,
+                    module: module && *local,
                 });
             }
             for decl in declarations(body, open + 1) {
@@ -645,6 +851,11 @@ fn parse_range(
                             }
                         }
                         None => parsed.font_family_dynamic = true,
+                    }
+                }
+                if property.eq_ignore_ascii_case("composes") {
+                    for name in composes_classes(value) {
+                        parsed.composes.insert(name);
                     }
                 }
                 if property.starts_with("--") {
@@ -831,9 +1042,14 @@ fn scan_source(input: &CssInput) -> Usage {
 }
 
 fn normalize_block(body: &str) -> String {
-    let mut parts: Vec<String> = body
-        .split(';')
-        .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+    let mut parts: Vec<String> = declaration_parts(body)
+        .into_iter()
+        .map(|(start, end)| {
+            body[start..end]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .filter(|part| !part.is_empty())
         .collect();
     parts.sort();
@@ -949,7 +1165,8 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
                 continue;
             }
             saw_css = true;
-            let parsed = parse_css(input);
+            let mut parsed = parse_css(input);
+            usage.classes.extend(std::mem::take(&mut parsed.composes));
             classes.extend(parsed.classes);
             blocks.extend(parsed.blocks);
             keyframes.extend(parsed.keyframes);

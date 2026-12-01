@@ -15,7 +15,7 @@ pub use types::{
 };
 
 /// Bumped when source, sink, or sanitizer patterns change.
-pub const SECURITY_ANALYSIS_VERSION: &str = "1";
+pub const SECURITY_ANALYSIS_VERSION: &str = "2";
 
 #[cfg(test)]
 mod tests;

@@ -15,7 +15,7 @@ pub use types::{
 };
 
 /// Bumped when provider patterns or retirement reasons change.
-pub const FLAGS_ANALYSIS_VERSION: &str = "2";
+pub const FLAGS_ANALYSIS_VERSION: &str = "3";
 
 #[cfg(test)]
 mod tests;
