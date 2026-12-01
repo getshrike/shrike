@@ -121,3 +121,70 @@ test("a cached run matches an uncached run", async (t) => {
   assert.deepEqual(cached, first);
   assert.deepEqual(again, first);
 });
+
+test("2,000 functions are bounded by LSH banding, not all pairs", { timeout: 30_000 }, async (t) => {
+  const root = workspace(t);
+  const templates = [
+    "a = b + 1;",
+    "if (a) { b = 1; } else { b = 2; }",
+    "for (const x of a) { b += x; }",
+    "while (a > b) { a -= 1; }",
+    "switch (a) { case 1: b = 2; break; default: b = 3; }",
+    "try { b = a(); } catch (error) { b = error; }",
+    "b = a.map((x) => x + 1);",
+    "b = { x: a, y: [1, 2, 3] };",
+    "if (a && b) { a(); } else if (a || b) { b(); }",
+    "b = a ? b : a;",
+    "do { a -= 1; } while (a > 0);",
+    "b = `${a}-${b}`;",
+    "for (let i = 0; i < a; i += 1) { b = i; }",
+    "b = new Map([[a, b]]);",
+    "b = a.filter(Boolean).length;",
+    "if (!a) { return b; }",
+    'b = [a, b].join("-");',
+    "b = a instanceof Map ? 1 : 0;",
+    'b = typeof a === "string" ? a : String(a);',
+    "b = a ?? b;",
+  ];
+  const choose = (seed) => {
+    const indices = templates.map((_, index) => index);
+    let state = seed >>> 0;
+    for (let index = indices.length - 1; index > 0; index -= 1) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      const swap = state % (index + 1);
+      [indices[index], indices[swap]] = [indices[swap], indices[index]];
+    }
+    return indices.slice(0, 6);
+  };
+  const chunks = [];
+  const symbols = [];
+  let offset = 0;
+  for (let index = 0; index < 2_000; index += 1) {
+    const lines = choose(index + 1).map((choice) => `  ${templates[choice]}`);
+    const body = `export function f${index}(a, b) {\n${lines.join("\n")}\n  return a;\n}\n`;
+    symbols.push({
+      key: `src/many.ts#f${index}`,
+      name: `f${index}`,
+      kind: "function",
+      file: "src/many.ts",
+      span: { start: offset, end: offset + body.length },
+    });
+    chunks.push(body);
+    offset += body.length;
+  }
+  const files = [write(root, "src/many.ts", chunks.join(""))];
+  const started = process.hrtime.bigint();
+  const report = await analyzeSimilar(root, { files, symbols }, {
+    cacheDir: null,
+    threshold: 0.9,
+    maxCandidates: 20,
+  });
+  const elapsedMs = Number(process.hrtime.bigint() - started) / 1_000_000;
+  assert.equal(
+    report.diagnostics.some((diagnostic) => diagnostic.message.startsWith("pair generation stopped")),
+    false,
+    "all-pairs generation would hit the truncation cap; LSH banding must not",
+  );
+  assert.ok(report.candidates.length <= 20);
+  assert.ok(elapsedMs < 10_000, `2,000 functions took ${Math.round(elapsedMs)}ms`);
+});
