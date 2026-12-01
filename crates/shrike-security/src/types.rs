@@ -55,6 +55,8 @@ pub struct SecurityBlindSpot {
 pub struct SecurityDiagnostic {
     pub code: String,
     pub message: String,
+    pub category: shrike_core::DiagnosticCategory,
+    pub actionable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
 }

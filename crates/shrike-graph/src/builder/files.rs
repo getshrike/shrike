@@ -618,6 +618,8 @@ impl<'a> Builder<'a> {
                 if !is_component_file(&summary.path) {
                     diagnostics.push(
                         Diagnostic::warning(
+                            shrike_core::DiagnosticCategory::Parse,
+                            true,
                             "unparsed_file",
                             "file could not be parsed; its symbols are not deletion candidates",
                         )
@@ -723,8 +725,7 @@ impl<'a> Builder<'a> {
             }
             for (name, span) in invalid {
                 self.diagnostics.push(
-                    Diagnostic::error(
-                        "invalid_client_export",
+                    Diagnostic::error(shrike_core::DiagnosticCategory::Boundary, true, "invalid_client_export",
                         format!(
                             "`{name}` cannot be exported from a `\"use client\"` Next.js route; Next.js resolves it on the server and fails the build"
                         ),
@@ -753,8 +754,7 @@ impl<'a> Builder<'a> {
             }
             for export in &summary.invalid_server_exports {
                 self.diagnostics.push(
-                    Diagnostic::warning(
-                        "invalid_server_export",
+                    Diagnostic::warning(shrike_core::DiagnosticCategory::Boundary, true, "invalid_server_export",
                         format!(
                             "`{}` cannot be exported from a \"use server\" module; Next.js requires every action export to be an async function",
                             export.name
@@ -790,8 +790,7 @@ impl<'a> Builder<'a> {
         for summary in summaries.iter() {
             for site in &summary.misplaced_directives {
                 self.diagnostics.push(
-                    Diagnostic::warning(
-                        "misplaced_directive",
+                    Diagnostic::warning(shrike_core::DiagnosticCategory::Boundary, true, "misplaced_directive",
                         format!(
                             "\"{}\" is ignored because it is not in the leading prologue; move it to the top of the file",
                             site.directive
@@ -897,8 +896,7 @@ impl<'a> Builder<'a> {
                 server_span
             };
             self.diagnostics.push(
-                Diagnostic::warning(
-                    "mixed_client_server_barrel",
+                Diagnostic::warning(shrike_core::DiagnosticCategory::Boundary, true, "mixed_client_server_barrel",
                     format!(
                         "barrel re-exports both a \"use client\" module (`{client_source}`) and a server-only module (`{server_source}`); one import drags the other's directive across the RSC boundary"
                     ),
@@ -955,6 +953,8 @@ impl<'a> Builder<'a> {
             if let Some((reason, span)) = summary_server_only_import_reason(client) {
                 diagnostics.push(
                     Diagnostic::warning(
+                        shrike_core::DiagnosticCategory::Boundary,
+                        true,
                         "client_server_leak",
                         format!(
                             "\"use client\" module directly imports server-only code: {reason}"
@@ -1014,8 +1014,7 @@ impl<'a> Builder<'a> {
                 .get(&chain[chain.len() - 1])
                 .cloned()
                 .unwrap_or_default();
-            let mut diagnostic = Diagnostic::warning(
-                "client_server_leak",
+            let mut diagnostic = Diagnostic::warning(shrike_core::DiagnosticCategory::Boundary, true, "client_server_leak",
                 format!(
                     "\"use client\" module transitively imports server-only code ({reason}); import path: {}",
                     chain.join(" -> ")
@@ -1246,9 +1245,14 @@ impl<'a> Builder<'a> {
             }
             for (message, span) in findings {
                 self.diagnostics.push(
-                    Diagnostic::error("invalid_route_segment_config", message)
-                        .in_file(path)
-                        .at(span),
+                    Diagnostic::error(
+                        shrike_core::DiagnosticCategory::Routing,
+                        true,
+                        "invalid_route_segment_config",
+                        message,
+                    )
+                    .in_file(path)
+                    .at(span),
                 );
             }
         }
@@ -1321,9 +1325,14 @@ impl<'a> Builder<'a> {
                 };
                 if let Some(message) = message {
                     self.diagnostics.push(
-                        Diagnostic::error("invalid_pages_router_export", message)
-                            .in_file(path)
-                            .at(record.span),
+                        Diagnostic::error(
+                            shrike_core::DiagnosticCategory::Routing,
+                            true,
+                            "invalid_pages_router_export",
+                            message,
+                        )
+                        .in_file(path)
+                        .at(record.span),
                     );
                 }
             }
@@ -1402,9 +1411,14 @@ impl<'a> Builder<'a> {
             }
             for (message, span) in findings {
                 self.diagnostics.push(
-                    Diagnostic::error("invalid_pages_router_export", message)
-                        .in_file(path)
-                        .at(span),
+                    Diagnostic::error(
+                        shrike_core::DiagnosticCategory::Routing,
+                        true,
+                        "invalid_pages_router_export",
+                        message,
+                    )
+                    .in_file(path)
+                    .at(span),
                 );
             }
         }
@@ -1482,6 +1496,8 @@ impl<'a> Builder<'a> {
                     .collect();
                 self.diagnostics.push(
                     Diagnostic::error(
+                        shrike_core::DiagnosticCategory::Routing,
+                        true,
                         "route_collision",
                         format!(
                             "two or more Next.js routes resolve to `{url}`; conflicting files: {}",
@@ -1510,8 +1526,7 @@ impl<'a> Builder<'a> {
                 conflicting.sort();
                 conflicting.dedup();
                 self.diagnostics.push(
-                    Diagnostic::error(
-                        "dynamic_segment_name_conflict",
+                    Diagnostic::error(shrike_core::DiagnosticCategory::Routing, true, "dynamic_segment_name_conflict",
                         format!(
                             "sibling Next.js dynamic segments at `{position}` use different names: {}; conflicting files: {}",
                             names.join(", "),
@@ -1582,8 +1597,7 @@ impl<'a> Builder<'a> {
                 };
                 if dynamic.kind == PagesDynamicKind::InvalidOptional {
                     self.diagnostics.push(
-                        Diagnostic::error(
-                            "pages_router_route_conflict",
+                        Diagnostic::error(shrike_core::DiagnosticCategory::Routing, true, "pages_router_route_conflict",
                             format!(
                                 "`{path}` uses `{segment}`; Next.js fails the build because optional route parameters are not supported outside a catch-all"
                             ),
@@ -1599,8 +1613,7 @@ impl<'a> Builder<'a> {
                 ) && index + 1 != page.segments.len()
                 {
                     self.diagnostics.push(
-                        Diagnostic::error(
-                            "pages_router_route_conflict",
+                        Diagnostic::error(shrike_core::DiagnosticCategory::Routing, true, "pages_router_route_conflict",
                             format!(
                                 "`{path}` has the catch-all segment `{segment}` before the end of the route; Next.js fails the build because a catch-all must be the last part of the URL"
                             ),
@@ -1627,7 +1640,13 @@ impl<'a> Builder<'a> {
                         )
                     };
                     self.diagnostics.push(
-                        Diagnostic::error("dynamic_segment_name_conflict", message).in_file(path),
+                        Diagnostic::error(
+                            shrike_core::DiagnosticCategory::Routing,
+                            true,
+                            "dynamic_segment_name_conflict",
+                            message,
+                        )
+                        .in_file(path),
                     );
                     valid = false;
                     break;
@@ -1687,8 +1706,7 @@ impl<'a> Builder<'a> {
                     conflicting.sort();
                     conflicting.dedup();
                     self.diagnostics.push(
-                        Diagnostic::error(
-                            "dynamic_segment_name_conflict",
+                        Diagnostic::error(shrike_core::DiagnosticCategory::Routing, true, "dynamic_segment_name_conflict",
                             format!(
                                 "sibling Pages Router dynamic segments at `{display}` use different names: {}; conflicting files: {}",
                                 spellings.join(", "),
@@ -1717,8 +1735,7 @@ impl<'a> Builder<'a> {
                     conflicting.sort();
                     conflicting.dedup();
                     self.diagnostics.push(
-                        Diagnostic::error(
-                            "pages_router_route_conflict",
+                        Diagnostic::error(shrike_core::DiagnosticCategory::Routing, true, "pages_router_route_conflict",
                             format!(
                                 "`{display}` has both required and optional catch-all routes; Next.js fails the build because only one catch-all kind is allowed at a level; conflicting files: {}",
                                 conflicting.join(", ")
@@ -1738,8 +1755,7 @@ impl<'a> Builder<'a> {
                 static_pages.dedup();
                 for file in optional {
                     self.diagnostics.push(
-                        Diagnostic::error(
-                            "pages_router_route_conflict",
+                        Diagnostic::error(shrike_core::DiagnosticCategory::Routing, true, "pages_router_route_conflict",
                             format!(
                                 "`{display}` has an optional catch-all route and a static page; Next.js fails the build because the optional catch-all has the same specificity as the static route; conflicting files: {}",
                                 static_pages.join(", ")

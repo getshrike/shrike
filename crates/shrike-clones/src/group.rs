@@ -40,6 +40,8 @@ fn eligible(input: &CloneInput, diagnostics: &mut Vec<DuplicationDiagnostic>) ->
             code: "styling_unparsed_component".to_string(),
             message: "framework component bodies are not parsed; excluded from clone detection"
                 .to_string(),
+            category: shrike_core::DiagnosticCategory::Parse,
+            actionable: true,
             file: Some(input.path.clone()),
         });
         return false;
@@ -57,6 +59,8 @@ fn eligible(input: &CloneInput, diagnostics: &mut Vec<DuplicationDiagnostic>) ->
         diagnostics.push(DuplicationDiagnostic {
             code: "generated_file".to_string(),
             message: "generated files are excluded from clone detection".to_string(),
+            category: shrike_core::DiagnosticCategory::Other,
+            actionable: false,
             file: Some(input.path.clone()),
         });
         return false;
@@ -65,6 +69,8 @@ fn eligible(input: &CloneInput, diagnostics: &mut Vec<DuplicationDiagnostic>) ->
         diagnostics.push(DuplicationDiagnostic {
             code: "unparsed_file".to_string(),
             message: "file has a parse error and is excluded from clone detection".to_string(),
+            category: shrike_core::DiagnosticCategory::Parse,
+            actionable: true,
             file: Some(input.path.clone()),
         });
         return false;
@@ -73,6 +79,8 @@ fn eligible(input: &CloneInput, diagnostics: &mut Vec<DuplicationDiagnostic>) ->
         diagnostics.push(DuplicationDiagnostic {
             code: "file_too_large".to_string(),
             message: "files over 1 MB are excluded from clone detection".to_string(),
+            category: shrike_core::DiagnosticCategory::Other,
+            actionable: true,
             file: Some(input.path.clone()),
         });
         return false;

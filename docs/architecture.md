@@ -107,7 +107,7 @@ after changes.
 | Parser or dynamic-import behavior | `shrike-syntax/src/parse/` |
 | Resolution rule | `shrike-resolve/src/` |
 | Delta attribution or cascade | `shrike-delta/src/` |
-| New diagnostic category | parser summary → graph builder → `cli/src/diagnostics.ts` |
+| New diagnostic | parser summary → graph builder → `shrike-core` `DiagnosticCategory` (category and actionable set at the producer) → schema → `cli/src/diagnostics.ts` grouping |
 | Unified candidate, evidence, or confidence | `crates/shrike-core/src/cleanup.rs` → `crates/shrike-engine/src/cleanup.rs` |
 | Clone, health, architecture, CSS, flag, or security analysis | matching `crates/shrike-*` crate and `crates/shrike-engine/src/optin.rs` |
 | Coverage, type-aware, similar, or mutation behavior | matching `packages/*` package and `packages/cli/src/commands/` |

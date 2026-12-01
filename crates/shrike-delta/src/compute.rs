@@ -21,7 +21,12 @@ pub fn compute_delta(
     let mut diagnostics = Vec::new();
     let incomparable = comparability(base, head);
     if let Some(reason) = &incomparable {
-        diagnostics.push(Diagnostic::warning("incomparable", reason.clone()));
+        diagnostics.push(Diagnostic::warning(
+            shrike_core::DiagnosticCategory::Other,
+            true,
+            "incomparable",
+            reason.clone(),
+        ));
         return DeltaReport {
             schema_version: "1.0".to_string(),
             base: CommitRef {

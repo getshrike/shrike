@@ -261,6 +261,8 @@ pub(super) fn parse(
         // conservative side.
         summary.diagnostics.push(
             Diagnostic::warning(
+                shrike_core::DiagnosticCategory::Parse,
+                true,
                 "mdx_partial_parse",
                 "MDX ESM boundary could not be parsed; only import sources were recovered",
             )

@@ -71,6 +71,8 @@ impl<'a> Builder<'a> {
                 };
                 self.diagnostics.push(
                     Diagnostic::warning(
+                        shrike_core::DiagnosticCategory::React,
+                        true,
                         "unused_component_prop",
                         format!(
                             "`{}` {verb} prop `{}`{} but never reads it in the component",
@@ -297,6 +299,8 @@ impl<'a> Builder<'a> {
                         };
                         diagnostics.push(
                             Diagnostic::warning(
+                                shrike_core::DiagnosticCategory::React,
+                                true,
                                 "absent_component_prop",
                                 format!(
                                     "`{}` reads optional prop `{}` but {sites}{default}",

@@ -1160,6 +1160,8 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
                 diagnostics.push(StyleDiagnostic {
                     code: "styling_unparsed".to_string(),
                     message: "stylesheet has a parse error; classes are not candidates".to_string(),
+                    category: shrike_core::DiagnosticCategory::Parse,
+                    actionable: true,
                     file: Some(input.path.clone()),
                 });
                 continue;
@@ -1187,6 +1189,8 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
                 diagnostics.push(StyleDiagnostic {
                     code: "styling_unparsed_component".to_string(),
                     message: "component body is not parsed; its class usage is unknown".to_string(),
+                    category: shrike_core::DiagnosticCategory::Parse,
+                    actionable: true,
                     file: Some(input.path.clone()),
                 });
             }
@@ -1201,6 +1205,8 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
         diagnostics.push(StyleDiagnostic {
             code: "styling_font_face_unparsed".to_string(),
             message: "font-face has no font-family declaration; it is not a candidate".to_string(),
+            category: shrike_core::DiagnosticCategory::Parse,
+            actionable: true,
             file: Some(file.clone()),
         });
     }
@@ -1377,6 +1383,8 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
         diagnostics.push(StyleDiagnostic {
             code: "styling_no_stylesheets".to_string(),
             message: "no CSS files were analyzed".to_string(),
+            category: shrike_core::DiagnosticCategory::Other,
+            actionable: false,
             file: None,
         });
     }

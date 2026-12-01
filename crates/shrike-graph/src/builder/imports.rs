@@ -121,6 +121,8 @@ impl<'a> Builder<'a> {
                 } else if resolution.target.is_none() {
                     diagnostics.push(
                         Diagnostic::info(
+                            shrike_core::DiagnosticCategory::AssetImport,
+                            false,
                             "asset_import",
                             format!("`{}` is not analyzed as source", import.source),
                         )
@@ -196,6 +198,8 @@ impl<'a> Builder<'a> {
                 unresolved.push(import.source.clone());
                 diagnostics.push(
                     Diagnostic::warning(
+                        shrike_core::DiagnosticCategory::UnresolvedImport,
+                        true,
                         "unresolved_import",
                         format!("cannot resolve `{}`", import.source),
                     )
@@ -282,6 +286,8 @@ impl<'a> Builder<'a> {
                         } else {
                             diagnostics.push(
                                 Diagnostic::warning(
+                                    shrike_core::DiagnosticCategory::Other,
+                                    true,
                                     "unresolved_glob",
                                     format!("cannot resolve glob pattern `{pattern}`"),
                                 )
@@ -349,6 +355,8 @@ impl<'a> Builder<'a> {
                             if matched == 0 {
                                 diagnostics.push(
                                     Diagnostic::warning(
+                                        shrike_core::DiagnosticCategory::Other,
+                                        true,
                                         "glob_matched_no_files",
                                         format!(
                                             "glob patterns [{}] matched no analyzed files",
@@ -363,6 +371,8 @@ impl<'a> Builder<'a> {
                         Err(error) => {
                             diagnostics.push(
                                 Diagnostic::warning(
+                                    shrike_core::DiagnosticCategory::Other,
+                                    true,
                                     "invalid_glob",
                                     format!("dynamic glob cannot be compiled: {error}"),
                                 )
@@ -661,7 +671,9 @@ fn static_glob_base(pattern: &str) -> String {
 mod tests {
     use std::fs;
 
-    use shrike_core::EngineConfig;
+    use shrike_core::{DiagnosticCategory, EngineConfig, Severity};
+
+    use super::is_non_source_specifier;
     use tempfile::tempdir;
 
     use crate::discovery::analyze_paths;
@@ -688,6 +700,40 @@ mod tests {
     fn is_candidate(snapshot: &GraphSnapshot, key: &str) -> bool {
         assert!(snapshot.symbol(key).is_some(), "missing symbol {key}");
         snapshot.is_candidate(key)
+    }
+
+    #[test]
+    fn non_source_specifiers_are_assets_by_extension_or_generated_path() {
+        assert!(is_non_source_specifier("./styles.css?url"));
+        assert!(is_non_source_specifier("../.next/static/chunk.js"));
+        assert!(is_non_source_specifier("./asset.svg#fragment"));
+        assert!(!is_non_source_specifier("./module.ts"));
+    }
+
+    #[test]
+    fn producers_declare_diagnostic_categories() {
+        let snapshot = snapshot(&[(
+            "src/a.ts",
+            "import './styles.css';\nimport './.next/static/chunk.js';\nimport './missing';\nexport const a = 1;\n",
+        )]);
+        let asset: Vec<_> = snapshot
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "asset_import")
+            .collect();
+        assert_eq!(asset.len(), 2, "{:?}", snapshot.diagnostics);
+        for diagnostic in asset {
+            assert_eq!(diagnostic.category, DiagnosticCategory::AssetImport);
+            assert!(!diagnostic.actionable);
+            assert_eq!(diagnostic.severity, Severity::Info);
+        }
+        let unresolved = snapshot
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "unresolved_import")
+            .expect("unresolved import diagnostic");
+        assert_eq!(unresolved.category, DiagnosticCategory::UnresolvedImport);
+        assert!(unresolved.actionable);
     }
 
     #[test]

@@ -283,8 +283,7 @@ impl Builder<'_> {
                             continue;
                         }
                         diagnostics.push({
-                            let mut diagnostic = Diagnostic::warning(
-                                "unused_class_member",
+                            let mut diagnostic = Diagnostic::warning(shrike_core::DiagnosticCategory::Types, true, "unused_class_member",
                                 format!(
                                     "`{}` declares class member `{}` but no project reference reads it",
                                     class.name, member.name

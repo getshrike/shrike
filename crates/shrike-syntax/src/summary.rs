@@ -10,7 +10,7 @@
 //! round-trip tests in `shrike-engine` exercise these shapes.
 
 use serde::{Deserialize, Serialize};
-use shrike_core::{Diagnostic, Severity, Span};
+use shrike_core::{Diagnostic, DiagnosticCategory, Severity, Span};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -648,7 +648,7 @@ pub struct DeadBranchRecord {
 /// output is unaffected because diagnostics reach artifacts through
 /// `GraphSnapshot`, not through `FileSummary`.
 mod cached_diagnostics {
-    use super::{Diagnostic, Severity, Span};
+    use super::{Diagnostic, DiagnosticCategory, Severity, Span};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Serialize, Deserialize)]
@@ -657,6 +657,8 @@ mod cached_diagnostics {
         code: String,
         severity: Severity,
         message: String,
+        category: DiagnosticCategory,
+        actionable: bool,
         file: Option<String>,
         span: Option<Span>,
         #[serde(rename = "removalSpan")]
@@ -669,6 +671,8 @@ mod cached_diagnostics {
                 code: diagnostic.code.clone(),
                 severity: diagnostic.severity,
                 message: diagnostic.message.clone(),
+                category: diagnostic.category,
+                actionable: diagnostic.actionable,
                 file: diagnostic.file.clone(),
                 span: diagnostic.span,
                 removal_span: diagnostic.removal_span,
@@ -682,6 +686,8 @@ mod cached_diagnostics {
                 code: diagnostic.code,
                 severity: diagnostic.severity,
                 message: diagnostic.message,
+                category: diagnostic.category,
+                actionable: diagnostic.actionable,
                 file: diagnostic.file,
                 span: diagnostic.span,
                 removal_span: diagnostic.removal_span,

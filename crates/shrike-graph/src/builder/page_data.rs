@@ -63,6 +63,8 @@ impl Builder<'_> {
             for record in &summary.unused_page_data_keys {
                 self.diagnostics.push(
                     Diagnostic::warning(
+                        shrike_core::DiagnosticCategory::Next,
+                        true,
                         "unused_page_data_key",
                         format!(
                             "`{}` returns prop `{}` but the page component never reads it",

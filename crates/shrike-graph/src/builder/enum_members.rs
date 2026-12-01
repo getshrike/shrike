@@ -420,6 +420,8 @@ fn push_unused_enum_member(
 ) {
     diagnostics.push(
         Diagnostic::warning(
+            shrike_core::DiagnosticCategory::Types,
+            true,
             "unused_enum_member",
             format!(
                 "`{enumeration}` declares enum member `{}` but no project reference reads it",

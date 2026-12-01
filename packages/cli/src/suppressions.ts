@@ -183,6 +183,8 @@ export function addedSuppressionWarnings(
     const subjects = symbols.length > 0 ? symbols.join(", ") : suppression.file;
     warnings.push({
       severity: "warning",
+      category: "other",
+      actionable: true,
       code: "added-suppression",
       message:
         `new suppression ${suppression.file}:${suppression.line} hides ${subjects} introduced by this change`,
