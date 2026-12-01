@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { detectChecks, detectPackageManager, detectPackageManagerOrNull } from "../src/checks.ts";
+import { classifyCheck, hasBlockingFailure } from "../src/classify.ts";
 import { runCheck } from "../src/run.ts";
 
 test("type-check is recognized as the typecheck script", () => {
@@ -73,6 +74,27 @@ test("project checks inherit only the safe environment unless a secret is declar
     if (previous === undefined) delete process.env[key];
     else process.env[key] = previous;
   }
+});
+
+test("a missing runner fails closed instead of passing", async () => {
+  const result = await runCheck({
+    name: "missing-runner",
+    command: "shrike-missing-runner-does-not-exist --run",
+  });
+  assert.equal(result.status, "fail", "a missing binary exits non-zero");
+  assert.equal(result.exitCode, 127);
+  assert.notEqual(result.signature, null, "the failure has a stable signature");
+
+  const baseline = { ...result, status: "pass", exitCode: 0, signature: null };
+  const classification = classifyCheck(result, baseline);
+  assert.equal(classification, "fail");
+  assert.equal(
+    hasBlockingFailure([
+      { ...result, baselineStatus: "pass", baselineSignature: null, classification },
+    ]),
+    true,
+    "a missing runner must block the deletion batch",
+  );
 });
 
 test("package manager detection distinguishes missing from a fallback label", (t) => {

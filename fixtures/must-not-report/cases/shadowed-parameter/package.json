@@ -1,0 +1,6 @@
+{
+  "name": "corpus-shadowed-parameter",
+  "private": true,
+  "type": "module",
+  "main": "./src/app.ts"
+}
