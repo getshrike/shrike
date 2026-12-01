@@ -102,6 +102,41 @@ export interface CleanupOptions {
   surfaceDiagnostics?: string[];
 }
 
+/**
+ * One definition of the engine cleanup payload defaults. The schema declares
+ * the user-facing subset; this table supplies the host-side evidence arrays.
+ */
+export const DEFAULT_CLEANUP_OPTIONS = {
+  includeKinds: [] as string[],
+  excludeKinds: [] as string[],
+  confidenceThreshold: undefined as CleanupOptions["confidenceThreshold"],
+  requireRemovalAssertion: false,
+  guardAndGo: true,
+  duplicates: false,
+  deadTests: false,
+  deadStories: false,
+  deadFixtures: false,
+  routes: false,
+  builtRoutes: [] as string[],
+  builtRouteFiles: [] as string[],
+  dependencies: [] as DependencyCandidate[],
+  misplacedDependencies: [] as MisplacedDependencyCandidate[],
+  flags: [] as FlagCandidate[],
+  guards: [] as GuardCandidate[],
+  coverage: [] as CoverageEvidence[],
+  typeAware: [] as TypeAwareEvidence[],
+  surface: [] as SurfaceCandidate[],
+  surfaceDiagnostics: [] as string[],
+};
+
+function cleanupOptionsPayload(options: CleanupOptions): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...DEFAULT_CLEANUP_OPTIONS };
+  for (const [key, value] of Object.entries(options)) {
+    if (value !== undefined) merged[key] = value;
+  }
+  return merged;
+}
+
 export interface CoverageEvidence {
   symbol: string;
   status: string;
@@ -172,28 +207,7 @@ export async function projectCleanup(
 ): Promise<CleanupProjection> {
   const payload: Record<string, unknown> = {
     snapshot,
-    options: {
-      includeKinds: options.includeKinds ?? [],
-      excludeKinds: options.excludeKinds ?? [],
-      confidenceThreshold: options.confidenceThreshold,
-      requireRemovalAssertion: options.requireRemovalAssertion ?? false,
-      guardAndGo: options.guardAndGo ?? true,
-      duplicates: options.duplicates ?? false,
-      deadTests: options.deadTests ?? false,
-      deadStories: options.deadStories ?? false,
-      deadFixtures: options.deadFixtures ?? false,
-      routes: options.routes ?? false,
-      builtRoutes: options.builtRoutes ?? [],
-      builtRouteFiles: options.builtRouteFiles ?? [],
-      dependencies: options.dependencies ?? [],
-      misplacedDependencies: options.misplacedDependencies ?? [],
-      flags: options.flags ?? [],
-      guards: options.guards ?? [],
-      coverage: options.coverage ?? [],
-      typeAware: options.typeAware ?? [],
-      surface: options.surface ?? [],
-      surfaceDiagnostics: options.surfaceDiagnostics ?? [],
-    },
+    options: cleanupOptionsPayload(options),
   };
   if (options.duplicates) {
     if (!context) {

@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { styleOptions } from "../src/commands/analysis.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
+import { DEFAULT_CLEANUP_OPTIONS } from "../src/cleanup.ts";
 
 function args(values = {}) {
   return {
@@ -35,4 +36,12 @@ test("style rejects an unknown scope", () => {
     () => styleOptions(args({ "css-scope": "scoped" }), DEFAULT_CONFIG),
     /invalid --css-scope value: scoped/,
   );
+});
+
+test("the host cleanup default table pins guardAndGo true", () => {
+  assert.equal(DEFAULT_CLEANUP_OPTIONS.guardAndGo, true);
+  assert.equal(DEFAULT_CONFIG.cleanup.guardAndGo, true);
+  assert.equal(DEFAULT_CLEANUP_OPTIONS.requireRemovalAssertion, false);
+  assert.equal(DEFAULT_CLEANUP_OPTIONS.confidenceThreshold, undefined);
+  assert.deepEqual(DEFAULT_CLEANUP_OPTIONS.dependencies, []);
 });

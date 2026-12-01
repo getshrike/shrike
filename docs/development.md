@@ -34,6 +34,7 @@ gates are invoked directly.
 | Format / lint Rust | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` |
 | Full local gate suite | `node scripts/check.mjs` |
 | Rust module tree | `node scripts/check-rust-modules.mjs` (also runs a negative self-test) |
+| Default-table parity | `node scripts/check-defaults.mjs` |
 | Public skill validation | `node scripts/check-skills.mjs` |
 | Docs and link gates | `node scripts/check-docs.mjs`, `node scripts/check-links.mjs` |
 | Schema validation | `node scripts/check-schemas.mjs`, `node scripts/validate-instances.mjs` (also `pnpm run check:schemas`) |

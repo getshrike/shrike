@@ -83,7 +83,7 @@ pub struct GuardCandidate {
 }
 
 /// Options for the cleanup projection. Defaults are conservative.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CleanupOptions {
     /// Restrict to these kinds. Empty means every graph-provable kind.
@@ -136,6 +136,37 @@ pub struct CleanupOptions {
     /// Human-readable reasons the host could not complete a surface analysis.
     /// They become projection diagnostics so a blocked analysis is visible.
     pub surface_diagnostics: Vec<String>,
+}
+
+/// Explicit so the Rust default agrees with `schemas/config.schema.json` and
+/// the host's cleanup projection. The derive used to leave `guard_and_go`
+/// false while the schema and CLI said true; every current caller sends the
+/// field, but an omitted payload option must not silently change the rule.
+impl Default for CleanupOptions {
+    fn default() -> Self {
+        Self {
+            include_kinds: Vec::new(),
+            exclude_kinds: Vec::new(),
+            confidence_threshold: None,
+            require_removal_assertion: false,
+            guard_and_go: true,
+            duplicates: false,
+            dead_tests: false,
+            dead_stories: false,
+            dead_fixtures: false,
+            routes: false,
+            built_routes: Vec::new(),
+            built_route_files: Vec::new(),
+            dependencies: Vec::new(),
+            misplaced_dependencies: Vec::new(),
+            flags: Vec::new(),
+            guards: Vec::new(),
+            coverage: Vec::new(),
+            type_aware: Vec::new(),
+            surface: Vec::new(),
+            surface_diagnostics: Vec::new(),
+        }
+    }
 }
 
 /// One unused string-surface declaration found by the host.
@@ -2786,5 +2817,29 @@ mod tests {
             candidate.verification.tests,
             vec!["src/a.test.ts".to_string()]
         );
+    }
+
+    #[test]
+    fn cleanup_defaults_match_the_schema() {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../schemas/config.schema.json"))
+                .expect("config schema");
+        let defaults = &schema["$defs"]["cleanup"]["properties"];
+        let options = CleanupOptions::default();
+        assert_eq!(
+            options.guard_and_go,
+            defaults["guardAndGo"]["default"]
+                .as_bool()
+                .expect("guardAndGo default")
+        );
+        assert_eq!(
+            options.require_removal_assertion,
+            defaults["requireRemovalAssertion"]["default"]
+                .as_bool()
+                .expect("requireRemovalAssertion default")
+        );
+        assert!(options.include_kinds.is_empty());
+        assert!(options.exclude_kinds.is_empty());
+        assert!(options.confidence_threshold.is_none());
     }
 }
