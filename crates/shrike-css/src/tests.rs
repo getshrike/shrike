@@ -467,3 +467,92 @@ fn font_stretch_percentage_is_not_the_family() {
     let report = report(&[CssInput::new("src/a.module.css", css, "module", "ok")]);
     assert_eq!(report.summary.unused_font_faces, 0);
 }
+
+#[test]
+fn at_value_statement_does_not_swallow_the_next_rule() {
+    let css = "@value primary: red;\n.unused { color: red; }\n";
+    let report = report(&[CssInput::new("src/a.module.css", css, "module", "ok")]);
+    assert_eq!(report.summary.classes, 1);
+    let class = &report.unused_classes[0];
+    assert_eq!(class.name, "unused");
+    let span = class
+        .removal_span
+        .expect("the rule after @value is still removable");
+    assert_eq!(
+        &css[span.start as usize..span.end as usize],
+        ".unused { color: red; }"
+    );
+}
+
+#[test]
+fn import_statement_does_not_swallow_the_next_rule() {
+    let css = "@import url(\"theme.css\");\n.unused { color: red; }\n";
+    let report = report(&[CssInput::new("src/a.module.css", css, "module", "ok")]);
+    assert_eq!(report.summary.classes, 1);
+    assert_eq!(report.unused_classes[0].name, "unused");
+}
+
+#[test]
+fn global_scope_class_is_not_a_module_candidate() {
+    let css = ":global(.shared) { color: red; }\n.local { color: blue; }\n";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "import styles from './a.module.css';\nconst A = () => <div className={styles.local} />;\n",
+        ),
+    ]);
+    assert_eq!(report.summary.classes, 2);
+    assert_eq!(report.summary.unused, 1);
+    let class = &report.unused_classes[0];
+    assert_eq!(class.name, "shared");
+    assert!(!class.deletable);
+    assert_eq!(class.reason, "global-css");
+    assert!(class.removal_span.is_none());
+}
+
+#[test]
+fn composes_marks_the_referenced_class_used() {
+    let css = ".base { color: red; }\n.composed { composes: base; color: blue; }\n";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "import styles from './a.module.css';\nconst A = () => <div className={styles.composed} />;\n",
+        ),
+    ]);
+    assert_eq!(report.summary.classes, 2);
+    assert_eq!(report.summary.unused, 0);
+}
+
+#[test]
+fn composes_from_another_module_marks_the_referenced_class_used() {
+    let report = report(&[
+        CssInput::new(
+            "src/a.module.css",
+            ".base { color: red; }\n",
+            "module",
+            "ok",
+        ),
+        CssInput::new(
+            "src/b.module.css",
+            ".composed { composes: base from \"./a.module.css\"; color: blue; }\n",
+            "module",
+            "ok",
+        ),
+        source(
+            "src/b.tsx",
+            "import styles from './b.module.css';\nconst A = () => <div className={styles.composed} />;\n",
+        ),
+    ]);
+    assert_eq!(report.summary.unused, 0);
+}
+
+#[test]
+fn semicolon_inside_a_font_family_name_is_not_a_boundary() {
+    let css = "@font-face {\n  font-family: \"Foo;Bar\";\n  src: url(\"data:font/woff2;base64,AAAA\");\n}\n";
+    let report = report(&[CssInput::new("src/a.module.css", css, "module", "ok")]);
+    assert_eq!(report.summary.unused_font_faces, 1);
+    assert_eq!(report.unused_font_faces[0].name, "Foo;Bar");
+    assert!(report.unused_font_faces[0].removal_span.is_some());
+}

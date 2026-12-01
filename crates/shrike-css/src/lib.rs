@@ -16,7 +16,7 @@ pub use types::{
 };
 
 /// Bumped when CSS parsing or reference matching changes.
-pub const CSS_ANALYSIS_VERSION: &str = "2";
+pub const CSS_ANALYSIS_VERSION: &str = "3";
 
 #[cfg(test)]
 mod tests;

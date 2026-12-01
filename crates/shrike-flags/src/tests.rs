@@ -234,3 +234,27 @@ fn output_is_deterministic() {
     let second = serde_json::to_vec(&report(&inputs)).unwrap();
     assert_eq!(first, second);
 }
+
+#[test]
+fn comments_and_strings_do_not_create_flag_reads() {
+    let report = report(&[input(
+        "src/a.ts",
+        "// process.env.COMMENT_FLAG\nconst note = \"process.env.STRING_FLAG\";\n",
+    )]);
+    assert!(
+        report
+            .flags
+            .iter()
+            .all(|flag| flag.name != "COMMENT_FLAG" && flag.name != "STRING_FLAG")
+    );
+}
+
+#[test]
+fn shadowed_parameter_does_not_remove_an_outer_guard() {
+    let source = "const FEATURE = true;\nexport function run(FEATURE: boolean) {\n  if (FEATURE) {\n    dead();\n  }\n}\n";
+    let report = report(&[input("src/a.ts", source)]);
+    assert!(
+        report.flags.iter().all(|flag| flag.branches.is_empty()),
+        "a parameter named like a literal flag is a different symbol"
+    );
+}
