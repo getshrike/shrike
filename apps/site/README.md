@@ -91,7 +91,7 @@ src/
   pages/robots.txt.ts      crawler rules and sitemap link
   content.config.ts        build-time changelog content collection
   layouts/BaseLayout.astro document shell, fonts, metadata
-  components/              announcement bar, header, hero, features, CTA, footer
+  components/              announcement bar, header, hero, agent setup, features, CTA, footer
   scripts/                 terminal playback, shared mechanics, scripted commands
   consts.ts                site origin and tagline
   assets/illustrations/    SVG illustration assets
@@ -99,6 +99,7 @@ src/
   styles/global.css        Tailwind entry, fonts, hero, terminal styles
 public/
   brand/                   Shrike brand assets (see public/brand/README.md)
+  agents/                  third-party agent marks (see public/agents/README.md)
   fonts/                   Overused Grotesk and Geist Mono
   patterns/                hero background pattern
 ```

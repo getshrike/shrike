@@ -404,10 +404,19 @@ animate layout properties.
   the bar with a dimmed backdrop, a `20px` link stack, and two full-width action
   buttons; the backdrop fades, the panel slides, and the links stagger in.
   Reduced motion removes the animation. Source: `@src/components/SiteHeader.astro`.
+- **Agent setup button** — a square outlined button at the bottom-right of the
+  hero install widget, opposite the package-manager tabs and matched to their
+  height. It reads "Setup with agent", carries 14px ink-coloured icons for
+  Claude Code, Codex, Cursor, and OpenCode, and copies a setup prompt with the
+  same 1500ms check feedback as the install widget. Source:
+  `@src/components/AgentSetupButton.astro`.
 - **Install widget** — a bordered command row with a copy button that swaps to
-  a check for 1500ms, plus npm/pnpm (hero) or npx/npm (CTA) tabs. One component
-  serves both via a `variant` prop; its Geist Mono command is 13px in the hero
-  and 11px in the CTA. Source: `@src/components/InstallWidget.astro`.
+  a check for 1500ms, plus npm/pnpm/bun/yarn (hero) or npx/npm (CTA) tabs. The
+  hero tabs sit at the left of the row below the command, with the agent setup
+  button at the right; on mobile the tabs are centred and the setup button
+  stacks below them. One component serves both via a `variant` prop; its Geist
+  Mono command is 13px in the hero and 11px in the CTA. Source:
+  `@src/components/InstallWidget.astro`.
 - **Terminal frame** — one component for the hero and five previews, with a
   chrome row, tab strip, and fading masks over scrolling output. Only padding,
   chrome height, dot size, and label sizes differ by variant; the monospace

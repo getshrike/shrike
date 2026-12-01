@@ -1,0 +1,72 @@
+---
+const agents = [
+  { name: "Claude Code", icon: "/agents/claude.svg" },
+  { name: "Codex", icon: "/agents/codex.svg" },
+  { name: "Cursor", icon: "/agents/cursor.svg" },
+  { name: "OpenCode", icon: "/agents/opencode.svg" },
+];
+
+const prompt = `Set up Shrike in this repository. Follow the agent-setup skill: https://raw.githubusercontent.com/getshrike/shrike/main/.agents/skills/agent-setup/SKILL.md
+Run npx getshrike init, then npx getshrike install, then npx getshrike ci install in advisory mode, then npx getshrike report and summarize the findings. Do not delete code or enable a blocking gate without asking.`;
+---
+
+<button
+  type="button"
+  class="agent-setup inline-flex h-[31px] shrink-0 items-center gap-2 border border-neutral-200 bg-white px-3 py-1.5 text-[13px] font-medium text-neutral-900 transition-colors hover:border-neutral-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 sm:h-[34px]"
+  aria-label="Copy a Shrike setup prompt for Claude Code, Codex, Cursor, or OpenCode"
+  data-agent-setup
+  data-prompt={prompt}
+>
+  <span data-agent-setup-label>Setup with agent</span>
+  <span class="flex items-center gap-1.5" aria-hidden="true">
+    {
+      agents.map((agent) => (
+        <img
+          src={agent.icon}
+          alt=""
+          width="14"
+          height="14"
+          class="h-3.5 w-3.5"
+          loading="lazy"
+        />
+      ))
+    }
+  </span>
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    class="hidden h-3.5 w-3.5"
+    aria-hidden="true"
+    data-agent-setup-check
+  >
+    <path d="M20 6 9 17l-5-5"></path>
+  </svg>
+</button>
+
+<script>
+  const button = document.querySelector<HTMLButtonElement>("[data-agent-setup]");
+
+  if (button) {
+    const label = button.querySelector<HTMLElement>("[data-agent-setup-label]");
+    const check = button.querySelector<HTMLElement>("[data-agent-setup-check]");
+
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.prompt ?? "");
+        if (label) label.textContent = "Prompt copied";
+        check?.classList.remove("hidden");
+        window.setTimeout(() => {
+          if (label) label.textContent = "Setup with agent";
+          check?.classList.add("hidden");
+        }, 1500);
+      } catch {
+        // Clipboard access can be blocked; the prompt stays in the markup.
+      }
+    });
+  }
+</script>
