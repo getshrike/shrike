@@ -1,7 +1,32 @@
 {
   "schemaVersion": "1.0",
-  "count": 316,
+  "count": 321,
   "cases": [
+    {
+      "id": "astro-component",
+      "category": "astro",
+      "protected": [
+        {
+          "symbol": "src/pages/index.astro#__module__",
+          "reason": "Astro page module is rendered by the framework"
+        },
+        {
+          "symbol": "src/lib/heading.ts#heading",
+          "reason": "the Astro page imports and renders the heading"
+        }
+      ],
+      "mustReport": [
+        "src/lib/heading.ts#unusedHeading",
+        "src/lib/unused.ts#unusedLibraryValue"
+      ],
+      "unusedFiles": [
+        "src/lib/unused.ts"
+      ],
+      "usedFiles": [
+        "src/pages/index.astro",
+        "src/lib/heading.ts"
+      ]
+    },
     {
       "id": "astro-two-sided",
       "category": "astro",
@@ -1833,6 +1858,47 @@
       ]
     },
     {
+      "id": "monorepo-conditional-exports",
+      "category": "monorepo-conditional-exports",
+      "protected": [
+        {
+          "symbol": "apps/web/app/page.tsx#default",
+          "reason": "Next App Router page entry"
+        },
+        {
+          "symbol": "packages/core/src/index.ts#coreValue",
+          "reason": "package root export read through a conditional exports map"
+        },
+        {
+          "symbol": "packages/core/src/feature.ts#feature",
+          "reason": "package subpath export read through a conditional exports map"
+        },
+        {
+          "symbol": "apps/web/src/internal/helper.ts#helper",
+          "reason": "package #imports subpath resolves to the helper"
+        },
+        {
+          "symbol": "apps/web/src/local.ts#local",
+          "reason": "tsconfig extends plus paths alias resolves the helper"
+        }
+      ],
+      "mustReport": [
+        "apps/web/app/page.tsx#unusedWebExport",
+        "apps/web/src/internal/helper.ts#unusedHelperExport",
+        "packages/core/src/dead.ts#deadCore"
+      ],
+      "unusedFiles": [
+        "packages/core/src/dead.ts"
+      ],
+      "usedFiles": [
+        "apps/web/app/page.tsx",
+        "apps/web/src/internal/helper.ts",
+        "apps/web/src/local.ts",
+        "packages/core/src/feature.ts",
+        "packages/core/src/index.ts"
+      ]
+    },
+    {
       "id": "monorepo-next-paths",
       "category": "monorepo-next-paths",
       "protected": [
@@ -2324,6 +2390,31 @@
       "mustReport": [
         "app/layout.tsx#unusedLayoutHelper",
         "app/page.tsx#unusedPageHelper"
+      ]
+    },
+    {
+      "id": "nuxt-component",
+      "category": "nuxt",
+      "protected": [
+        {
+          "symbol": "pages/index.vue#__module__",
+          "reason": "Nuxt file router renders the page component"
+        },
+        {
+          "symbol": "lib/title.ts#title",
+          "reason": "the page script imports the title"
+        }
+      ],
+      "mustReport": [
+        "lib/title.ts#unusedTitle",
+        "lib/unused.ts#unusedLibraryValue"
+      ],
+      "unusedFiles": [
+        "lib/unused.ts"
+      ],
+      "usedFiles": [
+        "pages/index.vue",
+        "lib/title.ts"
       ]
     },
     {
@@ -3362,6 +3453,25 @@
       ]
     },
     {
+      "id": "shadowed-parameter",
+      "category": "shadowing",
+      "protected": [
+        {
+          "symbol": "src/app.ts#shadow",
+          "reason": "package entry export is public API"
+        }
+      ],
+      "mustReport": [
+        "src/status.ts#status"
+      ],
+      "unusedFiles": [
+        "src/status.ts"
+      ],
+      "usedFiles": [
+        "src/app.ts"
+      ]
+    },
+    {
       "id": "side-effect-1",
       "category": "side-effect",
       "protected": [
@@ -3627,6 +3737,16 @@
         {
           "symbol": "src/helper.ts#helper8",
           "reason": "test files are entries under the local policy"
+        }
+      ]
+    },
+    {
+      "id": "test-entry-convention-1",
+      "category": "test-entry-convention",
+      "protected": [
+        {
+          "symbol": "src/helper.ts#helper1",
+          "reason": "test files are entries by path convention when no runner is installed"
         }
       ]
     },

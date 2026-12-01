@@ -1,5 +1,8 @@
 {
   "name": "corpus-test-entry-4",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "devDependencies": {
+    "vitest": "^3.2.4"
+  }
 }

@@ -1,0 +1,13 @@
+{
+  "name": "@probe/web",
+  "private": true,
+  "dependencies": {
+    "@probe/core": "workspace:*",
+    "next": "^16.0.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "imports": {
+    "#internal/*": "./src/internal/*.ts"
+  }
+}
