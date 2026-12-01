@@ -4,6 +4,62 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] — 2026-12-01
+
+The semantic-accuracy release: verification now fails closed on real TypeScript
+semantics, module resolution follows the project's own configuration, warm and
+`--base` runs reuse content-addressed caches and one persistent engine, and
+deletion edits are planned from AST byte spans instead of text heuristics.
+
+### Added
+
+- A persistent `shrike-engine serve` process shared by every command in a CLI
+  session and by LSP refreshes, with serialized NDJSON requests carrying `req_`
+  ids; idle engines exit on stdin EOF.
+- A content-addressed per-file summary cache and pure-Rust Git object database
+  reads, so `--base` analysis reads the base commit directly instead of adding
+  a worktree.
+- `oxc_resolver`-backed module resolution covering tsconfig `extends` and
+  `references`, package `exports` and `imports`, conditional and wildcard
+  specifiers, and `.mts`/`.cts`/`.jsx` source mapping.
+- Single-pass `oxc_semantic` scoping with symbol-level import attribution, and
+  parsing for `.vue`, `.svelte`, `.astro`, `.d.mts`, and `.d.cts` files.
+- AST-planned byte-exact deletion edits for imports, re-exports, declarators,
+  branches, CSS rules, JSON keys, and environment entries, applied from the end
+  of each file so earlier spans stay valid.
+- Ground-truth fixtures for shadowing, monorepo resolution, and SFC liveness,
+  plus a generated monorepo with planted dead code, live traps, and a delta.
+  Benchmark runs are now scored for precision, recall, determinism, and peak
+  RSS, and the truth manifest is checked by `scripts/check.mjs`.
+- Privacy and changelog pages, a rebuilt mobile navigation panel, and an
+  agent-setup entry point on the landing site.
+
+### Changed
+
+- Opt-in analyzers for flags, security, CSS, mutation, similarity, and string
+  surfaces read ASTs instead of regex and brace heuristics; TypeScript is
+  loaded lazily from the analyzed project.
+- Receipts record the added `skipped` check outcome. A skipped required check
+  or a baseline-matching failure is `unverified`/`known-failure` and can never
+  produce a verified batch.
+- Isolated verification worktrees link the main checkout's installed
+  dependencies, so project tools and checks run with the modules they expect.
+- `shrike --base` shares one engine process across its requests and reads base
+  sources without `git worktree`.
+- Config include defaults and tsconfig discovery are documented as implemented;
+  the analyses guide states the TypeScript requirement.
+
+### Fixed
+
+- Parsed Astro pages and Nuxt `.vue` route components were reported unused.
+- Class, overload, and nested-`this` scoping errors, and imports attributed to
+  `#__module__` instead of the consuming symbol.
+- UTF-8 byte versus UTF-16 offset mismatches, and spans that merged multiple
+  declarators during deletion.
+- Multi-line and multibyte deletion edits no longer widen past the planned
+  span, and component script extraction accepts trailing end-tag content such
+  as `</script >`, attributes, and newlines.
+
 ## [1.3.0] — 2026-11-30
 
 The harden-and-polish release: a refreshed landing page, clearer agent guidance,

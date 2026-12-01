@@ -1,6 +1,6 @@
 {
   "name": "getshrike-darwin-arm64",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Native Shrike engine for macOS arm64.",
   "license": "MIT",
   "os": [
