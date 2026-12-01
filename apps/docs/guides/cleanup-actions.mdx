@@ -83,7 +83,7 @@ Global CSS classes stay advisory. Run [`shrike style`](/guides/analyses) to see 
 | `assets` | Unused files under `public/`. |
 | `surface` | All four families. |
 
-The search fails closed. A dynamic env read, translation call, config access, or constructed URL suppresses that family with a diagnostic. `report` and `plan` show every result as `blocked` with a `policy` gap, because an external consumer can read a key outside the analyzed source.
+Shrike locates reads in the TypeScript AST, so a key that appears only in a comment or a string literal does not count as used. The search needs `typescript` installed in the analyzed project. The search fails closed. A dynamic env read, translation call, config access, or constructed URL suppresses that family with a diagnostic. `report` and `plan` show every result as `blocked` with a `policy` gap, because an external consumer can read a key outside the analyzed source.
 
 Running `clean --with <family>` is the explicit policy decision. Shrike removes a whole declaration line, a whole JSON member, or a whole asset file, verifies the checks against a baseline, and records the `external-consumer` gap in the receipt. A key that is not alone on its line stays advisory instead of being reformatted.
 
