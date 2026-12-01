@@ -14,12 +14,28 @@ pub(super) fn merge_refs(target: &mut ModuleRefs, source: &RefCollector) {
     target.free.extend(source.free.iter().cloned());
     target.members.extend(source.members.iter().cloned());
     target.jsx.extend(source.jsx.iter().cloned());
+    target
+        .module_identifiers
+        .extend(source.module_identifiers.iter().cloned());
+    target
+        .module_free
+        .extend(source.module_free.iter().cloned());
+    target
+        .module_members
+        .extend(source.module_members.iter().cloned());
+    target.module_jsx.extend(source.module_jsx.iter().cloned());
     target.identifiers.sort();
     target.identifiers.dedup();
     target.free.sort();
     target.free.dedup();
     target.jsx.sort();
     target.jsx.dedup();
+    target.module_identifiers.sort();
+    target.module_identifiers.dedup();
+    target.module_free.sort();
+    target.module_free.dedup();
+    target.module_jsx.sort();
+    target.module_jsx.dedup();
     target.members.sort_by(|a, b| {
         a.object
             .cmp(&b.object)
@@ -27,6 +43,13 @@ pub(super) fn merge_refs(target: &mut ModuleRefs, source: &RefCollector) {
             .then_with(|| a.computed.cmp(&b.computed))
     });
     target.members.dedup();
+    target.module_members.sort_by(|a, b| {
+        a.object
+            .cmp(&b.object)
+            .then_with(|| a.property.cmp(&b.property))
+            .then_with(|| a.computed.cmp(&b.computed))
+    });
+    target.module_members.dedup();
 }
 
 /// Narrow `const ns = await import("./m")` namespace bindings after the whole
@@ -116,6 +139,12 @@ pub(super) fn finalize_refs(summary: &mut FileSummary) {
         declaration.references.free.dedup();
         declaration.references.jsx.sort();
         declaration.references.jsx.dedup();
+        declaration.references.module_identifiers.sort();
+        declaration.references.module_identifiers.dedup();
+        declaration.references.module_free.sort();
+        declaration.references.module_free.dedup();
+        declaration.references.module_jsx.sort();
+        declaration.references.module_jsx.dedup();
         declaration.references.members.sort_by(|a, b| {
             a.object
                 .cmp(&b.object)
@@ -130,6 +159,12 @@ pub(super) fn finalize_refs(summary: &mut FileSummary) {
     summary.module_refs.free.dedup();
     summary.module_refs.jsx.sort();
     summary.module_refs.jsx.dedup();
+    summary.module_refs.module_identifiers.sort();
+    summary.module_refs.module_identifiers.dedup();
+    summary.module_refs.module_free.sort();
+    summary.module_refs.module_free.dedup();
+    summary.module_refs.module_jsx.sort();
+    summary.module_refs.module_jsx.dedup();
     summary.module_refs.members.sort_by(|a, b| {
         a.object
             .cmp(&b.object)

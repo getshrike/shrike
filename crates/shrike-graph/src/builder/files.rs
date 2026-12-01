@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use shrike_core::glob_match;
 use shrike_core::{Diagnostic, Span};
-use shrike_core::{module_symbol_key, symbol_key};
+use shrike_core::{is_component_file, is_declaration_file, module_symbol_key, symbol_key};
 use shrike_syntax::{
     BindingKind, DeclarationKind, DeclarationRecord, DynamicKind, DynamicSpecifier,
     ExportedConstValue, FileSummary, ImportRecord, ParseStatus,
@@ -586,7 +586,7 @@ impl<'a> Builder<'a> {
                 .public_api
                 .iter()
                 .any(|glob| glob_match(glob, &summary.path))
-                || summary.path.ends_with(".d.ts")
+                || is_declaration_file(&summary.path)
                 || self
                     .resolver
                     .package_for(&summary.path)
@@ -615,14 +615,7 @@ impl<'a> Builder<'a> {
             });
             if summary.parse_status != ParseStatus::Ok {
                 diagnostics.extend(summary.diagnostics.clone());
-                let component = matches!(
-                    summary
-                        .path
-                        .rsplit_once('.')
-                        .map(|(_, extension)| extension),
-                    Some("vue" | "svelte" | "astro")
-                );
-                if !component {
+                if !is_component_file(&summary.path) {
                     diagnostics.push(
                         Diagnostic::warning(
                             "unparsed_file",

@@ -12,13 +12,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_ast::ast::{
     AccessorProperty, BindingPattern, BindingPatternKind, Class, ClassElement, Declaration,
-    ExportDefaultDeclarationKind, Expression, MethodDefinition, MethodDefinitionKind,
-    MethodDefinitionType, PropertyDefinition, PropertyDefinitionType, PropertyKey, Statement,
-    TSAccessibility, TSType, TSTypeName, VariableDeclaration,
+    ExportDefaultDeclarationKind, Expression, FormalParameter, Function, MethodDefinition,
+    MethodDefinitionKind, MethodDefinitionType, PropertyDefinition, PropertyDefinitionType,
+    PropertyKey, Statement, TSAccessibility, TSType, TSTypeName, VariableDeclaration,
 };
 use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk::{
-    walk_computed_member_expression, walk_static_member_expression, walk_variable_declarator,
+    walk_class, walk_computed_member_expression, walk_function, walk_static_member_expression,
+    walk_variable_declarator,
 };
 use oxc_span::GetSpan;
 use shrike_core::{LineIndex, Span};
@@ -312,8 +313,12 @@ fn record_class(
         opaque: false,
         class_names,
         static_context: false,
+        function_depth: 0,
+        nested_class_depth: 0,
     };
-    reads.visit_class(class);
+    // Walk the body directly: `visit_class` marks nested classes, and this is
+    // the class the reads belong to.
+    walk_class(&mut reads, class);
 
     Some(ClassRecord {
         name,
@@ -341,10 +346,12 @@ fn harvest_parameter_properties(
     line_index: &LineIndex,
 ) {
     for parameter in &method.value.params.items {
-        let Some(accessibility) = parameter.accessibility else {
+        // `public x`, `private readonly x`, and bare `readonly x` all create a
+        // property. A default value wraps the binding in `AssignmentPattern`.
+        if parameter.accessibility.is_none() && !parameter.readonly {
             continue;
-        };
-        let BindingPatternKind::BindingIdentifier(identifier) = &parameter.pattern.kind else {
+        }
+        let Some(identifier) = parameter_property_binding(parameter) else {
             continue;
         };
         members.push(member(
@@ -354,13 +361,26 @@ fn harvest_parameter_properties(
             ClassMemberKind::Property,
             MemberFlags {
                 is_static: false,
-                accessibility: Some(accessibility),
+                accessibility: parameter.accessibility,
                 is_abstract: false,
                 is_declare: false,
                 is_override: parameter.r#override,
                 decorated: !parameter.decorators.is_empty(),
             },
         ));
+    }
+}
+
+fn parameter_property_binding<'a>(
+    parameter: &'a FormalParameter<'a>,
+) -> Option<&'a oxc_ast::ast::BindingIdentifier<'a>> {
+    let pattern = match &parameter.pattern.kind {
+        BindingPatternKind::AssignmentPattern(assignment) => &assignment.left.kind,
+        kind => kind,
+    };
+    match pattern {
+        BindingPatternKind::BindingIdentifier(identifier) => Some(identifier),
+        _ => None,
     }
 }
 
@@ -466,9 +486,27 @@ struct SelfReads {
     opaque: bool,
     class_names: Vec<String>,
     static_context: bool,
+    /// Non-arrow functions rebind `this`. A method's own function is depth one;
+    /// `this` inside a nested `function () {}` belongs to that function.
+    function_depth: u32,
+    /// `this` and `super` inside a nested class belong to that class, never to
+    /// the class being harvested. `Outer.static` reads stay valid.
+    nested_class_depth: u32,
 }
 
 impl<'a> Visit<'a> for SelfReads {
+    fn visit_class(&mut self, class: &Class<'a>) {
+        self.nested_class_depth += 1;
+        walk_class(self, class);
+        self.nested_class_depth -= 1;
+    }
+
+    fn visit_function(&mut self, function: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+        self.function_depth += 1;
+        walk_function(self, function, flags);
+        self.function_depth -= 1;
+    }
+
     fn visit_method_definition(&mut self, method: &MethodDefinition<'a>) {
         let previous = self.static_context;
         self.static_context = method.r#static;
@@ -522,7 +560,9 @@ impl<'a> Visit<'a> for SelfReads {
                 return;
             }
             Expression::Super(_) => {
-                self.super_.insert(member.property.name.to_string());
+                if self.nested_class_depth == 0 {
+                    self.super_.insert(member.property.name.to_string());
+                }
                 return;
             }
             Expression::Identifier(identifier)
@@ -559,11 +599,13 @@ impl<'a> Visit<'a> for SelfReads {
         if let Some(super_read) = target {
             if let Some(name) = literal_member_name(&member.expression) {
                 if super_read {
-                    self.super_.insert(name);
+                    if self.nested_class_depth == 0 {
+                        self.super_.insert(name);
+                    }
                 } else {
                     self.record(&name);
                 }
-            } else {
+            } else if self.nested_class_depth == 0 {
                 self.opaque = true;
             }
             self.visit_expression(&member.expression);
@@ -575,6 +617,12 @@ impl<'a> Visit<'a> for SelfReads {
 
 impl SelfReads {
     fn record(&mut self, name: &str) {
+        // A method body is depth one. Nested regular functions and nested
+        // classes bind their own `this`, so their member reads do not belong
+        // to this class.
+        if self.nested_class_depth > 0 || self.function_depth > 1 {
+            return;
+        }
         if self.static_context {
             self.static_.insert(name.to_string());
         } else {

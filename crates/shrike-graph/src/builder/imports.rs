@@ -54,7 +54,7 @@ fn is_non_source_specifier(specifier: &str) -> bool {
         ".css", ".scss", ".sass", ".less", ".styl", ".svg", ".png", ".jpg", ".jpeg", ".gif",
         ".webp", ".avif", ".ico", ".bmp", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp4",
         ".webm", ".mp3", ".wav", ".pdf", ".wasm", ".json", ".yaml", ".yml", ".toml", ".graphql",
-        ".gql", ".vue", ".svelte", ".astro",
+        ".gql",
     ];
     // Bundler suffixes (`?url`, `?raw`, `#fragment`) do not change the file.
     let path = specifier.split(['?', '#']).next().unwrap_or(specifier);
@@ -111,9 +111,10 @@ impl<'a> Builder<'a> {
         for import in &summary.imports {
             specifiers.push(import.source.clone());
             let resolution = self.resolver.resolve(&summary.path, &import.source);
-            // Assets and framework components have no parsed symbols. Keep
-            // package evidence, but do not create an edge to a module node
-            // that cannot exist in the graph.
+            // Assets have no parsed symbols. Keep package evidence, but do not
+            // create an edge to a module node that cannot exist in the graph.
+            // Framework components are source: their script or frontmatter is
+            // parsed, and a template-only component still has a module node.
             if is_non_source_specifier(&import.source) {
                 if resolution.external {
                     external.push(import.source.clone());
@@ -131,6 +132,17 @@ impl<'a> Builder<'a> {
             }
             let targets: Vec<&String> = resolution.targets().collect();
             if let Some(primary) = targets.first() {
+                // A platform-specific specifier can resolve to several files
+                // at once (`.ios.tsx`, `.android.tsx`, `.native.tsx`) and the
+                // importer cannot say which one a runtime will load. Keep each
+                // variant's export live from the module; a single target is
+                // credited only by the symbols that actually reference the
+                // binding. A framework component's template and a Markdown
+                // body are opaque, so any imported binding can be rendered
+                // there and is credited the same conservative way.
+                let ambiguous = targets.len() > 1
+                    || summary.module_kind == "mdx"
+                    || shrike_core::is_component_file(&summary.path);
                 for target in &targets {
                     resolved.push((*target).clone());
                     let target_module = module_symbol_key(target);
@@ -165,14 +177,16 @@ impl<'a> Builder<'a> {
                                             ((*target).clone(), binding.imported.clone()),
                                         );
                                     }
-                                    edges.push(edge(
-                                        &module_symbol_key(&summary.path),
-                                        &target_symbol,
-                                        "import",
-                                        if binding.type_only { "type" } else { "certain" },
-                                        &summary.path,
-                                        binding.span,
-                                    ));
+                                    if ambiguous {
+                                        edges.push(edge(
+                                            &module_symbol_key(&summary.path),
+                                            &target_symbol,
+                                            "import",
+                                            if binding.type_only { "type" } else { "certain" },
+                                            &summary.path,
+                                            binding.span,
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -524,10 +538,10 @@ impl<'a> Builder<'a> {
     ) -> Option<String> {
         // Direct exports resolve without recursion; checking them before the
         // cycle set avoids two string allocations on the hot path.
-        if let Some(map) = self.exports.get(file) {
-            if let Some(key) = map.get(name) {
-                return Some(key.clone());
-            }
+        if let Some(map) = self.exports.get(file)
+            && let Some(key) = map.get(name)
+        {
+            return Some(key.clone());
         }
         if !seen.insert((file.to_string(), name.to_string())) {
             return None;
@@ -539,24 +553,37 @@ impl<'a> Builder<'a> {
             .map(|index| &self.summaries[*index])
         {
             for re_export in &summary.re_exports {
-                if re_export.exported == name {
-                    if let Some(target_file) = self.resolver.resolve(file, &re_export.source).target
-                    {
-                        return self.resolve_export(&target_file, &re_export.imported, seen);
-                    }
+                if re_export.exported == name
+                    && let Some(target_file) = self.resolver.resolve(file, &re_export.source).target
+                {
+                    return self.resolve_export(&target_file, &re_export.imported, seen);
                 }
             }
             if let Some(alls) = self.export_alls.get(file) {
                 for source in alls {
-                    if let Some(target_file) = self.resolver.resolve(file, source).target {
-                        if let Some(key) = self.resolve_export(&target_file, name, seen) {
-                            return Some(key);
-                        }
+                    if let Some(target_file) = self.resolver.resolve(file, source).target
+                        && let Some(key) = self.resolve_export(&target_file, name, seen)
+                    {
+                        return Some(key);
                     }
                 }
             }
         }
         None
+    }
+
+    /// Whether `name` resolves through an import rather than a local
+    /// declaration. Delta attribution keeps import edges distinct from plain
+    /// references even when the edge starts at the referencing symbol.
+    pub(super) fn is_imported_binding(&self, file: &str, name: &str) -> bool {
+        !self
+            .locals
+            .get(file)
+            .is_some_and(|map| map.contains_key(name))
+            && self
+                .imports
+                .get(file)
+                .is_some_and(|map| map.contains_key(name))
     }
 
     pub(super) fn local_or_imported(&self, file: &str, name: &str) -> Option<String> {
@@ -790,6 +817,137 @@ mod tests {
                 snapshot.candidates
             );
         }
+    }
+
+    #[test]
+    fn unreferenced_named_import_is_not_live_with_its_module() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { start } from '../src/app';\nexport default function Page() { return start(); }\n",
+            ),
+            (
+                "src/app.ts",
+                "import { unused, used } from './helpers';\n\
+                 export function start() { return used(); }\n\
+                 export function dead() { return unused(); }\n",
+            ),
+            (
+                "src/helpers.ts",
+                "export function used() { return 1; }\nexport function unused() { return 2; }\n",
+            ),
+        ]);
+        assert!(
+            is_live(&snapshot, "src/helpers.ts#used"),
+            "a referenced import stays live: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/helpers.ts#unused"),
+            "an import referenced only by a dead declaration is dead: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/app.ts#dead"),
+            "the dead consumer is still a candidate: {:?}",
+            snapshot.candidates
+        );
+    }
+
+    #[test]
+    fn imported_binding_use_keeps_the_delta_import_kind() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { start } from '../src/app';\nexport default function Page() { return start(); }\n",
+            ),
+            (
+                "src/app.ts",
+                "import { used } from './helpers';\n\
+                 export function start() { return used() + local(); }\n\
+                 function local() { return 1; }\n",
+            ),
+            ("src/helpers.ts", "export function used() { return 1; }\n"),
+        ]);
+        let kind = |source: &str, target: &str| {
+            snapshot
+                .edges
+                .iter()
+                .find(|edge| edge.source == source && edge.target == target)
+                .map(|edge| edge.kind.as_str())
+        };
+        assert_eq!(
+            kind("src/app.ts#start", "src/helpers.ts#used"),
+            Some("import"),
+            "a use of an imported binding is attributed as an import: {:?}",
+            snapshot.edges
+        );
+        assert_eq!(
+            kind("src/app.ts#start", "src/app.ts#local"),
+            Some("reference"),
+            "a local call remains a reference: {:?}",
+            snapshot.edges
+        );
+    }
+
+    #[test]
+    fn unreferenced_default_import_is_not_live_with_its_module() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { start } from '../src/app';\nexport default function Page() { return start(); }\n",
+            ),
+            (
+                "src/app.ts",
+                "import live from './live';\nimport dead from './dead';\n\
+                 export function start() { return live(); }\n",
+            ),
+            (
+                "src/live.ts",
+                "export default function live() { return 1; }\n",
+            ),
+            (
+                "src/dead.ts",
+                "export default function dead() { return 2; }\n",
+            ),
+        ]);
+        assert!(
+            is_live(&snapshot, "src/live.ts#default"),
+            "a referenced default import stays live: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/dead.ts#default"),
+            "an unreferenced default import is dead: {:?}",
+            snapshot.candidates
+        );
+    }
+
+    #[test]
+    fn enum_member_read_from_a_dead_type_alias_keeps_the_enum_live() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { value } from '../src/use';\nexport default function Page() { return value; }\n",
+            ),
+            (
+                "src/use.ts",
+                "import { OnlyType } from './status';\n\
+                 export type Usage = OnlyType.X;\n\
+                 export const value = 1;\n",
+            ),
+            ("src/status.ts", "export enum OnlyType { X, Y }\n"),
+        ]);
+        assert!(
+            is_live(&snapshot, "src/status.ts#OnlyType"),
+            "a type-qualified member read keeps the enum live: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/use.ts#Usage"),
+            "the reading type alias stays dead: {:?}",
+            snapshot.candidates
+        );
     }
 
     #[test]

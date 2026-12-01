@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use rayon::prelude::*;
 use shrike_core::Span;
-use shrike_core::{module_symbol_key, symbol_key};
+use shrike_core::{is_component_file, module_symbol_key, symbol_key};
 use shrike_syntax::{FileSummary, MemberAccess, ParseStatus};
 
 use super::Builder;
@@ -49,35 +49,60 @@ impl<'a> Builder<'a> {
                     .unwrap_or_else(|| symbol_key(&summary.path, &declaration.name))
             };
             let refs = &declaration.references;
-            for identifier in &refs.identifiers {
+            let member_objects: BTreeSet<&str> = refs
+                .module_members
+                .iter()
+                .map(|member| member.object.as_str())
+                .collect();
+            for identifier in &refs.module_identifiers {
                 if identifier == &declaration.name {
                     continue;
                 }
                 if let Some(target) = self.local_or_imported(&summary.path, identifier) {
+                    // A use of an imported binding is still an import edge for
+                    // delta attribution, even though the edge starts at the
+                    // referencing symbol instead of the module.
+                    let imported = self.is_imported_binding(&summary.path, identifier);
                     if target != source {
                         edges.push(edge(
                             &source,
+                            &target,
+                            if imported { "import" } else { "reference" },
+                            "certain",
+                            &summary.path,
+                            declaration.span,
+                        ));
+                    }
+                    // An enum member read is evidence the enum is part of the
+                    // API even when the reading declaration is dead (a type
+                    // alias, for example). Credit the enum from its live module
+                    // so an exported enum is never proposed for deletion only
+                    // because its reader was unused.
+                    if member_objects.contains(identifier.as_str()) && self.is_enum_symbol(&target)
+                    {
+                        edges.push(edge(
+                            &module,
                             &target,
                             "reference",
                             "certain",
                             &summary.path,
-                            declaration.span,
+                            Span::default(),
                         ));
                     }
                 }
             }
-            for jsx in &refs.jsx {
-                if let Some(target) = self.local_or_imported(&summary.path, jsx) {
-                    if target != source {
-                        edges.push(edge(
-                            &source,
-                            &target,
-                            "jsx",
-                            "certain",
-                            &summary.path,
-                            declaration.span,
-                        ));
-                    }
+            for jsx in &refs.module_jsx {
+                if let Some(target) = self.local_or_imported(&summary.path, jsx)
+                    && target != source
+                {
+                    edges.push(edge(
+                        &source,
+                        &target,
+                        "jsx",
+                        "certain",
+                        &summary.path,
+                        declaration.span,
+                    ));
                 }
             }
             self.add_member_edges(
@@ -86,24 +111,30 @@ impl<'a> Builder<'a> {
                 &source,
                 &summary.path,
                 declaration.span,
-                &refs.members,
+                &refs.module_members,
             );
-            self.mark_namespace_value_uses(unknowns, &summary.path, declaration.span, &refs.free);
+            self.mark_namespace_value_uses(
+                unknowns,
+                &summary.path,
+                declaration.span,
+                &refs.module_free,
+            );
         }
         // Module-level references keep top-level side effects and roots live.
-        for identifier in &summary.module_refs.identifiers {
+        for identifier in &summary.module_refs.module_identifiers {
             if let Some(target) = self.local_or_imported(&summary.path, identifier) {
+                let imported = self.is_imported_binding(&summary.path, identifier);
                 edges.push(edge(
                     &module,
                     &target,
-                    "reference",
+                    if imported { "import" } else { "reference" },
                     "certain",
                     &summary.path,
                     Span::default(),
                 ));
             }
         }
-        for jsx in &summary.module_refs.jsx {
+        for jsx in &summary.module_refs.module_jsx {
             if let Some(target) = self.local_or_imported(&summary.path, jsx) {
                 edges.push(edge(
                     &module,
@@ -121,14 +152,42 @@ impl<'a> Builder<'a> {
             &module,
             &summary.path,
             Span::default(),
-            &summary.module_refs.members,
+            &summary.module_refs.module_members,
         );
         self.mark_namespace_value_uses(
             unknowns,
             &summary.path,
             Span::default(),
-            &summary.module_refs.free,
+            &summary.module_refs.module_free,
         );
+        // A framework component's template is not parsed, but it can read any
+        // binding the script exposes. Keep every script declaration live with
+        // the component module so a template-only use is never a deletion
+        // candidate. A component nobody imports still has a dead module, so
+        // this does not keep an unused file alive.
+        if is_component_file(&summary.path) {
+            for declaration in &summary.declarations {
+                let target = if declaration.default {
+                    symbol_key(&summary.path, "default")
+                } else {
+                    self.locals
+                        .get(&summary.path)
+                        .and_then(|map| map.get(&declaration.name))
+                        .cloned()
+                        .unwrap_or_else(|| symbol_key(&summary.path, &declaration.name))
+                };
+                if target != module {
+                    edges.push(edge(
+                        &module,
+                        &target,
+                        "reference",
+                        "certain",
+                        &summary.path,
+                        declaration.span,
+                    ));
+                }
+            }
+        }
         for re_export in &summary.re_exports {
             let source = symbol_key(&summary.path, &re_export.exported);
             let resolution = self.resolver.resolve(&summary.path, &re_export.source);

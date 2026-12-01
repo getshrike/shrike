@@ -720,6 +720,55 @@ fn skipped_framework_files_are_entries() {
 }
 
 #[test]
+fn component_script_declarations_stay_live_with_the_imported_component() {
+    let snapshot = snapshot(&[
+        ("src/main.test.ts", "import App from './App.vue';\nApp();\n"),
+        (
+            "src/App.vue",
+            "<template><p>{{ message }}</p></template>\n<script setup lang=\"ts\">\nimport { helper } from './helper';\nconst message = helper();\n</script>\n",
+        ),
+        ("src/helper.ts", "export const helper = () => 'hi';\n"),
+    ]);
+    assert!(
+        snapshot.is_live("src/helper.ts#helper"),
+        "a script import keeps the helper live: {:?}",
+        snapshot.live
+    );
+    assert!(
+        snapshot.is_live("src/App.vue#message"),
+        "the template may read a script declaration: {:?}",
+        snapshot.live
+    );
+    assert!(
+        !snapshot.is_candidate("src/App.vue#message"),
+        "a template-only use is never a deletion candidate: {:?}",
+        snapshot.candidates
+    );
+    assert!(
+        !snapshot.unused_files.contains(&"src/App.vue".to_string()),
+        "an imported component is not an unused file: {:?}",
+        snapshot.unused_files
+    );
+}
+
+#[test]
+fn modern_declaration_files_are_public_api() {
+    let snapshot = snapshot(&[
+        ("src/types.d.mts", "export type Foo = string;\n"),
+        ("src/types.d.cts", "export type Bar = number;\n"),
+    ]);
+    for path in ["src/types.d.mts", "src/types.d.cts"] {
+        let file = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == path)
+            .expect("file record");
+        assert_eq!(file.module_kind, "dts", "{path}");
+        assert!(file.public_api, "{path} is a declaration surface");
+    }
+}
+
+#[test]
 fn cosmos_fixtures_and_decorators_are_entries() {
     let snapshot = discovered_snapshot(&[
         (

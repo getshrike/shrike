@@ -77,6 +77,13 @@ from removing the whole statement. A parse failure is a diagnostic; **unparsed
 files never yield candidates**. Generated files and public API surfaces are
 recorded and excluded by policy.
 
+Framework components are not opaque: the leading Astro frontmatter and every
+`<script>` block in a `.vue`, `.svelte`, or `.astro` file are parsed in place,
+so their imports and declarations keep the real component byte offsets while
+the template stays uninterpreted. Script declarations remain live with an
+imported component, because the template may read any of them. `.d.mts` and
+`.d.cts` are public declaration surfaces like `.d.ts`.
+
 Resolution covers relative paths, tsconfig paths and aliases, workspace
 packages, `package.json` `exports`/`main`/`bin`, barrel chains, and platform
 variants (for example Metro's `ios`/`android`/`native` order). Unresolved
@@ -122,6 +129,12 @@ shortest witness path from an entry. Key invariants:
 - every live symbol has a witness (a shortest path from an entry);
 - every witness is a valid path and shortest in edge count;
 - no entry, no unparsed symbol, and no public API symbol is a candidate;
+- a named or default import is credited by the symbols that reference the
+  binding, not by the importing module: a module that imports a helper but only
+  uses it from dead code does not keep the helper live;
+- an enum read through a member (`Status.Active`, including a qualified type
+  name) also credits the enum from its module, so a read from a dead type alias
+  does not make the exported enum a deletion candidate;
 - a dead named re-export alias is reported even when its target is dead;
 - an unused file is reported only when no entry names it, no other module edges
   into it, its module symbol is dead, and it parsed successfully.
