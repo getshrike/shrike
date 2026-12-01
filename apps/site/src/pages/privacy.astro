@@ -1,0 +1,176 @@
+---
+import AnnouncementBar from "../components/AnnouncementBar.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout
+  title="Privacy | Shrike"
+  description="Shrike runs locally, needs no account, and sends no telemetry. Read how the CLI and this website handle your data."
+>
+  <AnnouncementBar />
+  <SiteHeader />
+  <main id="main">
+    <div
+      class="mx-auto w-full max-w-[1400px] px-6 pt-16 pb-24 sm:px-8 sm:pt-20 sm:pb-32 lg:px-12 lg:pt-24"
+    >
+      <div class="mx-auto max-w-[768px]">
+        <h1
+          class="font-sans text-[2.25rem] leading-[1.1] font-normal tracking-[-0.04em] text-[#252525] sm:text-[2.75rem] md:text-[3.25rem] lg:text-[3.5rem] xl:text-[3.75rem]"
+        >
+          Privacy
+        </h1>
+        <p
+          class="mt-6 text-[15px] leading-[1.6] text-[#787C85] sm:text-[17px]"
+        >
+          What Shrike does with your data, in plain terms.
+        </p>
+
+        <div class="mt-12 border-t border-[#D0D0D0] sm:mt-16">
+          <section class="border-b border-[#D0D0D0] py-12 sm:py-16">
+            <h2
+              class="text-[26px] leading-[1.375] font-normal tracking-[-0.03em] text-[#252525] sm:text-[28px] lg:text-[30px]"
+            >
+              The short version
+            </h2>
+            <div
+              class="mt-4 flex flex-col gap-4 text-[15px] leading-[1.6] text-[#252525] sm:text-[17px]"
+            >
+              <p>
+                Shrike is a local tool. It reads the repository you point it
+                at, keeps its analysis cache under
+                <code class="privacy-code">.shrike/cache</code>, and writes
+                reports to your terminal or to a file you choose. It needs no
+                account and sends no telemetry.
+              </p>
+              <p class="text-[#787C85]">
+                There is no data collection built into the CLI, and this website
+                has no analytics or advertising cookies.
+              </p>
+            </div>
+          </section>
+
+          <section class="border-b border-[#D0D0D0] py-12 sm:py-16">
+            <h2
+              class="text-[26px] leading-[1.375] font-normal tracking-[-0.03em] text-[#252525] sm:text-[28px] lg:text-[30px]"
+            >
+              Your source code
+            </h2>
+            <div
+              class="mt-4 flex flex-col gap-4 text-[15px] leading-[1.6] text-[#252525] sm:text-[17px]"
+            >
+              <p>
+                Analysis runs on your machine. The engine reads source files,
+                Git history, and the manifests you include in the scan. Findings
+                stay in your working tree; the report never leaves your machine
+                unless you share it.
+              </p>
+              <p>
+                Cleanup applies verified batches in a worktree and commits only
+                after your checks pass. Shrike does not push to a remote by
+                default. If you ask it to open a pull request with
+                <code class="privacy-code">shrike prune --pr</code>, it pushes
+                the prepared branch and calls
+                <code class="privacy-code">gh</code> to open a draft PR. That is
+                the one deliberate network action, and it happens only when you
+                request it.
+              </p>
+            </div>
+          </section>
+
+          <section class="border-b border-[#D0D0D0] py-12 sm:py-16">
+            <h2
+              class="text-[26px] leading-[1.375] font-normal tracking-[-0.03em] text-[#252525] sm:text-[28px] lg:text-[30px]"
+            >
+              This website
+            </h2>
+            <div
+              class="mt-4 flex flex-col gap-4 text-[15px] leading-[1.6] text-[#252525] sm:text-[17px]"
+            >
+              <p>
+                getshrike.dev is a prerendered static site. We do not run
+                analytics, advertising, or tracking scripts, and we do not set
+                non-essential cookies.
+              </p>
+              <p>
+                The site is served by Cloudflare, which may record basic request
+                information such as IP address and browser type in operational
+                logs. We do not use that information to build profiles or share
+                it for advertising.
+              </p>
+            </div>
+          </section>
+
+          <section class="border-b border-[#D0D0D0] py-12 sm:py-16">
+            <h2
+              class="text-[26px] leading-[1.375] font-normal tracking-[-0.03em] text-[#252525] sm:text-[28px] lg:text-[30px]"
+            >
+              Links to other sites
+            </h2>
+            <p
+              class="mt-4 text-[15px] leading-[1.6] text-[#252525] sm:text-[17px]"
+            >
+              The documentation, GitHub, npm, and release links on this site are
+              operated by third parties with their own privacy practices.
+              Outgoing links open in a new tab; what you do there is governed by
+              those sites' policies.
+            </p>
+          </section>
+
+          <section class="py-12 sm:py-16">
+            <h2
+              class="text-[26px] leading-[1.375] font-normal tracking-[-0.03em] text-[#252525] sm:text-[28px] lg:text-[30px]"
+            >
+              Questions and changes
+            </h2>
+            <div
+              class="mt-4 flex flex-col gap-4 text-[15px] leading-[1.6] text-[#252525] sm:text-[17px]"
+            >
+              <p>
+                If you have a question or a request about this policy, open an
+                issue in the
+                <a
+                  class="privacy-link"
+                  href="https://github.com/getshrike/shrike/issues"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  GitHub repository</a
+                >.
+              </p>
+              <p class="text-[#787C85]">
+                We may update this page as the product changes. The current
+                version always lives at
+                <a class="privacy-link" href="/privacy">/privacy</a>.
+              </p>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+  <SiteFooter />
+</BaseLayout>
+
+<style>
+  .privacy-code {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .privacy-link {
+    border-bottom: 1px solid currentColor;
+    transition: color 200ms ease-out;
+  }
+
+  .privacy-link:hover {
+    color: #787c85;
+  }
+
+  .privacy-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+</style>
