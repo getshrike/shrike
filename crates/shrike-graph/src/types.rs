@@ -28,6 +28,11 @@ pub struct SymbolRecord {
     pub kind: String,
     pub file: String,
     pub span: Span,
+    /// Exact declarator span (`a = 1`) when it differs from the statement span
+    /// (`export const a = 1, b = 2;`). Hosts patch this span for surgical
+    /// single-declarator removal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declarator_span: Option<Span>,
     pub exported: bool,
     pub entry: bool,
     pub public_api: bool,

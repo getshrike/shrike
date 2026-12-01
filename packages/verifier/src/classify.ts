@@ -86,6 +86,23 @@ export function isBlocking(classification: CheckClassification): boolean {
   );
 }
 
+/**
+ * True when a check did not establish that the deletion is safe.
+ *
+ * A baseline-red check is not a regression, so it does not "block" in the
+ * bisection sense; it still cannot be promoted to `verified`. Required checks
+ * with these classifications keep a batch out of the committed set unless the
+ * caller explicitly accepts the downgrade.
+ */
+export function isUnverified(classification: CheckClassification): boolean {
+  return classification === "known-failure" || classification === "skipped";
+}
+
+/** Required checks that ran but could not verify the deletion. */
+export function hasUnverifiedRequired(checks: ComparedCheck[]): boolean {
+  return checks.some((check) => check.required && isUnverified(check.classification));
+}
+
 /** Required checks block; advisory checks are recorded only. */
 export function hasBlockingFailure(
   checks: ComparedCheck[],
@@ -107,7 +124,7 @@ export function hasBlockingFailure(
 export function batchOutcome(
   checks: ComparedCheck[],
   options: { requiredOnly?: boolean } = {},
-): Extract<BatchOutcome, "verified" | "rejected" | "known-failure" | "flaky" | "error"> {
+): Extract<BatchOutcome, "verified" | "rejected" | "known-failure" | "skipped" | "flaky" | "error"> {
   const requiredOnly = options.requiredOnly ?? true;
   const considered = checks.filter((check) => !requiredOnly || check.required);
 
@@ -117,6 +134,9 @@ export function batchOutcome(
   if (considered.some((check) => check.classification === "known-failure")) {
     return "known-failure";
   }
+  // A skipped required check leaves the deletion unproven even though nothing
+  // failed. Never report it as verified.
+  if (considered.some((check) => check.classification === "skipped")) return "skipped";
   return "verified";
 }
 

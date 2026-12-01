@@ -659,6 +659,38 @@ mod tests {
     }
 
     #[test]
+    fn symbols_expose_exact_variable_declarator_spans() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        let source = "export const a = 1, b = 2;\nexport const c = 3;\n";
+        write(root, "src/a.ts", source);
+        let snapshot = analyze_paths(root, &EngineConfig::default(), &["src/a.ts".to_string()]);
+        let symbol = |name: &str| {
+            snapshot
+                .symbols
+                .iter()
+                .find(|symbol| symbol.key == format!("src/a.ts#{name}"))
+                .expect("symbol")
+        };
+        let text = |span: shrike_core::Span| &source[span.start as usize..span.end as usize];
+        assert_eq!(
+            text(symbol("a").declarator_span.expect("declarator")),
+            "a = 1"
+        );
+        assert_eq!(
+            text(symbol("b").declarator_span.expect("declarator")),
+            "b = 2"
+        );
+        assert_eq!(
+            text(symbol("c").declarator_span.expect("declarator")),
+            "c = 3"
+        );
+        assert_eq!(text(symbol("a").span), "export const a = 1, b = 2;");
+        assert_eq!(symbol("a").span, symbol("b").span);
+        assert_ne!(symbol("a").declarator_span, symbol("b").declarator_span);
+    }
+
+    #[test]
     fn package_manifests_are_cache_inputs_not_source_files() {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();

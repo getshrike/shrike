@@ -90,3 +90,30 @@ test("a malformed span is rejected", (t) => {
   assert.deepEqual(removals, []);
   assert.deepEqual(skipped, ["src/a.ts#FEATURE"]);
 });
+
+test("multi-byte UTF-8 before the guard keeps the exact removal text", (t) => {
+  const root = workspace(t);
+  const source = "// 😀 CJK 漢字 café\nconst FEATURE = false;\nif (FEATURE) {\n  dead();\n}\n";
+  writeFileSync(join(root, "src", "a.ts"), source);
+  const startIndex = source.indexOf("if (FEATURE)");
+  const endIndex = source.length;
+  const span = {
+    start: Buffer.byteLength(source.slice(0, startIndex), "utf8"),
+    end: Buffer.byteLength(source.slice(0, endIndex), "utf8"),
+    line: 3,
+    endLine: 5,
+  };
+  const { removals, skipped } = flagRemovals(report([{
+    name: "FEATURE",
+    provider: "config",
+    state: "off",
+    dynamic: false,
+    retirement: ["literal-constant"],
+    readSites: [],
+    branches: [{ file: "src/a.ts", span, dead: "then", removalSpan: span }],
+  }]), root);
+  assert.deepEqual(skipped, []);
+  assert.equal(removals.length, 1);
+  assert.equal(removals[0].start, span.start, "byte offsets must be preserved for the applier");
+  assert.equal(source.slice(startIndex, endIndex).startsWith("if (FEATURE)"), true);
+});

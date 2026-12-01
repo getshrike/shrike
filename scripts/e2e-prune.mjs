@@ -22,9 +22,9 @@ if (!existsSync(engine)) {
   process.exit(0);
 }
 
-function git(cwd, args) {
+function git(cwd, args, allowFailure = false) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
-  if (result.status !== 0) {
+  if (result.status !== 0 && !allowFailure) {
     throw new Error(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
   }
   return result.stdout.trim();
@@ -285,6 +285,40 @@ scenario("cascade deletion", () => {
     assert(written.length === 1 && written[0].outcome === "verified", "expected one verified receipt");
     assert(written[0].batch.symbols.includes("lib/outer.ts#outer"), "receipt missing outer");
     assert(written[0].batch.symbols.includes("lib/inner.ts#inner"), "receipt missing inner");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+scenario("red baseline refuses verification", () => {
+  const directory = makeRepo("known-failure");
+  try {
+    baseFiles(directory, `console.error("legacy failure at src/legacy.ts:9");\nprocess.exit(1);\n`);
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    git(directory, ["checkout", "-q", "-b", "feature"]);
+    write(directory, "app/page.tsx", `export default function Page() { return null; }\n`);
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "remove caller"]);
+
+    const refused = runPrune(directory);
+    assert(refused.status === 3, `expected exit 3, got ${refused.status}: ${refused.stderr}`);
+    const output = JSON.parse(refused.stdout);
+    assert(output.outcome === "known-failure", `expected known-failure, got ${output.outcome}`);
+    const written = receipts(directory);
+    assert(written.length === 1 && written[0].outcome === "known-failure", "expected one known-failure receipt");
+    assert(written[0].checks.some((check) => check.classification === "known-failure"), "receipt did not record the baseline failure");
+    assert(readFileSync(join(directory, "lib/format.ts"), "utf8").includes("formatInvoice"), "the deletion was not reverted");
+    const branch = "shrike/cleanup-" + output.plan.id.replace(/^plan_/, "");
+    assert(git(directory, ["rev-parse", branch], true) === git(directory, ["rev-parse", "HEAD"]), "an unverified branch commit was created");
+
+    const accepted = runCli(directory, ["prune", "--base", "main", "--json", "--accept-baseline-failures"]);
+    assert(accepted.status === 0, `expected exit 0 with the override, got ${accepted.status}: ${accepted.stderr}`);
+    const acceptedOutput = JSON.parse(accepted.stdout);
+    assert(acceptedOutput.outcome === "known-failure", "the override must not relabel the outcome verified");
+    const acceptedReceipts = receipts(directory);
+    assert(acceptedReceipts.some((receipt) => receipt.outcome === "known-failure"), "missing downgraded receipt");
+    assert(!acceptedReceipts.some((receipt) => receipt.outcome === "verified"), "a red baseline produced a verified receipt");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -4,6 +4,7 @@ export type ReceiptOutcome =
   | "verified"
   | "rejected"
   | "known-failure"
+  | "skipped"
   | "flaky"
   | "error"
   | "revert-failed"

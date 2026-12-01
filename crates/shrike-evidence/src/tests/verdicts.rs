@@ -27,6 +27,7 @@ fn verdicts_distinguish_client_server_absent_and_unknown() {
         kind: "function".into(),
         file: "lib/server.ts".into(),
         span,
+        declarator_span: None,
         exported: true,
         entry: false,
         public_api: false,

@@ -105,3 +105,29 @@ test("generated and whole-file-dead files are not branch-removal subjects", (t) 
   assert.deepEqual(result.removals, []);
   assert.deepEqual(result.skipped, []);
 });
+
+test("multi-byte UTF-8 before the branch keeps byte spans and line checks", (t) => {
+  const root = workspace(t);
+  const prefix = "// 😀 漢字 café\n";
+  const source = `${prefix}if (false) {\n  dead();\n}\n`;
+  writeFileSync(join(root, "src", "a.ts"), source);
+  const startIndex = prefix.length;
+  const endIndex = source.indexOf("}") + 1;
+  const span = {
+    start: Buffer.byteLength(source.slice(0, startIndex), "utf8"),
+    end: Buffer.byteLength(source.slice(0, endIndex), "utf8"),
+    line: 2,
+    endLine: 4,
+  };
+  const result = deadBranchRemovals(snapshot([{
+    test: "false",
+    branch: "then",
+    span,
+    removalSpan: span,
+  }]), root);
+  assert.deepEqual(result.skipped, []);
+  assert.equal(result.removals.length, 1);
+  assert.equal(result.removals[0].start, span.start);
+  assert.equal(result.removals[0].partialStart, false);
+  assert.equal(result.removals[0].partialEnd, false);
+});

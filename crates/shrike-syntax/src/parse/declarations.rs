@@ -5,11 +5,11 @@ use oxc_ast_visit::Visit;
 use shrike_core::{LineIndex, Span};
 
 use crate::summary::{
-    DeclarationKind, DeclarationRecord, DynamicRecord, ModuleRefs, UnknownRecord,
+    DeclarationKind, DeclarationRecord, DeclaratorRecord, DynamicRecord, ModuleRefs, UnknownRecord,
 };
 
 use super::collector::RefCollector;
-use super::refs::binding_names;
+use super::refs::{binding_names, span_of};
 
 type CollectedParts = (ModuleRefs, Vec<DynamicRecord>, Vec<UnknownRecord>);
 
@@ -62,6 +62,14 @@ pub(super) fn declaration_record(
                 .first()
                 .cloned()
                 .unwrap_or_else(|| "__variable".to_string());
+            let declarators = variable
+                .declarations
+                .iter()
+                .map(|declarator| DeclaratorRecord {
+                    names: binding_names(&declarator.id),
+                    span: span_of(line_index, source, declarator.span),
+                })
+                .collect::<Vec<_>>();
             let (refs, dynamic, unknown) = refs_for_variable(variable);
             (
                 DeclarationRecord {
@@ -69,6 +77,7 @@ pub(super) fn declaration_record(
                     names,
                     kind: DeclarationKind::Variable,
                     span: statement_span,
+                    declarators,
                     exported,
                     directly_exported: exported,
                     default,
@@ -95,6 +104,7 @@ pub(super) fn declaration_record(
                     type_only: true,
                     r#async: false,
                     directives: Vec::new(),
+                    declarators: Vec::new(),
                     references: refs,
                 },
                 dynamic,
@@ -115,6 +125,7 @@ pub(super) fn declaration_record(
                     type_only: true,
                     r#async: false,
                     directives: Vec::new(),
+                    declarators: Vec::new(),
                     references: refs,
                 },
                 dynamic,
@@ -135,6 +146,7 @@ pub(super) fn declaration_record(
                     type_only: false,
                     r#async: false,
                     directives: Vec::new(),
+                    declarators: Vec::new(),
                     references: refs,
                 },
                 dynamic,
@@ -159,6 +171,7 @@ pub(super) fn declaration_record(
                     type_only: false,
                     r#async: false,
                     directives: Vec::new(),
+                    declarators: Vec::new(),
                     references: refs,
                 },
                 dynamic,
@@ -179,6 +192,7 @@ pub(super) fn declaration_record(
                     type_only: import.import_kind.is_type(),
                     r#async: false,
                     directives: Vec::new(),
+                    declarators: Vec::new(),
                     references: ModuleRefs::default(),
                 },
                 Vec::new(),
@@ -221,6 +235,7 @@ pub(super) fn function_record(
         type_only: false,
         r#async: function.r#async,
         directives,
+        declarators: Vec::new(),
         references,
     };
     // The function's own name is not a reference.
@@ -255,6 +270,7 @@ pub(super) fn class_record(
         type_only: false,
         r#async: false,
         directives: Vec::new(),
+        declarators: Vec::new(),
         references,
     };
     record

@@ -12,6 +12,7 @@ import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
 import { writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
+import { utf8ByteLength, utf8ByteOffsetToUtf16 } from "@shrike/protocol";
 import { detectRepositoryChecks, type PlannedSpan } from "@shrike/verifier";
 import type { FlagsReport, Snapshot } from "../cli-types.ts";
 
@@ -85,11 +86,17 @@ export function flagRemovals(
       skipped.push(`${group.file}#${[...group.names].sort(compareText).join(",")}`);
       continue;
     }
-    if (group.start < 0 || group.end > content.length || group.end <= group.start) {
+    if (
+      !Number.isInteger(group.start) || !Number.isInteger(group.end)
+      || group.start < 0 || group.end > utf8ByteLength(content) || group.end <= group.start
+    ) {
       skipped.push(`${group.file}#${[...group.names].sort(compareText).join(",")}`);
       continue;
     }
-    const text = content.slice(group.start, group.end);
+    const text = content.slice(
+      utf8ByteOffsetToUtf16(content, group.start),
+      utf8ByteOffsetToUtf16(content, group.end),
+    );
     if (!text.trimStart().startsWith("if") || !text.includes("(") || !text.trimEnd().endsWith("}")) {
       skipped.push(`${group.file}#${[...group.names].sort(compareText).join(",")}`);
       continue;

@@ -6,6 +6,7 @@ import { CliError, ExitCode } from "./errors.ts";
 import { resolveInside } from "./safe-path.ts";
 import type { Snapshot } from "./cli-types.ts";
 import { compareText } from "./report/format.ts";
+import { utf8ByteOffsetToUtf16 } from "@shrike/protocol";
 
 type Edit = { start: number; end: number };
 
@@ -15,23 +16,6 @@ function lineStartsOf(content: string): number[] {
     if (content[index] === "\n") starts.push(index + 1);
   }
   return starts;
-}
-
-/**
- * Engine spans are UTF-8 byte offsets, while JavaScript string indices count
- * UTF-16 code units. Slicing a non-ASCII file with raw byte offsets cuts the
- * wrong text, so translate a byte offset before using `slice`.
- */
-function indexAtByteOffset(content: string, offset: number): number {
-  if (!Number.isInteger(offset) || offset <= 0) return 0;
-  let bytes = 0;
-  for (let index = 0; index < content.length; index += 1) {
-    if (bytes >= offset) return index;
-    const codePoint = content.codePointAt(index)!;
-    bytes += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
-    if (codePoint > 0xffff) index += 1;
-  }
-  return content.length;
 }
 
 function lineIndexAt(starts: number[], offset: number): number {
@@ -284,8 +268,8 @@ export function removeSpans(
       if (!Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 || span.end <= span.start) {
         throw new CliError(ExitCode.COULD_NOT_RUN, "invalid-span", `invalid removal span for ${file}`);
       }
-      const start = indexAtByteOffset(content, span.start);
-      const end = indexAtByteOffset(content, span.end);
+      const start = utf8ByteOffsetToUtf16(content, span.start);
+      const end = utf8ByteOffsetToUtf16(content, span.end);
       if (end <= start) {
         throw new CliError(ExitCode.COULD_NOT_RUN, "invalid-span", `empty removal span for ${file}`);
       }
@@ -468,8 +452,8 @@ export function applySymbols(
       ) {
         continue;
       }
-      const start = indexAtByteOffset(content, symbol.span.start);
-      const end = indexAtByteOffset(content, symbol.span.end);
+      const start = utf8ByteOffsetToUtf16(content, symbol.span.start);
+      const end = utf8ByteOffsetToUtf16(content, symbol.span.end);
       if (end > start && content.slice(start, end).trim() !== "") {
         deletedSpecifierSpans.push({ start, end });
       }
@@ -482,8 +466,8 @@ export function applySymbols(
       ) {
         continue;
       }
-      const start = indexAtByteOffset(content, edge.span.start);
-      const end = indexAtByteOffset(content, edge.span.end);
+      const start = utf8ByteOffsetToUtf16(content, edge.span.start);
+      const end = utf8ByteOffsetToUtf16(content, edge.span.end);
       if (end > start && content.slice(start, end).trim() !== "") {
         deletedSpecifierSpans.push({ start, end });
       }
@@ -509,8 +493,8 @@ export function applySymbols(
       ) {
         continue;
       }
-      const start = indexAtByteOffset(content, edge.span.start);
-      const end = indexAtByteOffset(content, edge.span.end);
+      const start = utf8ByteOffsetToUtf16(content, edge.span.start);
+      const end = utf8ByteOffsetToUtf16(content, edge.span.end);
       if (end <= start || content.slice(start, end).trim() === "") continue;
       edits.push(reExportEdit(content, start, end));
     }
@@ -524,8 +508,8 @@ export function applySymbols(
         symbol.span.start >= 0 &&
         symbol.span.end > symbol.span.start
       ) {
-        const start = indexAtByteOffset(content, symbol.span.start);
-        const end = indexAtByteOffset(content, symbol.span.end);
+        const start = utf8ByteOffsetToUtf16(content, symbol.span.start);
+        const end = utf8ByteOffsetToUtf16(content, symbol.span.end);
         if (end > start && content.slice(start, end).trim() !== "") {
           edits.push(reExportEdit(content, start, end));
           continue;
@@ -541,7 +525,7 @@ export function applySymbols(
         && Number.isInteger(reportedEnd)
         && reportedEnd >= startLine
         ? Math.min(lines.length, reportedEnd)
-        : Math.min(lines.length, lineAt(content, indexAtByteOffset(content, symbol.span.end)));
+        : Math.min(lines.length, lineAt(content, utf8ByteOffsetToUtf16(content, symbol.span.end)));
       if (!Number.isInteger(startLine) || startLine < 1 || startLine > lines.length) {
         throw new CliError(ExitCode.COULD_NOT_RUN, "invalid-span", `invalid span for ${key}`);
       }
@@ -570,8 +554,8 @@ export function applySymbols(
     // named export exists, so remove the specifier or the whole statement.
     const importSpans: SpecifierRange[] = [];
     for (const edge of deletedImports.get(file) ?? []) {
-      const start = indexAtByteOffset(content, edge.span.start);
-      const end = indexAtByteOffset(content, edge.span.end);
+      const start = utf8ByteOffsetToUtf16(content, edge.span.start);
+      const end = utf8ByteOffsetToUtf16(content, edge.span.end);
       if (end > start && content.slice(start, end).trim() !== "") {
         importSpans.push({ start, end });
       }

@@ -81,14 +81,17 @@ test("detects the supported test runners", () => {
 test("builds a selected-test check only when the runner is usable", () => {
   const directory = mkdtempSync(join(tmpdir(), "shrike-test-impact-"));
   try {
-    const check = selectedTestCheck(directory, "node --test test/", ["test/a.test.mjs"]);
-    assert.equal(check?.name, "test:selected");
-    assert.equal(check?.command, "node --test test/a.test.mjs");
+    const selected = selectedTestCheck(directory, "node --test test/", ["test/a.test.mjs"]);
+    assert.equal(selected.status, "ran");
+    assert.equal(selected.status === "ran" ? selected.check.name : null, "test:selected");
+    assert.equal(selected.status === "ran" ? selected.check.command : null, "node --test test/a.test.mjs");
 
     const missing = selectedTestCheck(directory, "vitest run", ["test/a.test.ts"]);
-    assert.equal(missing, null);
-    assert.equal(selectedTestCheck(directory, "node --test", []), null);
-    assert.equal(selectedTestCheck(directory, "sh test.sh", ["test/a.test.mjs"]), null);
+    assert.equal(missing.status, "unavailable");
+    assert.match(missing.status === "unavailable" ? missing.reason : "", /vitest/);
+    assert.equal(selectedTestCheck(directory, "node --test", []).status, "not-applicable");
+    assert.equal(selectedTestCheck(directory, "sh test.sh", ["test/a.test.mjs"]).status, "not-applicable");
+    assert.equal(selectedTestCheck(directory, undefined, ["test/a.test.mjs"]).status, "not-applicable");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

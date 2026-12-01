@@ -114,39 +114,65 @@ function quote(path: string): string {
   return /^[A-Za-z0-9_./@-]+$/.test(path) ? path : `"${path.replaceAll('"', '\\"')}"`;
 }
 
+export type SelectedTestCheck =
+  | { status: "ran"; check: CheckSpec }
+  | { status: "not-applicable"; reason: string }
+  | { status: "unavailable"; reason: string };
+
 /**
  * Build the selected-test check. It runs before the full suite so a failing
- * selected test rejects the batch without paying for the whole suite. When the
- * runner is not installed or not recognized, return null and let the full
- * suite run.
+ * selected test rejects the batch without paying for the whole suite.
+ *
+ * `unavailable` and `not-applicable` describe only the optimization. The full
+ * suite still runs; neither result is allowed to stand in for verification.
  */
 export function selectedTestCheck(
   root: string,
   testScript: string | undefined,
   tests: string[],
-): CheckSpec | null {
-  if (tests.length === 0) return null;
+): SelectedTestCheck {
+  if (tests.length === 0) {
+    return { status: "not-applicable", reason: "no test file reaches the deleted symbols" };
+  }
   const runner = detectTestRunner(testScript);
-  if (runner === null) return null;
+  if (runner === null) {
+    return {
+      status: "not-applicable",
+      reason: testScript === undefined
+        ? "the project declares no test script"
+        : "the test script does not use a supported runner",
+    };
+  }
   const manager = detectPackageManager(root);
   const quoted = tests.map(quote).join(" ");
   if (runner === "node-test") {
     return {
-      name: "test:selected",
-      command: `node --test ${quoted}`,
-      timeoutMs: 300_000,
-      required: true,
-      reruns: 0,
+      status: "ran",
+      check: {
+        name: "test:selected",
+        command: `node --test ${quoted}`,
+        timeoutMs: 300_000,
+        required: true,
+        reruns: 0,
+      },
     };
   }
   const binary = join(root, "node_modules", ".bin", runner);
-  if (!existsSync(binary)) return null;
+  if (!existsSync(binary)) {
+    return {
+      status: "unavailable",
+      reason: `${runner} is not installed at node_modules/.bin`,
+    };
+  }
   const args = runner === "vitest" ? `run ${quoted}` : quoted;
   return {
-    name: "test:selected",
-    command: `${execPrefix(manager)} ${runner} ${args}`,
-    timeoutMs: 300_000,
-    required: true,
-    reruns: 0,
+    status: "ran",
+    check: {
+      name: "test:selected",
+      command: `${execPrefix(manager)} ${runner} ${args}`,
+      timeoutMs: 300_000,
+      required: true,
+      reruns: 0,
+    },
   };
 }
