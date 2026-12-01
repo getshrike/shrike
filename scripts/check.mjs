@@ -19,6 +19,7 @@ const steps = [
   ["fixture-expected", ["scripts/check-fixture-expected.mjs"]],
   ["verify-fixtures", ["scripts/verify-fixtures.mjs"]],
   ["cleanup-benchmark", ["scripts/check-cleanup-benchmark.mjs"]],
+  ["benchmark-truth", ["scripts/check-benchmark-truth.mjs"]],
   ["determinism", ["scripts/check-determinism.mjs"]],
   ["corpus-engine", ["scripts/corpus-runner.mjs"]],
   ["prune-e2e", ["scripts/e2e-prune.mjs"]],
