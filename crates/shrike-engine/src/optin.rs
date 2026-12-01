@@ -21,6 +21,12 @@ use crate::payloads::AnalyzePayload;
 /// `*_ANALYSIS_VERSION` for that.
 const ANALYSIS_CACHE_VERSION: &str = "1";
 
+const SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs", "cjs"];
+const STYLE_EXTENSIONS: &[&str] = &[
+    "css", "scss", "sass", "less", "ts", "tsx", "js", "jsx", "mjs", "cjs", "vue", "svelte", "astro",
+];
+const STYLE_CONFIG_INCLUDE: &[&str] = &["**/*.css", "**/*.scss", "**/*.sass", "**/*.less"];
+
 fn analyzed(root: &str, config: EngineConfig, cache_dir: Option<String>) -> ShrikeResult<Analyzed> {
     analyze_payload(&AnalyzePayload {
         root: root.to_string(),
@@ -89,44 +95,107 @@ where
     Ok(value)
 }
 
+/// Everything the shared cached run needs from an analyzer, as data.
+#[derive(Clone, Copy)]
+struct AnalysisSpec {
+    name: &'static str,
+    version: &'static str,
+    extensions: &'static [&'static str],
+    config_include: &'static [&'static str],
+}
+
+impl AnalysisSpec {
+    fn new(name: &'static str, version: &'static str) -> Self {
+        Self {
+            name,
+            version,
+            extensions: &[],
+            config_include: &[],
+        }
+    }
+
+    fn with_sources(mut self, extensions: &'static [&'static str]) -> Self {
+        self.extensions = extensions;
+        self
+    }
+
+    fn with_config_include(mut self, patterns: &'static [&'static str]) -> Self {
+        self.config_include = patterns;
+        self
+    }
+}
+
+/// The one cache/load/analyze sequence. An adapter supplies the spec, a source
+/// mapping and a compute step; adding a seventh analyzer adds one small
+/// `run_cached` call rather than another copy of this ritual.
+fn run_cached<T, O, I, M, C>(
+    spec: AnalysisSpec,
+    root: &str,
+    config: EngineConfig,
+    cache_dir: Option<String>,
+    options: &O,
+    map: M,
+    compute: C,
+) -> ShrikeResult<T>
+where
+    T: Serialize + DeserializeOwned,
+    O: Serialize,
+    M: Fn(inputs::SourceInput) -> I,
+    C: FnOnce(&Analyzed, Vec<I>) -> ShrikeResult<T>,
+{
+    let dir = cache_root(root, cache_dir.as_deref());
+    let mut config = config;
+    for pattern in spec.config_include {
+        if !config.include.iter().any(|value| value == pattern) {
+            config.include.push((*pattern).to_string());
+        }
+    }
+    let analyzed = analyzed(root, config, cache_dir)?;
+    let key = analysis_key(
+        spec.name,
+        spec.version,
+        &analyzed.snapshot.graph_hash,
+        options,
+    )?;
+    cached(&dir, spec.name, &key, || {
+        let mapped = inputs::load(Path::new(root), &analyzed.snapshot, spec.extensions)
+            .into_iter()
+            .map(&map)
+            .collect();
+        compute(&analyzed, mapped)
+    })
+}
+
 pub(crate) fn dupes(
     root: &str,
     config: EngineConfig,
     cache_dir: Option<String>,
     options: &shrike_clones::DuplicationOptions,
 ) -> ShrikeResult<shrike_clones::DuplicationReport> {
-    let dir = cache_root(root, cache_dir.as_deref());
-    let analyzed = analyzed(root, config, cache_dir)?;
-    let key = analysis_key(
-        "dupes",
-        shrike_clones::CLONE_ANALYSIS_VERSION,
-        &analyzed.snapshot.graph_hash,
+    run_cached(
+        AnalysisSpec::new("dupes", shrike_clones::CLONE_ANALYSIS_VERSION)
+            .with_sources(SOURCE_EXTENSIONS),
+        root,
+        config,
+        cache_dir,
         options,
-    )?;
-    cached(&dir, "dupes", &key, || {
-        let sources = inputs::load(
-            Path::new(root),
-            &analyzed.snapshot,
-            &["ts", "tsx", "js", "jsx", "mjs", "cjs"],
-        );
-        let clone_inputs: Vec<shrike_clones::CloneInput> = sources
-            .into_iter()
-            .map(|source| {
-                shrike_clones::CloneInput::new(
-                    source.path,
-                    source.source,
-                    source.generated,
-                    source.parse_status,
-                    source.lines,
-                )
-            })
-            .collect();
-        Ok(shrike_clones::detect(
-            &clone_inputs,
-            options,
-            &analyzed.snapshot.graph_hash,
-        ))
-    })
+        |source| {
+            shrike_clones::CloneInput::new(
+                source.path,
+                source.source,
+                source.generated,
+                source.parse_status,
+                source.lines,
+            )
+        },
+        |analyzed, inputs: Vec<shrike_clones::CloneInput>| {
+            Ok(shrike_clones::detect(
+                &inputs,
+                options,
+                &analyzed.snapshot.graph_hash,
+            ))
+        },
+    )
 }
 
 pub(crate) fn health(
@@ -135,38 +204,30 @@ pub(crate) fn health(
     cache_dir: Option<String>,
     options: &shrike_health::HealthOptions,
 ) -> ShrikeResult<shrike_health::HealthReport> {
-    let dir = cache_root(root, cache_dir.as_deref());
-    let analyzed = analyzed(root, config, cache_dir)?;
-    let key = analysis_key(
-        "health",
-        shrike_health::HEALTH_ANALYSIS_VERSION,
-        &analyzed.snapshot.graph_hash,
+    run_cached(
+        AnalysisSpec::new("health", shrike_health::HEALTH_ANALYSIS_VERSION)
+            .with_sources(SOURCE_EXTENSIONS),
+        root,
+        config,
+        cache_dir,
         options,
-    )?;
-    cached(&dir, "health", &key, || {
-        let sources = inputs::load(
-            Path::new(root),
-            &analyzed.snapshot,
-            &["ts", "tsx", "js", "jsx", "mjs", "cjs"],
-        );
-        let health_inputs: Vec<shrike_health::HealthInput> = sources
-            .into_iter()
-            .map(|source| {
-                shrike_health::HealthInput::new(
-                    source.path,
-                    source.source,
-                    source.generated,
-                    source.parse_status,
-                    source.lines,
-                )
-            })
-            .collect();
-        Ok(shrike_health::analyze(
-            &health_inputs,
-            options,
-            &analyzed.snapshot.graph_hash,
-        ))
-    })
+        |source| {
+            shrike_health::HealthInput::new(
+                source.path,
+                source.source,
+                source.generated,
+                source.parse_status,
+                source.lines,
+            )
+        },
+        |analyzed, inputs: Vec<shrike_health::HealthInput>| {
+            Ok(shrike_health::analyze(
+                &inputs,
+                options,
+                &analyzed.snapshot.graph_hash,
+            ))
+        },
+    )
 }
 
 pub(crate) fn arch(
@@ -175,17 +236,15 @@ pub(crate) fn arch(
     cache_dir: Option<String>,
     options: &shrike_arch::ArchOptions,
 ) -> ShrikeResult<shrike_arch::ArchReport> {
-    let dir = cache_root(root, cache_dir.as_deref());
-    let analyzed = analyzed(root, config, cache_dir)?;
-    let key = analysis_key(
-        "arch",
-        shrike_arch::ARCH_ANALYSIS_VERSION,
-        &analyzed.snapshot.graph_hash,
+    run_cached(
+        AnalysisSpec::new("arch", shrike_arch::ARCH_ANALYSIS_VERSION),
+        root,
+        config,
+        cache_dir,
         options,
-    )?;
-    cached(&dir, "arch", &key, || {
-        Ok(shrike_arch::analyze(&analyzed.snapshot, options))
-    })
+        |source| source.path,
+        |analyzed, _inputs: Vec<String>| Ok(shrike_arch::analyze(&analyzed.snapshot, options)),
+    )
 }
 
 pub(crate) fn flags(
@@ -194,113 +253,90 @@ pub(crate) fn flags(
     cache_dir: Option<String>,
     options: &shrike_flags::FlagsOptions,
 ) -> ShrikeResult<shrike_flags::FlagsReport> {
-    let dir = cache_root(root, cache_dir.as_deref());
-    let analyzed = analyzed(root, config, cache_dir)?;
-    let key = analysis_key(
-        "flags",
-        shrike_flags::FLAGS_ANALYSIS_VERSION,
-        &analyzed.snapshot.graph_hash,
+    run_cached(
+        AnalysisSpec::new("flags", shrike_flags::FLAGS_ANALYSIS_VERSION)
+            .with_sources(SOURCE_EXTENSIONS),
+        root,
+        config,
+        cache_dir,
         options,
-    )?;
-    cached(&dir, "flags", &key, || {
-        let sources = inputs::load(
-            Path::new(root),
-            &analyzed.snapshot,
-            &["ts", "tsx", "js", "jsx", "mjs", "cjs"],
-        );
-        let flag_inputs: Vec<shrike_flags::FlagInput> = sources
-            .into_iter()
-            .map(|source| {
-                shrike_flags::FlagInput::new(
-                    source.path,
-                    source.source,
-                    source.generated,
-                    source.parse_status,
-                    source.test_file,
-                )
-            })
-            .collect();
-        let mut report =
-            shrike_flags::analyze(&flag_inputs, options, &analyzed.snapshot.graph_hash);
-        let dead: Vec<(String, shrike_core::Span)> = analyzed
-            .snapshot
-            .candidates
-            .iter()
-            .filter_map(|key| analyzed.snapshot.symbol(key))
-            .map(|symbol| (symbol.file.clone(), symbol.span))
-            .collect();
-        shrike_flags::annotate_dead_guards(&mut report, &dead);
-        Ok(report)
-    })
+        |source| {
+            shrike_flags::FlagInput::new(
+                source.path,
+                source.source,
+                source.generated,
+                source.parse_status,
+                source.test_file,
+            )
+        },
+        |analyzed, inputs: Vec<shrike_flags::FlagInput>| {
+            let mut report = shrike_flags::analyze(&inputs, options, &analyzed.snapshot.graph_hash);
+            let dead: Vec<(String, shrike_core::Span)> = analyzed
+                .snapshot
+                .candidates
+                .iter()
+                .filter_map(|key| analyzed.snapshot.symbol(key))
+                .map(|symbol| (symbol.file.clone(), symbol.span))
+                .collect();
+            shrike_flags::annotate_dead_guards(&mut report, &dead);
+            Ok(report)
+        },
+    )
 }
 
 pub(crate) fn style(
     root: &str,
-    mut config: EngineConfig,
+    config: EngineConfig,
     cache_dir: Option<String>,
     options: &shrike_css::StyleOptions,
 ) -> ShrikeResult<shrike_css::StyleReport> {
     // `shrike style` is the one command that must see stylesheets. The
-    // default include is source-only, so extend it here instead of asking
-    // every project to add CSS globs to its config. This changes discovery
-    // only for the opt-in command; the default analyze path is untouched.
-    for pattern in ["**/*.css", "**/*.scss", "**/*.sass", "**/*.less"] {
-        if !config.include.iter().any(|value| value == pattern) {
-            config.include.push(pattern.to_string());
-        }
-    }
-    let dir = cache_root(root, cache_dir.as_deref());
-    let analyzed = analyzed(root, config, cache_dir)?;
-    let key = analysis_key(
-        "style",
-        shrike_css::CSS_ANALYSIS_VERSION,
-        &analyzed.snapshot.graph_hash,
+    // default include is source-only, so the spec extends it here instead of
+    // asking every project to add CSS globs to its config. This changes
+    // discovery only for the opt-in command; the default analyze path is
+    // untouched.
+    run_cached(
+        AnalysisSpec::new("style", shrike_css::CSS_ANALYSIS_VERSION)
+            .with_sources(STYLE_EXTENSIONS)
+            .with_config_include(STYLE_CONFIG_INCLUDE),
+        root,
+        config,
+        cache_dir,
         options,
-    )?;
-    cached(&dir, "style", &key, || {
-        let sources = inputs::load(
-            Path::new(root),
-            &analyzed.snapshot,
-            &[
-                "css", "scss", "sass", "less", "ts", "tsx", "js", "jsx", "mjs", "cjs", "vue",
-                "svelte", "astro",
-            ],
-        );
-        let css_inputs: Vec<shrike_css::CssInput> = sources
-            .into_iter()
-            .map(|source| {
-                let extension = source
-                    .path
-                    .rsplit_once('.')
-                    .map_or("", |(_, extension)| extension)
-                    .to_ascii_lowercase();
-                let stylesheet = matches!(extension.as_str(), "css" | "scss" | "sass" | "less");
-                let kind = if stylesheet {
-                    if source.path.contains(".module.") {
-                        "module"
-                    } else {
-                        "css"
-                    }
+        |source| {
+            let extension = source
+                .path
+                .rsplit_once('.')
+                .map_or("", |(_, extension)| extension)
+                .to_ascii_lowercase();
+            let stylesheet = matches!(extension.as_str(), "css" | "scss" | "sass" | "less");
+            let kind = if stylesheet {
+                if source.path.contains(".module.") {
+                    "module"
                 } else {
-                    extension.as_str()
-                };
-                // Stylesheets are not TypeScript modules, so the graph parser
-                // marks them skipped. The CSS parser is the authority here; its
-                // own findings are reported through the styling diagnostics.
-                let parse_status = if stylesheet {
-                    "ok"
-                } else {
-                    source.parse_status
-                };
-                shrike_css::CssInput::new(source.path, source.source, kind, parse_status)
-            })
-            .collect();
-        Ok(shrike_css::analyze(
-            &css_inputs,
-            options,
-            &analyzed.snapshot.graph_hash,
-        ))
-    })
+                    "css"
+                }
+            } else {
+                extension.as_str()
+            };
+            // Stylesheets are not TypeScript modules, so the graph parser
+            // marks them skipped. The CSS parser is the authority here; its
+            // own findings are reported through the styling diagnostics.
+            let parse_status = if stylesheet {
+                "ok"
+            } else {
+                source.parse_status
+            };
+            shrike_css::CssInput::new(source.path, source.source, kind, parse_status)
+        },
+        |analyzed, inputs: Vec<shrike_css::CssInput>| {
+            Ok(shrike_css::analyze(
+                &inputs,
+                options,
+                &analyzed.snapshot.graph_hash,
+            ))
+        },
+    )
 }
 
 pub(crate) fn security(
@@ -308,86 +344,174 @@ pub(crate) fn security(
     config: EngineConfig,
     cache_dir: Option<String>,
 ) -> ShrikeResult<shrike_security::SecurityReport> {
-    let dir = cache_root(root, cache_dir.as_deref());
-    let analyzed = analyzed(root, config, cache_dir)?;
-    let key = analysis_key(
-        "security",
-        shrike_security::SECURITY_ANALYSIS_VERSION,
-        &analyzed.snapshot.graph_hash,
+    run_cached(
+        AnalysisSpec::new("security", shrike_security::SECURITY_ANALYSIS_VERSION)
+            .with_sources(SOURCE_EXTENSIONS),
+        root,
+        config,
+        cache_dir,
         &(),
-    )?;
-    cached(&dir, "security", &key, || {
-        let sources = inputs::load(
-            Path::new(root),
-            &analyzed.snapshot,
-            &["ts", "tsx", "js", "jsx", "mjs", "cjs"],
-        );
-        let security_inputs: Vec<shrike_security::SecurityInput> = sources
-            .into_iter()
-            .map(|source| {
-                shrike_security::SecurityInput::new(
-                    source.path,
-                    source.source,
-                    source.generated,
-                    source.parse_status,
-                )
-            })
-            .collect();
-        Ok(shrike_security::analyze(
-            &security_inputs,
-            &analyzed.snapshot.graph_hash,
-        ))
-    })
+        |source| {
+            shrike_security::SecurityInput::new(
+                source.path,
+                source.source,
+                source.generated,
+                source.parse_status,
+            )
+        },
+        |analyzed, inputs: Vec<shrike_security::SecurityInput>| {
+            Ok(shrike_security::analyze(
+                &inputs,
+                &analyzed.snapshot.graph_hash,
+            ))
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use tempfile::tempdir;
+
+    const CASES: &[(&str, &str, &[&str], &[&str])] = &[
+        (
+            "dupes",
+            shrike_clones::CLONE_ANALYSIS_VERSION,
+            SOURCE_EXTENSIONS,
+            &[],
+        ),
+        (
+            "health",
+            shrike_health::HEALTH_ANALYSIS_VERSION,
+            SOURCE_EXTENSIONS,
+            &[],
+        ),
+        ("arch", shrike_arch::ARCH_ANALYSIS_VERSION, &[], &[]),
+        (
+            "flags",
+            shrike_flags::FLAGS_ANALYSIS_VERSION,
+            SOURCE_EXTENSIONS,
+            &[],
+        ),
+        (
+            "style",
+            shrike_css::CSS_ANALYSIS_VERSION,
+            STYLE_EXTENSIONS,
+            STYLE_CONFIG_INCLUDE,
+        ),
+        (
+            "security",
+            shrike_security::SECURITY_ANALYSIS_VERSION,
+            SOURCE_EXTENSIONS,
+            &[],
+        ),
+    ];
 
     #[test]
-    fn analysis_key_is_stable_and_option_sensitive() {
-        let first =
-            analysis_key("dupes", "1", "blake3:00", &serde_json::json!({"a": 1})).expect("key");
-        let second =
-            analysis_key("dupes", "1", "blake3:00", &serde_json::json!({"a": 1})).expect("key");
-        let changed =
-            analysis_key("dupes", "1", "blake3:00", &serde_json::json!({"a": 2})).expect("key");
-        assert_eq!(first, second);
-        assert_ne!(first, changed);
-        assert!(first.starts_with("blake3:"));
+    fn keys_are_stable_option_sensitive_and_distinct_per_analyzer() {
+        let options = serde_json::json!({"a": 1});
+        let changed = serde_json::json!({"a": 2});
+        let mut keys = Vec::new();
+        for &(name, version, _, _) in CASES {
+            let first = analysis_key(name, version, "blake3:00", &options).expect("key");
+            assert_eq!(
+                first,
+                analysis_key(name, version, "blake3:00", &options).expect("key")
+            );
+            assert_ne!(
+                first,
+                analysis_key(name, version, "blake3:00", &changed).expect("key")
+            );
+            assert!(first.starts_with("blake3:"));
+            keys.push(first);
+        }
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), CASES.len());
     }
 
     #[test]
-    fn cached_analysis_recomputes_only_on_a_miss_or_corruption() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let key = analysis_key("test", "1", "blake3:00", &()).expect("key");
-        let mut calls = 0;
-        let first: serde_json::Value = cached(directory.path(), "test", &key, || {
-            calls += 1;
-            Ok(serde_json::json!({"value": 1}))
-        })
-        .expect("first");
-        let second: serde_json::Value = cached(directory.path(), "test", &key, || {
-            calls += 1;
-            Ok(serde_json::json!({"value": 2}))
-        })
-        .expect("second");
-        assert_eq!(calls, 1);
-        assert_eq!(first, second);
+    fn cached_analyses_recompute_only_on_a_miss_or_corruption() {
+        for &(name, version, _, _) in CASES {
+            let directory = tempdir().expect("tempdir");
+            let key = analysis_key(name, version, "blake3:00", &()).expect("key");
+            let mut calls = 0;
+            let first: serde_json::Value = cached(directory.path(), name, &key, || {
+                calls += 1;
+                Ok(serde_json::json!({"value": 1}))
+            })
+            .expect("first");
+            let second: serde_json::Value = cached(directory.path(), name, &key, || {
+                calls += 1;
+                Ok(serde_json::json!({"value": 2}))
+            })
+            .expect("second");
+            assert_eq!(calls, 1, "{name}");
+            assert_eq!(first, second, "{name}");
 
-        let hex = key.split_once(':').map_or(key.as_str(), |(_, hex)| hex);
-        let path = directory
-            .path()
-            .join("analyses")
-            .join("test")
-            .join(format!("{hex}.json"));
-        fs::write(&path, b"not json").expect("corrupt");
-        let third: serde_json::Value = cached(directory.path(), "test", &key, || {
-            calls += 1;
-            Ok(serde_json::json!({"value": 3}))
-        })
-        .expect("third");
-        assert_eq!(calls, 2);
-        assert_eq!(third, serde_json::json!({"value": 3}));
+            let hex = key.split_once(':').map_or(key.as_str(), |(_, hex)| hex);
+            let path = directory
+                .path()
+                .join("analyses")
+                .join(name)
+                .join(format!("{hex}.json"));
+            fs::write(&path, b"not json").expect("corrupt");
+            let third: serde_json::Value = cached(directory.path(), name, &key, || {
+                calls += 1;
+                Ok(serde_json::json!({"value": 3}))
+            })
+            .expect("third");
+            assert_eq!(calls, 2, "{name}");
+            assert_eq!(third, serde_json::json!({"value": 3}), "{name}");
+        }
+    }
+
+    #[test]
+    fn each_spec_loads_only_its_declared_extensions() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        fs::create_dir_all(root.join("src")).expect("create src");
+        fs::write(root.join("package.json"), r#"{"name":"optin-app"}"#).expect("manifest");
+        fs::write(root.join("src/a.ts"), "export const a = 1;\n").expect("source");
+        fs::write(root.join("src/a.css"), ".a { color: red; }\n").expect("stylesheet");
+        let root = root.to_string_lossy().into_owned();
+        let cache = cache.to_string_lossy().into_owned();
+
+        for &(name, version, extensions, config_include) in CASES {
+            let spec = AnalysisSpec::new(name, version)
+                .with_sources(extensions)
+                .with_config_include(config_include);
+            let seen = RefCell::new(Vec::new());
+            let mut loaded: Vec<String> = run_cached(
+                spec,
+                &root,
+                EngineConfig::default(),
+                Some(cache.clone()),
+                &(),
+                |source| source.path,
+                |_, paths: Vec<String>| {
+                    *seen.borrow_mut() = paths.clone();
+                    Ok(paths)
+                },
+            )
+            .expect("cached run");
+            loaded.sort();
+            let mut expected = Vec::new();
+            if name != "arch" {
+                expected.push("src/a.ts".to_string());
+            }
+            if name == "style" {
+                expected.push("src/a.css".to_string());
+            }
+            expected.sort();
+            assert_eq!(loaded, expected, "{name}");
+            assert!(
+                seen.borrow()
+                    .iter()
+                    .all(|path| inputs::has_extension(path, extensions))
+            );
+        }
     }
 }
