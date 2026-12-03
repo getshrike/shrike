@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use shrike_core::{
-    CandidateDetails, CleanupCandidate, CleanupKind, Confidence, Evidence, EvidenceGap, Impact,
-    Risk, VerificationPlan, confidence_from_evidence, evidence_summary,
+    CandidateDetails, CleanupCandidate, CleanupKind, Confidence, DEFAULT_REPORT_SCHEMA_VERSION,
+    Evidence, EvidenceGap, Impact, NO_WITNESS_REASON, Risk, VerificationPlan,
+    confidence_from_evidence, evidence_summary,
 };
 use shrike_graph::GraphSnapshot;
 
@@ -461,14 +462,9 @@ fn project_dead_files(
             ),
         ];
         let impact = Impact {
-            lines: file.lines,
-            bytes: 0,
             symbols: 1,
             files: 1,
-            dependencies: 0,
-            context_tokens: u64::from(file.lines) * 12,
-            bundle_bytes: None,
-            routes: 0,
+            ..Impact::from_lines(file.lines)
         };
         let mut candidate = CleanupCandidate::new(
             kind,
@@ -571,14 +567,10 @@ fn project_routes(
             ),
         ];
         let impact = Impact {
-            lines: file.lines,
-            bytes: 0,
             symbols: 1,
             files: 1,
-            dependencies: 0,
-            context_tokens: u64::from(file.lines) * 12,
-            bundle_bytes: None,
             routes: 1,
+            ..Impact::from_lines(file.lines)
         };
         candidates.push(CleanupCandidate::new(
             CleanupKind::UnusedRoute,
@@ -648,14 +640,9 @@ fn project_surface(
             "configure a project-specific surface schema and verifier transform before deletion",
         )];
         let impact = Impact {
-            lines: surface.lines.max(1),
-            bytes: 0,
             symbols: 1,
             files: 1,
-            dependencies: 0,
-            context_tokens: u64::from(surface.lines.max(1)) * 12,
-            bundle_bytes: None,
-            routes: 0,
+            ..Impact::from_lines(surface.lines.max(1))
         };
         candidates.push(CleanupCandidate::new(
             kind,
@@ -833,12 +820,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 symbol_package(snapshot, &symbol.file),
             );
             let evidence = vec![
-                Evidence::supporting(
-                    "reachability",
-                    "engine",
-                    "complete",
-                    "no witness from any entry",
-                ),
+                Evidence::supporting("reachability", "engine", "complete", NO_WITNESS_REASON),
                 Evidence::supporting(
                     "graph",
                     "engine",
@@ -847,14 +829,9 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 ),
             ];
             let impact = Impact {
-                lines: symbol.lines,
-                bytes: 0,
                 symbols: 1,
                 files: 1,
-                dependencies: 0,
-                context_tokens: u64::from(symbol.lines) * 12,
-                bundle_bytes: None,
-                routes: 0,
+                ..Impact::from_lines(symbol.lines)
             };
             candidates.push(CleanupCandidate::new(
                 CleanupKind::UnusedExport,
@@ -899,14 +876,9 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 ),
             ];
             let impact = Impact {
-                lines: file.lines,
-                bytes: 0,
                 symbols: 1,
                 files: 1,
-                dependencies: 0,
-                context_tokens: u64::from(file.lines) * 12,
-                bundle_bytes: None,
-                routes: 0,
+                ..Impact::from_lines(file.lines)
             };
             candidates.push(CleanupCandidate::new(
                 CleanupKind::UnusedFile,
@@ -1163,14 +1135,8 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 )]
             };
             let impact = Impact {
-                lines: flag.lines.max(1),
-                bytes: 0,
-                symbols: 0,
                 files: 1,
-                dependencies: 0,
-                context_tokens: u64::from(flag.lines.max(1)) * 12,
-                bundle_bytes: None,
-                routes: 0,
+                ..Impact::from_lines(flag.lines.max(1))
             };
             candidates.push(CleanupCandidate::new(
                 CleanupKind::StaleFlag,
@@ -1231,14 +1197,9 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                     ),
                 ];
                 let impact = Impact {
-                    lines,
                     bytes: u64::from(branch.removal_span.len()),
-                    symbols: 0,
                     files: 1,
-                    dependencies: 0,
-                    context_tokens: u64::from(lines) * 12,
-                    bundle_bytes: None,
-                    routes: 0,
+                    ..Impact::from_lines(lines)
                 };
                 candidates.push(CleanupCandidate::new(
                     CleanupKind::DeadBranch,
@@ -1287,14 +1248,9 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 ),
             ];
             let impact = Impact {
-                lines: guard.lines.max(1),
-                bytes: 0,
                 symbols: 1,
                 files: 1,
-                dependencies: 0,
-                context_tokens: u64::from(guard.lines.max(1)) * 12,
-                bundle_bytes: None,
-                routes: 0,
+                ..Impact::from_lines(guard.lines.max(1))
             };
             candidates.push(CleanupCandidate::new(
                 CleanupKind::GuardAndGo,
@@ -1335,7 +1291,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
     candidates.dedup_by(|left, right| left.id == right.id);
 
     CleanupProjection {
-        schema_version: "1.0".into(),
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.into(),
         graph_hash: snapshot.graph_hash.clone(),
         evidence_summary: evidence_summary(&candidates),
         summary: summarize(&candidates, options),
@@ -2601,7 +2557,7 @@ mod tests {
 
     fn duplication(instances: Vec<(&str, u32, u32)>) -> shrike_clones::DuplicationReport {
         shrike_clones::DuplicationReport {
-            schema_version: "1.0".into(),
+            schema_version: DEFAULT_REPORT_SCHEMA_VERSION.into(),
             graph_hash: "blake3:11".into(),
             options: shrike_clones::OptionsRecord {
                 mode: "mild".into(),

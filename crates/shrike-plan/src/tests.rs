@@ -1,4 +1,4 @@
-use shrike_core::{EngineConfig, Span};
+use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, EngineConfig, PROTOCOL_VERSION, Span};
 use shrike_delta::{Cascade, CommitRef, DeltaItem, DeltaReport, HeadRef, Trigger};
 use shrike_graph::{EdgeRecord, GraphSnapshot, SymbolRecord};
 
@@ -34,8 +34,8 @@ fn re_export(source_file: &str, target_file: &str, name: &str) -> EdgeRecord {
 
 fn snapshot(symbols: Vec<SymbolRecord>, edges: Vec<EdgeRecord>) -> GraphSnapshot {
     GraphSnapshot {
-        schema_version: "1.0".to_string(),
-        protocol_version: "1.0".to_string(),
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
+        protocol_version: PROTOCOL_VERSION.to_string(),
         tool_version: "test".to_string(),
         config_hash: "config".to_string(),
         resolver_hash: "resolver".to_string(),
@@ -59,7 +59,7 @@ fn snapshot(symbols: Vec<SymbolRecord>, edges: Vec<EdgeRecord>) -> GraphSnapshot
 
 fn delta(snapshot: &GraphSnapshot) -> DeltaReport {
     DeltaReport {
-        schema_version: "1.0".to_string(),
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
         base: CommitRef {
             r#ref: None,
             commit: "a".to_string(),

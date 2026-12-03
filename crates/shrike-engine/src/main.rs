@@ -5,6 +5,7 @@
 //! until stdin reaches EOF. `serve` selects that loop explicitly; no argument
 //! keeps the historical loop so existing one-shot callers and tests continue
 //! to work. A `shutdown` request ends the loop cleanly.
+use shrike_core::TIMING_ENV;
 use shrike_protocol::{ProtocolError, Response, decode_request, encode_line};
 use std::io::{BufRead, Write};
 
@@ -92,7 +93,7 @@ fn main() {
         );
         std::process::exit(2);
     }
-    let timing = std::env::var_os("SHRIKE_TIMING").is_some();
+    let timing = std::env::var_os(TIMING_ENV).is_some();
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();
     serve(stdin.lock(), &mut stdout, timing);

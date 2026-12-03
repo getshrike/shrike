@@ -11,7 +11,7 @@ use oxc_ast::ast::{
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_span::{SourceType, Span as OxcSpan};
-use shrike_core::{LineIndex, is_declaration_file};
+use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, LineIndex, is_declaration_file};
 
 use crate::types::{
     FileHealth, FunctionHealth, HealthInput, HealthOptions, HealthReport, HealthSummary, Hotspot,
@@ -414,7 +414,7 @@ pub fn analyze(inputs: &[HealthInput], options: &HealthOptions, graph_hash: &str
     }
 
     HealthReport {
-        schema_version: "1.0".to_string(),
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
         graph_hash: graph_hash.to_string(),
         summary: HealthSummary {
             functions: u32::try_from(functions.len()).unwrap_or(0),

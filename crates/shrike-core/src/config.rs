@@ -182,11 +182,6 @@ impl EngineConfig {
     pub fn config_hash(&self) -> String {
         hash_json(self)
     }
-
-    #[must_use]
-    pub fn adapter_enabled(&self, name: &str) -> bool {
-        self.entry_adapters.iter().any(|adapter| adapter == name)
-    }
 }
 
 /// Return the parent directory of a `/`-separated path, or an empty string

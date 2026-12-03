@@ -3,15 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_ast::ast::{
-    BindingIdentifier, BindingPattern, BindingPatternKind, CallExpression, ChainElement,
+    BindingIdentifier, BindingPattern, BindingPatternKind, CallExpression,
     ComputedMemberExpression, ExportNamedDeclaration, Expression, IdentifierReference, IfStatement,
-    MemberExpression, Statement, StaticMemberExpression, UnaryOperator, VariableDeclaration,
+    Statement, StaticMemberExpression, UnaryOperator, VariableDeclaration,
 };
 use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk;
-use oxc_semantic::{Scoping, SymbolId};
+use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span as OxcSpan};
 use shrike_core::{LineIndex, Span};
+use shrike_syntax::{VarKey, binding_key, path_segments, reference_key, static_string};
 
 use crate::types::{
     FlagBranch, FlagInput, FlagReadSite, FlagRecord, FlagsDiagnostic, FlagsOptions, FlagsReport,
@@ -36,13 +37,6 @@ const CALL_PROVIDERS: &[(&str, &str)] = &[
 ];
 
 const FLAG_OBJECTS: &[&str] = &["flags", "featureFlags", "features"];
-
-/// Symbol identity when semantic analysis resolved it, otherwise the name.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum VarKey {
-    Symbol(SymbolId),
-    Name(String),
-}
 
 struct ReadFact {
     name: String,
@@ -85,68 +79,6 @@ fn add_site(
     });
 }
 
-fn path_segments(expression: &Expression<'_>) -> Option<Vec<String>> {
-    match expression {
-        Expression::Identifier(identifier) => Some(vec![identifier.name.to_string()]),
-        Expression::MetaProperty(meta) => Some(vec![
-            meta.meta.name.to_string(),
-            meta.property.name.to_string(),
-        ]),
-        Expression::ChainExpression(chain) => chain_path(&chain.expression),
-        Expression::ParenthesizedExpression(paren) => path_segments(&paren.expression),
-        Expression::TSAsExpression(cast) => path_segments(&cast.expression),
-        Expression::TSSatisfiesExpression(cast) => path_segments(&cast.expression),
-        Expression::TSTypeAssertion(cast) => path_segments(&cast.expression),
-        Expression::TSNonNullExpression(cast) => path_segments(&cast.expression),
-        Expression::TSInstantiationExpression(instantiation) => {
-            path_segments(&instantiation.expression)
-        }
-        _ => member_path(expression.as_member_expression()?),
-    }
-}
-
-fn chain_path(element: &ChainElement<'_>) -> Option<Vec<String>> {
-    match element {
-        ChainElement::CallExpression(call) => path_segments(&call.callee),
-        ChainElement::TSNonNullExpression(expression) => path_segments(&expression.expression),
-        _ => member_path(element.member_expression()?),
-    }
-}
-
-fn member_path(member: &MemberExpression<'_>) -> Option<Vec<String>> {
-    match member {
-        MemberExpression::StaticMemberExpression(member) => {
-            let mut path = path_segments(&member.object)?;
-            path.push(member.property.name.to_string());
-            Some(path)
-        }
-        MemberExpression::ComputedMemberExpression(member) => {
-            let mut path = path_segments(&member.object)?;
-            if let Some(key) = static_string(&member.expression) {
-                path.push(key);
-            }
-            Some(path)
-        }
-        MemberExpression::PrivateFieldExpression(member) => {
-            let mut path = path_segments(&member.object)?;
-            path.push(format!("#{}", member.field.name));
-            Some(path)
-        }
-    }
-}
-
-fn static_string(expression: &Expression<'_>) -> Option<String> {
-    match expression {
-        Expression::StringLiteral(literal) => Some(literal.value.to_string()),
-        Expression::TemplateLiteral(template) if template.expressions.is_empty() => template
-            .quasis
-            .first()
-            .map(|quasi| quasi.value.raw.to_string()),
-        Expression::ParenthesizedExpression(paren) => static_string(&paren.expression),
-        _ => None,
-    }
-}
-
 fn boolean_literal(expression: &Expression<'_>) -> Option<bool> {
     match expression {
         Expression::BooleanLiteral(literal) => Some(literal.value),
@@ -160,21 +92,6 @@ fn simple_binding<'a>(pattern: &'a BindingPattern<'a>) -> Option<&'a BindingIden
         BindingPatternKind::BindingIdentifier(identifier) => Some(identifier),
         _ => None,
     }
-}
-
-fn binding_key(identifier: &BindingIdentifier<'_>) -> VarKey {
-    identifier
-        .symbol_id
-        .get()
-        .map_or_else(|| VarKey::Name(identifier.name.to_string()), VarKey::Symbol)
-}
-
-fn reference_key(reference: &IdentifierReference<'_>, scoping: &Scoping) -> VarKey {
-    let symbol = reference
-        .reference_id
-        .get()
-        .and_then(|id| scoping.get_reference(id).symbol_id());
-    symbol.map_or_else(|| VarKey::Name(reference.name.to_string()), VarKey::Symbol)
 }
 
 fn line_prefix_is_whitespace(source: &str, position: usize) -> bool {

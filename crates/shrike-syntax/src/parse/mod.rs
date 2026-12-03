@@ -36,12 +36,6 @@ mod type_refs;
 #[cfg(test)]
 mod tests;
 
-/// Parse a file from disk. I/O errors are reported as a skipped summary.
-#[must_use]
-pub fn parse_file(path: &str, source: &str) -> FileSummary {
-    parse_source(path, source)
-}
-
 /// Parse a plain JavaScript or TypeScript module and run `visit` with its AST
 /// and lexical scopes.
 ///

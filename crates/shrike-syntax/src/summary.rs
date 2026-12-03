@@ -861,11 +861,6 @@ pub struct FileSummary {
 
 impl FileSummary {
     #[must_use]
-    pub fn is_parsed(&self) -> bool {
-        self.parse_status == ParseStatus::Ok
-    }
-
-    #[must_use]
     pub fn has_directive(&self, directive: &str) -> bool {
         self.directives.iter().any(|value| value == directive)
     }
@@ -898,14 +893,5 @@ impl FileSummary {
         names.sort();
         names.dedup();
         names
-    }
-
-    /// The local symbol that backs the default export, when one exists.
-    #[must_use]
-    pub fn default_export_name(&self) -> Option<String> {
-        self.declarations
-            .iter()
-            .find(|declaration| declaration.default)
-            .map(|declaration| declaration.name.clone())
     }
 }
