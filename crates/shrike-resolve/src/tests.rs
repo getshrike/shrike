@@ -547,3 +547,168 @@ fn resolves_windows_style_tsconfig_path_targets() {
     let resolved = resolver.resolve("src/page.ts", "@win/a");
     assert_eq!(resolved.target.as_deref(), Some("src/a.ts"), "{resolved:?}");
 }
+
+#[test]
+fn inherits_ancestor_tsconfig_paths_when_package_config_has_none() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("apps/web/src")).unwrap();
+    fs::create_dir_all(temp.path().join("packages/shared/src")).unwrap();
+    fs::write(
+        temp.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@case/*":["packages/shared/src/*"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("apps/web/tsconfig.json"),
+        r#"{"compilerOptions":{"composite":true},"include":["src"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("packages/shared/src/aliased.ts"),
+        "export const aliased = 1;\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("apps/web/src/index.ts"),
+        "import { aliased } from '@case/aliased';\nvoid aliased;\n",
+    )
+    .unwrap();
+    let files = vec![
+        "apps/web/src/index.ts".to_string(),
+        "packages/shared/src/aliased.ts".to_string(),
+    ];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    let resolved = resolver.resolve("apps/web/src/index.ts", "@case/aliased");
+    assert_eq!(
+        resolved.target.as_deref(),
+        Some("packages/shared/src/aliased.ts"),
+        "{resolved:?}"
+    );
+}
+
+#[test]
+fn js_module_wins_over_sibling_declaration_file() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    fs::write(
+        temp.path().join("src/suspense.js"),
+        "export const Suspense = 1;\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("src/suspense.d.ts"),
+        "export const Suspense: any;\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("src/index.js"),
+        "export { Suspense } from './suspense';\n",
+    )
+    .unwrap();
+    let files = vec![
+        "src/index.js".to_string(),
+        "src/suspense.js".to_string(),
+        "src/suspense.d.ts".to_string(),
+    ];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    let resolved = resolver.resolve("src/index.js", "./suspense");
+    assert_eq!(
+        resolved.target.as_deref(),
+        Some("src/suspense.js"),
+        "{resolved:?}"
+    );
+}
+
+#[test]
+fn direct_conditional_export_target_matches_before_stripping_build_flavor() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("compat")).unwrap();
+    fs::write(
+        temp.path().join("compat/package.json"),
+        r#"{
+          "name": "preact-compat",
+          "exports": {
+            "./server": {
+              "browser": "./server.browser.js",
+              "require": "./server.js"
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("compat/server.browser.js"),
+        "export function renderToString() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("compat/server.js"),
+        "export function renderToString() {}\n",
+    )
+    .unwrap();
+    let files = vec![
+        "compat/server.browser.js".to_string(),
+        "compat/server.js".to_string(),
+    ];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    let pkg = resolver.package_for("compat/server.browser.js").unwrap();
+    assert!(
+        pkg.public_sources.contains("compat/server.browser.js"),
+        "{:?}",
+        pkg.public_sources
+    );
+}
+
+#[test]
+fn runtime_export_condition_beats_declaration_condition_in_subpath_exports() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("debug/src")).unwrap();
+    fs::create_dir_all(temp.path().join("debug/test")).unwrap();
+    fs::write(
+        temp.path().join("package.json"),
+        r#"{
+          "name": "preact",
+          "exports": {
+            "./debug": {
+              "types": "./debug/src/index.d.ts",
+              "import": "./debug/dist/debug.mjs",
+              "require": "./debug/dist/debug.js"
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("debug/src/index.js"),
+        "export function initDebug() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("debug/src/index.d.ts"),
+        "export function initDebug(): void;\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("debug/test/debug.test.js"),
+        "import { initDebug } from 'preact/debug';\ninitDebug();\n",
+    )
+    .unwrap();
+    let files = vec![
+        "debug/src/index.js".to_string(),
+        "debug/src/index.d.ts".to_string(),
+        "debug/test/debug.test.js".to_string(),
+    ];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    let resolved = resolver.resolve("debug/test/debug.test.js", "preact/debug");
+    assert_eq!(
+        resolved.target.as_deref(),
+        Some("debug/src/index.js"),
+        "{resolved:?}"
+    );
+    let pkg = resolver.package_for("debug/src/index.js").unwrap();
+    assert!(
+        pkg.public_sources.contains("debug/src/index.js"),
+        "{:?}",
+        pkg.public_sources
+    );
+}

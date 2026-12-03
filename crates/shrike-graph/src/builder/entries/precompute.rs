@@ -53,6 +53,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
     let mut storybook_packages: BTreeSet<String> = BTreeSet::new();
     let mut cosmos_packages: BTreeSet<String> = BTreeSet::new();
     let mut docusaurus_packages: BTreeSet<String> = BTreeSet::new();
+    let mut vitepress_packages: BTreeSet<String> = BTreeSet::new();
     let mut gatsby_packages: BTreeSet<String> = BTreeSet::new();
     let mut ladle_packages: BTreeSet<String> = BTreeSet::new();
     for package in builder.resolver.packages() {
@@ -74,6 +75,9 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
             ],
         ) {
             docusaurus_packages.insert(package.directory.clone());
+        }
+        if builder.package_depends_on(&package.directory, "vitepress") {
+            vitepress_packages.insert(package.directory.clone());
         }
         if builder.package_depends_on_any(&package.directory, &["gatsby", "gatsby-cli"]) {
             gatsby_packages.insert(package.directory.clone());
@@ -233,16 +237,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
     // though no application module imports them.
     let mut next_config_modules: BTreeSet<String> = BTreeSet::new();
     for summary in summaries.iter() {
-        let file_name = summary.path.rsplit('/').next().unwrap_or("");
-        if !matches!(
-            file_name,
-            "next.config.js"
-                | "next.config.mjs"
-                | "next.config.cjs"
-                | "next.config.ts"
-                | "next.config.mts"
-                | "next.config.cts"
-        ) {
+        if !crate::config::next::is_config_path(&summary.path) {
             continue;
         }
         let Some(source) = builder.resolver.source_text(&summary.path) else {
@@ -597,6 +592,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         docusaurus_page_files,
         gatsby_template_files,
         router_route_files,
+        vitepress_packages,
         test_config_modules,
         cypress_specs,
         cypress_support,

@@ -12,7 +12,11 @@ use crate::types::PackageInfo;
 ///
 /// Tree mode reads the commit's paths and contents, so historical analysis
 /// sees the historical configuration rather than the working tree.
-pub(crate) fn discover_tsconfigs(root: &Path, tree: Option<&SourceTree>) -> Vec<(String, String)> {
+pub(crate) fn discover_tsconfigs(
+    root: &Path,
+    tree: Option<&SourceTree>,
+    discovered: Option<&[String]>,
+) -> Vec<(String, String)> {
     fn is_config_name(name: &str) -> bool {
         name == "tsconfig.json"
             || name == "jsconfig.json"
@@ -28,6 +32,28 @@ pub(crate) fn discover_tsconfigs(root: &Path, tree: Option<&SourceTree>) -> Vec<
         "coverage",
         ".shrike",
     ];
+    if let Some(paths) = discovered {
+        let mut configs = BTreeMap::new();
+        for path in paths {
+            if path.matches('/').count() > 8
+                || path.split('/').any(|segment| SKIP.contains(&segment))
+            {
+                continue;
+            }
+            let name = path.rsplit('/').next().unwrap_or(path);
+            if !is_config_name(name) {
+                continue;
+            }
+            let text = match tree {
+                Some(tree) => tree.read_text(path).map(ToString::to_string),
+                None => std::fs::read_to_string(root.join(path)).ok(),
+            };
+            if let Some(text) = text {
+                configs.insert(path.clone(), text);
+            }
+        }
+        return configs.into_iter().collect();
+    }
     if let Some(tree) = tree {
         let mut configs = BTreeMap::new();
         for path in tree.paths() {
@@ -139,6 +165,7 @@ pub(crate) fn load_workspaces(
     files: &BTreeSet<String>,
     config: &EngineConfig,
     tree: Option<&SourceTree>,
+    manifests: Option<&[String]>,
 ) -> BTreeMap<String, PackageInfo> {
     let mut packages = BTreeMap::new();
     let mut directories = BTreeSet::new();
@@ -150,7 +177,52 @@ pub(crate) fn load_workspaces(
             }
         }
     }
-    if let Some(tree) = tree {
+    if let Some(manifests) = manifests {
+        // Repository discovery already walked every manifest. Build the same
+        // workspace set from those paths instead of traversing the tree again.
+        let mut all_dirs = BTreeSet::new();
+        for path in manifests {
+            if path == "package.json" {
+                all_dirs.insert(String::new());
+            } else if let Some(directory) = path.strip_suffix("/package.json")
+                && !directory.is_empty()
+            {
+                all_dirs.insert(directory.to_string());
+            }
+        }
+        for directory in &all_dirs {
+            if directory.is_empty() || path_depth(directory) <= 4 {
+                directories.insert(directory.clone());
+            }
+        }
+        let read = |path: &str| -> Option<String> {
+            match tree {
+                Some(tree) => tree.read_text(path).map(ToString::to_string),
+                None => std::fs::read_to_string(root.join(path)).ok(),
+            }
+        };
+        let mut add_children = |base: &str| {
+            for directory in &all_dirs {
+                if !directory.is_empty() && parent_dir(directory) == base {
+                    directories.insert(directory.clone());
+                }
+            }
+        };
+        if let Some(text) = read("package.json") {
+            for glob in workspace_globs(&text) {
+                let base = glob.trim_end_matches("/*").trim_end_matches("/**");
+                if base.contains('*') {
+                    continue;
+                }
+                add_children(base);
+            }
+        }
+        if let Some(text) = read("pnpm-workspace.yaml") {
+            for base in pnpm_globs(&text) {
+                add_children(&base);
+            }
+        }
+    } else if let Some(tree) = tree {
         // Tracked manifests are the authoritative package set. The shallow
         // depth limit mirrors the working-tree walk below.
         for path in tree.paths() {
@@ -303,8 +375,8 @@ pub(crate) fn load_workspaces(
             }
             for (key, target) in map {
                 let targets = export_targets(target);
-                if let Some(target) = targets.first() {
-                    exports.insert(key.clone(), join_package_path(&directory, target));
+                if let Some(target) = export_target(target) {
+                    exports.insert(key.clone(), join_package_path(&directory, &target));
                 }
                 // Every condition can name a distinct public source file
                 // (`react-server`, `worker`, `types`, ...). A package that
@@ -446,6 +518,10 @@ fn export_source_files(
     target: &str,
     files: &BTreeSet<String>,
 ) -> BTreeSet<String> {
+    if !target.contains('*') && !shrike_core::is_declaration_file(target) && files.contains(target)
+    {
+        return BTreeSet::from([target.to_string()]);
+    }
     const BUILD_PREFIXES: &[&str] = &[
         "esm/",
         "mjs/",
@@ -731,6 +807,13 @@ pub(crate) fn export_target(value: &serde_json::Value) -> Option<String> {
             .get("import")
             .or_else(|| map.get("default"))
             .or_else(|| map.get("require"))
+            .or_else(|| map.get("browser"))
+            .or_else(|| map.get("node"))
+            .or_else(|| {
+                map.iter()
+                    .find(|(key, _)| *key != "types" && !key.starts_with("types@"))
+                    .map(|(_, value)| value)
+            })
             .and_then(export_target),
         serde_json::Value::Array(items) => items.iter().find_map(export_target),
         _ => None,

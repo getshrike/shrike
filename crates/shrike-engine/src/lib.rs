@@ -11,5 +11,6 @@ mod inputs;
 mod manifests;
 mod optin;
 mod payloads;
+mod snapshot;
 
 pub use crate::dispatch::{DispatchResult, dispatch, write_response};

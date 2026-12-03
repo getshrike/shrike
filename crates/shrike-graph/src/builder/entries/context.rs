@@ -24,6 +24,7 @@ pub(crate) struct EntryContext {
     pub(crate) docusaurus_page_files: BTreeSet<String>,
     pub(crate) gatsby_template_files: BTreeSet<String>,
     pub(crate) router_route_files: BTreeSet<String>,
+    pub(crate) vitepress_packages: BTreeSet<String>,
     pub(crate) test_config_modules: BTreeSet<String>,
     pub(crate) cypress_specs: BTreeSet<String>,
     pub(crate) cypress_support: BTreeSet<String>,

@@ -113,7 +113,7 @@ test("corrupted cache is detected and rebuilt, never trusted", { skip: !hasEngin
     const first = run(directory, ["scan", "--json"]);
     assert.equal(first.status, 0, first.stderr);
     const snapshots = join(directory, ".shrike", "cache", "snapshots");
-    const cached = readdirSync(snapshots).filter((name) => name.endsWith(".json"));
+    const cached = readdirSync(snapshots).filter((name) => name.endsWith(".bin"));
     assert.equal(cached.length, 1, "expected one cached snapshot");
 
     writeFileSync(join(snapshots, cached[0]), "{ corrupted\n");

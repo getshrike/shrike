@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use shrike_core::Diagnostic;
+use shrike_core::{Diagnostic, TIMING_ENV};
 use shrike_core::{module_symbol_key, symbol_key};
 use shrike_syntax::ParseStatus;
 
@@ -98,7 +98,7 @@ impl<'a> Builder<'a> {
         if !self.project_uses_react() {
             return diagnostics;
         }
-        let timing = std::env::var_os("SHRIKE_TIMING").is_some();
+        let timing = std::env::var_os(TIMING_ENV).is_some();
         let summaries = self.summaries.clone();
         let aliases = timed!(timing, "prop_aliases", self.reexport_alias_targets());
         let public_surface = timed!(

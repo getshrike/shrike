@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use shrike_core::PROTOCOL_VERSION;
 
 /// Commands implemented by the engine.
@@ -32,23 +32,36 @@ pub const COMMANDS: &[&str] = &[
     "shutdown",
 ];
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
     pub protocol_version: String,
     pub id: String,
     pub command: String,
-    pub payload: Value,
+    pub payload: Box<RawValue>,
+}
+
+impl PartialEq for Request {
+    fn eq(&self, other: &Self) -> bool {
+        self.protocol_version == other.protocol_version
+            && self.id == other.id
+            && self.command == other.command
+            && self.payload.get() == other.payload.get()
+    }
 }
 
 impl Request {
+    /// Construct a request from a JSON payload value.
+    ///
+    /// # Panics
+    /// Panics only if `serde_json::Value` fails to serialize (impossible for valid values).
     #[must_use]
     pub fn new(id: impl Into<String>, command: impl Into<String>, payload: Value) -> Self {
         Self {
             protocol_version: PROTOCOL_VERSION.to_string(),
             id: id.into(),
             command: command.into(),
-            payload,
+            payload: serde_json::value::to_raw_value(&payload).expect("JSON Value is serializable"),
         }
     }
 
@@ -156,11 +169,5 @@ impl ProtocolError {
             message: message.into(),
             details: None,
         }
-    }
-
-    #[must_use]
-    pub fn with_details(mut self, details: impl Into<String>) -> Self {
-        self.details = Some(details.into());
-        self
     }
 }

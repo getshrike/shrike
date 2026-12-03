@@ -32,6 +32,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
     let docusaurus_page_files = &ctx.docusaurus_page_files;
     let gatsby_template_files = &ctx.gatsby_template_files;
     let router_route_files = &ctx.router_route_files;
+    let vitepress_packages = &ctx.vitepress_packages;
     let test_config_modules = &ctx.test_config_modules;
     let cypress_specs = &ctx.cypress_specs;
     let cypress_support = &ctx.cypress_support;
@@ -278,6 +279,12 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             add(builder, module.clone(), "docusaurus", "page", None, "both");
             for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
                 add(builder, key, "docusaurus", "page-export", None, "both");
+            }
+        }
+        if vitepress_packages.contains(&package_directory) && vitepress_entry(relative) {
+            add(builder, module.clone(), "vitepress", "entry", None, "both");
+            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+                add(builder, key, "vitepress", "entry-export", None, "both");
             }
         }
         if gatsby_template_files.contains(path) {
@@ -1038,4 +1045,18 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             }
         }
     }
+}
+
+fn vitepress_entry(relative: &str) -> bool {
+    const EXTS: &[&str] = &["ts", "mts", "cts", "js", "mjs", "cjs"];
+    let Some((stem, ext)) = relative.rsplit_once('.') else {
+        return false;
+    };
+    if !EXTS.contains(&ext) {
+        return false;
+    }
+    stem == ".vitepress/config"
+        || stem == ".vitepress/theme/index"
+        || stem.ends_with(".data")
+        || relative.starts_with(".vitepress/inlined-scripts/")
 }

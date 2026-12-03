@@ -16,17 +16,16 @@
 //! reference can dispatch to it. Over-crediting can hide a finding; it can
 //! never invent one.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use shrike_core::Diagnostic;
-use shrike_core::symbol_key;
+use shrike_core::{Diagnostic, TIMING_ENV, symbol_key};
 use shrike_syntax::{
     ClassRecord, DynamicSpecifier, FileSummary, MemberAccess, ModuleRefs, ParseStatus,
 };
 
 use super::Builder;
+use super::support::resolve_alias;
 
 /// Methods React calls by convention on class components. Mirrors fallow
 /// 3.45.0's lifecycle allowlist.
@@ -89,32 +88,31 @@ impl Builder<'_> {
     /// Warn about members of live exported classes that no project reference
     /// reads. `live` is the symbol-level reachable set; a dead class is already
     /// one deletion candidate, so its members are not reported separately.
-    pub(super) fn detect_unused_class_members(&self, live: &BTreeSet<String>) -> Vec<Diagnostic> {
-        let timing = std::env::var_os("SHRIKE_TIMING").is_some();
+    pub(super) fn detect_unused_class_members(
+        &self,
+        live: &BTreeSet<String>,
+        aliases: &BTreeMap<String, String>,
+        namespace_aliases: &BTreeMap<String, Vec<String>>,
+    ) -> Vec<Diagnostic> {
+        let timing = std::env::var_os(TIMING_ENV).is_some();
         let mut diagnostics = Vec::new();
         let summaries = self.summaries.clone();
         let class_keys = timed!(timing, "class_keys", self.class_keys());
         if class_keys.is_empty() {
             return diagnostics;
         }
-        let aliases = timed!(timing, "class_aliases", self.class_aliases());
         let bases = timed!(
             timing,
             "class_bases",
-            self.class_base_keys(&class_keys, &aliases)
+            self.class_base_keys(&class_keys, aliases)
         );
         let member_names = timed!(timing, "class_member_names", self.class_member_names());
-        let namespace_aliases = timed!(
-            timing,
-            "class_namespace_aliases",
-            self.class_namespace_aliases()
-        );
         let classes_by_file = timed!(timing, "class_index", self.classes_by_file());
         let react = self.project_uses_react();
         let next = self.project_uses_next();
         let context = ClassContext {
-            aliases: &aliases,
-            namespace_aliases: &namespace_aliases,
+            aliases,
+            namespace_aliases,
             classes_by_file: &classes_by_file,
             class_keys: &class_keys,
         };
@@ -124,7 +122,7 @@ impl Builder<'_> {
                 .filter(|summary| summary.parse_status == ParseStatus::Ok)
                 .map(|summary| {
                     let mut usage = BTreeMap::new();
-                    let bindings = self.class_binding_keys(summary, &class_keys, &aliases);
+                    let bindings = self.class_binding_keys(summary, &class_keys, aliases);
                     self.collect_class_refs(
                         &summary.path,
                         &summary.module_refs,
@@ -143,7 +141,7 @@ impl Builder<'_> {
                     }
                     self.collect_dynamic_class_uses(
                         summary,
-                        &aliases,
+                        aliases,
                         &classes_by_file,
                         &class_keys,
                         &mut usage,
@@ -157,7 +155,7 @@ impl Builder<'_> {
                         let Some(key) = self.resolve_class_object_key(&summary.path, name) else {
                             continue;
                         };
-                        let key = resolve_alias(&aliases, &key);
+                        let key = resolve_alias(aliases, &key);
                         if class_keys.contains(key.as_ref()) {
                             usage.entry(key.into_owned()).or_default().credit_all();
                         }
@@ -196,7 +194,7 @@ impl Builder<'_> {
                             continue;
                         }
                         let Some(key) =
-                            self.resolve_class_binding(summary, binding, &class_keys, &aliases)
+                            self.resolve_class_binding(summary, binding, &class_keys, aliases)
                         else {
                             continue;
                         };
@@ -467,65 +465,6 @@ impl Builder<'_> {
         names
     }
 
-    /// Local export aliases and re-exports are separate symbols from the class
-    /// declaration. Map each alias back to the class so an access through the
-    /// alias credits the declaration.
-    fn class_aliases(&self) -> BTreeMap<String, String> {
-        let mut direct = BTreeMap::new();
-        for summary in self.summaries.iter() {
-            for local_export in &summary.local_exports {
-                let alias = symbol_key(&summary.path, &local_export.exported);
-                if let Some(target) = self.local_or_imported(&summary.path, &local_export.local) {
-                    direct.insert(alias, target);
-                }
-            }
-            for re_export in &summary.re_exports {
-                let alias = symbol_key(&summary.path, &re_export.exported);
-                let resolution = self.resolver.resolve(&summary.path, &re_export.source);
-                for target_file in resolution.targets() {
-                    if let Some(target) =
-                        self.resolve_export(target_file, &re_export.imported, &mut BTreeSet::new())
-                    {
-                        direct.insert(alias.clone(), target);
-                    }
-                }
-            }
-        }
-        let mut resolved = BTreeMap::new();
-        for alias in direct.keys() {
-            let target = resolve_alias(&direct, alias);
-            if target.as_ref() != alias.as_str() {
-                resolved.insert(alias.clone(), target.into_owned());
-            }
-        }
-        resolved
-    }
-
-    /// `export * as ns from "./module"` creates a namespace-like alias symbol.
-    /// Accessing `ns.Class.Member` loses the final member in the syntactic
-    /// member record, so any class reached through the alias is credited whole.
-    fn class_namespace_aliases(&self) -> BTreeMap<String, Vec<String>> {
-        let mut aliases = BTreeMap::new();
-        for summary in self.summaries.iter() {
-            for export_all in &summary.export_alls {
-                let Some(exported) = &export_all.exported else {
-                    continue;
-                };
-                let key = symbol_key(&summary.path, exported);
-                let targets: Vec<String> = self
-                    .resolver
-                    .resolve(&summary.path, &export_all.source)
-                    .targets()
-                    .cloned()
-                    .collect();
-                if !targets.is_empty() {
-                    aliases.insert(key, targets);
-                }
-            }
-        }
-        aliases
-    }
-
     fn classes_by_file(&self) -> BTreeMap<String, Vec<String>> {
         let mut classes = BTreeMap::new();
         for summary in self.summaries.iter() {
@@ -565,13 +504,6 @@ impl Builder<'_> {
             }
         }
         bases
-    }
-
-    fn project_uses_next(&self) -> bool {
-        self.package_declares_any("", &["next"]) == Some(true)
-            || self.resolver.packages().iter().any(|package| {
-                self.package_declares_any(&package.directory, &["next"]) == Some(true)
-            })
     }
 }
 
@@ -643,18 +575,6 @@ fn credit_all_in_file(
             usage.entry(key.clone()).or_default().credit_all();
         }
     }
-}
-
-fn resolve_alias<'a>(aliases: &'a BTreeMap<String, String>, key: &'a str) -> Cow<'a, str> {
-    let mut current = key;
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    while let Some(next) = aliases.get(current) {
-        if !seen.insert(current) {
-            break;
-        }
-        current = next;
-    }
-    Cow::Borrowed(current)
 }
 
 /// `React.Component`, `React.PureComponent`, and equivalent aliases. A plain

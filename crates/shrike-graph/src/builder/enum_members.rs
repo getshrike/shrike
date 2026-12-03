@@ -13,13 +13,13 @@
 //! dynamic import that can reach the enum credits every member. Over-crediting
 //! can hide a finding; it can never invent one.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use shrike_core::Diagnostic;
-use shrike_core::symbol_key;
+use shrike_core::{Diagnostic, TIMING_ENV, symbol_key};
 use shrike_syntax::{DynamicSpecifier, MemberAccess, ModuleRefs, ParseStatus};
+
+use super::support::resolve_alias;
 
 use super::Builder;
 
@@ -43,16 +43,19 @@ impl<'a> Builder<'a> {
     /// Warn about members of live exported enums that no project reference
     /// reads. `live` is the symbol-level reachable set; a dead enum is already
     /// one deletion candidate, so its members are not reported separately.
-    pub(super) fn detect_unused_enum_members(&self, live: &BTreeSet<String>) -> Vec<Diagnostic> {
-        let timing = std::env::var_os("SHRIKE_TIMING").is_some();
+    pub(super) fn detect_unused_enum_members(
+        &self,
+        live: &BTreeSet<String>,
+        aliases: &BTreeMap<String, String>,
+        namespace_aliases: &BTreeMap<String, Vec<String>>,
+    ) -> Vec<Diagnostic> {
+        let timing = std::env::var_os(TIMING_ENV).is_some();
         let mut diagnostics = Vec::new();
         let summaries = self.summaries.clone();
         let enums_by_file = timed!(timing, "enum_index", self.enums_by_file());
         if enums_by_file.is_empty() {
             return diagnostics;
         }
-        let aliases = timed!(timing, "enum_aliases", self.enum_aliases());
-        let namespace_aliases = timed!(timing, "enum_namespace_aliases", self.namespace_aliases());
         let usage: BTreeMap<String, EnumUsage> = timed!(timing, "enum_collect", {
             summaries
                 .par_iter()
@@ -62,8 +65,8 @@ impl<'a> Builder<'a> {
                     self.collect_enum_refs(
                         &summary.path,
                         &summary.module_refs,
-                        &aliases,
-                        &namespace_aliases,
+                        aliases,
+                        namespace_aliases,
                         &enums_by_file,
                         &mut usage,
                     );
@@ -71,13 +74,13 @@ impl<'a> Builder<'a> {
                         self.collect_enum_refs(
                             &summary.path,
                             &declaration.references,
-                            &aliases,
-                            &namespace_aliases,
+                            aliases,
+                            namespace_aliases,
                             &enums_by_file,
                             &mut usage,
                         );
                     }
-                    self.collect_dynamic_enum_uses(summary, &aliases, &enums_by_file, &mut usage);
+                    self.collect_dynamic_enum_uses(summary, aliases, &enums_by_file, &mut usage);
                     for enumeration in &summary.enums {
                         let key = symbol_key(&summary.path, &enumeration.name);
                         let entry = usage.entry(key).or_default();
@@ -168,65 +171,6 @@ impl<'a> Builder<'a> {
             }
         });
         diagnostics
-    }
-
-    /// Local export aliases (`enum Status {}; export { Status as State }`) are
-    /// separate symbols from the declaration. Map each alias back to the enum
-    /// so an access through the alias credits the declaration.
-    fn enum_aliases(&self) -> BTreeMap<String, String> {
-        let mut direct = BTreeMap::new();
-        for summary in self.summaries.iter() {
-            for local_export in &summary.local_exports {
-                let alias = symbol_key(&summary.path, &local_export.exported);
-                if let Some(target) = self.local_or_imported(&summary.path, &local_export.local) {
-                    direct.insert(alias, target);
-                }
-            }
-            for re_export in &summary.re_exports {
-                let alias = symbol_key(&summary.path, &re_export.exported);
-                let resolution = self.resolver.resolve(&summary.path, &re_export.source);
-                for target_file in resolution.targets() {
-                    if let Some(target) =
-                        self.resolve_export(target_file, &re_export.imported, &mut BTreeSet::new())
-                    {
-                        direct.insert(alias.clone(), target);
-                    }
-                }
-            }
-        }
-        let mut resolved = BTreeMap::new();
-        for alias in direct.keys() {
-            let target = resolve_alias(&direct, alias);
-            if target.as_ref() != alias.as_str() {
-                resolved.insert(alias.clone(), target.into_owned());
-            }
-        }
-        resolved
-    }
-
-    /// `export * as ns from "./module"` creates a namespace-like alias symbol.
-    /// Accessing `ns.Enum.Member` loses the final member in the syntactic
-    /// member record, so any enum reached through the alias is credited whole.
-    fn namespace_aliases(&self) -> BTreeMap<String, Vec<String>> {
-        let mut aliases = BTreeMap::new();
-        for summary in self.summaries.iter() {
-            for export_all in &summary.export_alls {
-                let Some(exported) = &export_all.exported else {
-                    continue;
-                };
-                let key = symbol_key(&summary.path, exported);
-                let targets: Vec<String> = self
-                    .resolver
-                    .resolve(&summary.path, &export_all.source)
-                    .targets()
-                    .cloned()
-                    .collect();
-                if !targets.is_empty() {
-                    aliases.insert(key, targets);
-                }
-            }
-        }
-        aliases
     }
 
     fn enums_by_file(&self) -> BTreeMap<String, Vec<String>> {
@@ -458,18 +402,6 @@ fn credit_all_in_file(
             usage.entry(key.clone()).or_default().credit_all();
         }
     }
-}
-
-fn resolve_alias<'a>(aliases: &'a BTreeMap<String, String>, key: &'a str) -> Cow<'a, str> {
-    let mut current = key;
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    while let Some(next) = aliases.get(current) {
-        if !seen.insert(current) {
-            break;
-        }
-        current = next;
-    }
-    Cow::Borrowed(current)
 }
 
 /// `Status[0]` is the numeric enum reverse mapping. Its property text is not a

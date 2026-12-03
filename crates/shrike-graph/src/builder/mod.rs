@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use shrike_core::{EngineConfig, PROTOCOL_VERSION, SNAPSHOT_SCHEMA_VERSION, TOOL_VERSION};
+use shrike_core::{
+    EngineConfig, PROTOCOL_VERSION, SNAPSHOT_SCHEMA_VERSION, TIMING_ENV, TOOL_VERSION,
+};
 use shrike_resolve::Resolver;
 use shrike_syntax::FileSummary;
 
@@ -146,6 +148,32 @@ impl<'a> Builder<'a> {
             let manifest = read_manifest(&package.directory);
             package_manifests.insert(package.directory.clone(), manifest);
         }
+        // Longest package directory wins, so a file is owned by the nearest
+        // package. Dynamic-code unknowns widen only within that package instead
+        // of marking the whole repository live.
+        let package_dirs: BTreeMap<&str, &str> = resolver
+            .packages()
+            .iter()
+            .map(|package| (package.directory.as_str(), package.name.as_str()))
+            .collect();
+        let mut package_of = BTreeMap::new();
+        if !package_dirs.is_empty() {
+            for summary in &summaries {
+                let mut directory = summary.path.as_str();
+                let owner = loop {
+                    let Some((parent, _)) = directory.rsplit_once('/') else {
+                        break package_dirs.get("").copied();
+                    };
+                    directory = parent;
+                    if let Some(name) = package_dirs.get(directory) {
+                        break Some(*name);
+                    }
+                };
+                if let Some(name) = owner {
+                    package_of.insert(summary.path.clone(), name.to_string());
+                }
+            }
+        }
         // The root can have a package.json without a `name`, which the resolver
         // does not surface as a package but dependency checks still consult.
         if !package_manifests.contains_key("")
@@ -171,7 +199,7 @@ impl<'a> Builder<'a> {
             imports: BTreeMap::new(),
             namespaces: BTreeMap::new(),
             export_alls: BTreeMap::new(),
-            package_of: BTreeMap::new(),
+            package_of,
             package_manifests,
             page_extensions: None,
             public_files: BTreeSet::new(),
@@ -183,7 +211,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn build(&mut self) {
-        let timing = std::env::var_os("SHRIKE_TIMING").is_some();
+        let timing = std::env::var_os(TIMING_ENV).is_some();
         timed!(timing, "files", self.build_files());
         timed!(timing, "symbols", self.build_symbols());
         timed!(
@@ -238,7 +266,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn finish(mut self) -> GraphSnapshot {
-        let timing = std::env::var_os("SHRIKE_TIMING").is_some();
+        let timing = std::env::var_os(TIMING_ENV).is_some();
         timed!(
             timing,
             "sort_symbols",
@@ -282,6 +310,26 @@ impl<'a> Builder<'a> {
         // The component-prop walk is largely sequential, while class/enum
         // collection fans out through rayon, so overlapping them keeps the
         // pool busy instead of waiting for each pass to finish in turn.
+        let has_member_targets = self.summaries.iter().any(|summary| {
+            summary.parse_status == shrike_syntax::ParseStatus::Ok
+                && (!summary.enums.is_empty()
+                    || !summary.classes.is_empty()
+                    || !summary.namespaces.is_empty())
+        });
+        let (symbol_aliases, export_all_aliases) = if has_member_targets {
+            rayon::join(
+                || timed!(timing, "symbol_aliases", self.collect_symbol_aliases()),
+                || {
+                    timed!(
+                        timing,
+                        "export_all_aliases",
+                        self.collect_export_all_aliases()
+                    )
+                },
+            )
+        } else {
+            (BTreeMap::new(), BTreeMap::new())
+        };
         let ((absent, enum_diags), (class_diags, (internal_only, sccs))) = rayon::join(
             || {
                 rayon::join(
@@ -296,7 +344,11 @@ impl<'a> Builder<'a> {
                         timed!(
                             timing,
                             "unused_enum_members",
-                            self.detect_unused_enum_members(&live)
+                            self.detect_unused_enum_members(
+                                &live,
+                                &symbol_aliases,
+                                &export_all_aliases
+                            )
                         )
                     },
                 )
@@ -307,7 +359,11 @@ impl<'a> Builder<'a> {
                         timed!(
                             timing,
                             "unused_class_members",
-                            self.detect_unused_class_members(&live)
+                            self.detect_unused_class_members(
+                                &live,
+                                &symbol_aliases,
+                                &export_all_aliases
+                            )
                         )
                     },
                     || {
@@ -325,7 +381,7 @@ impl<'a> Builder<'a> {
         timed!(
             timing,
             "unused_namespace_members",
-            self.detect_unused_namespace_members(&live)
+            self.detect_unused_namespace_members(&live, &symbol_aliases, &export_all_aliases)
         );
         timed!(
             timing,

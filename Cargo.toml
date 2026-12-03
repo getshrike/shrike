@@ -50,7 +50,7 @@ oxc_semantic = "0.90.0"
 oxc_span = "0.90.0"
 oxc_syntax = "0.90.0"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["preserve_order"] }
+serde_json = { version = "1.0", features = ["preserve_order", "raw_value"] }
 ignore = "0.4"
 globset = "0.4"
 blake3 = "1.8"

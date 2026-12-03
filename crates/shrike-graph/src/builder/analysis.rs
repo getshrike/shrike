@@ -1,5 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+use shrike_core::NO_WITNESS_REASON;
+
 use super::Builder;
 use crate::types::{EdgeRecord, ProofRecord, WitnessRecord};
 
@@ -38,9 +40,21 @@ impl<'a> Builder<'a> {
         // symbols are seeded into the queue like entries: a symbol that is live
         // must expand its own references, or its helpers are misreported as
         // dead.
+        let mut widened_repo = false;
+        let mut seen_packages: HashSet<&str> = HashSet::new();
+        let mut seen_modules: HashSet<&str> = HashSet::new();
+        let mut seen_files: HashSet<&str> = HashSet::new();
+        let mut file_set: Option<HashSet<&str>> = None;
+        let mut symbols_by_file: Option<HashMap<&str, Vec<&str>>> = None;
+        let mut symbols_by_package: Option<HashMap<&str, Vec<&str>>> = None;
+
         for unknown in &self.unknowns {
             match unknown.scope.as_str() {
                 "repo" => {
+                    if widened_repo {
+                        continue;
+                    }
+                    widened_repo = true;
                     for symbol in &self.symbols {
                         if live.insert(symbol.key.clone()) {
                             queue.push_back(symbol.key.as_str());
@@ -48,19 +62,44 @@ impl<'a> Builder<'a> {
                     }
                 }
                 "package" => {
-                    if let Some(package) = &unknown.package {
+                    if widened_repo {
+                        continue;
+                    }
+                    let Some(package) = unknown.package.as_deref() else {
+                        continue;
+                    };
+                    if !seen_packages.insert(package) {
+                        continue;
+                    }
+                    let by_package = symbols_by_package.get_or_insert_with(|| {
+                        let mut grouped: HashMap<&str, Vec<&str>> = HashMap::new();
                         for symbol in &self.symbols {
-                            if self.package_of.get(&symbol.file) == Some(package)
-                                && live.insert(symbol.key.clone())
-                            {
-                                queue.push_back(symbol.key.as_str());
+                            if let Some(pkg) = self.package_of.get(&symbol.file) {
+                                grouped
+                                    .entry(pkg.as_str())
+                                    .or_default()
+                                    .push(symbol.key.as_str());
+                            }
+                        }
+                        grouped
+                    });
+                    if let Some(keys) = by_package.get(package) {
+                        for &key in keys {
+                            if live.insert(key.to_string()) {
+                                queue.push_back(key);
                             }
                         }
                     }
                 }
                 "module" => {
-                    if let Some(file) = self.files.iter().find(|file| file.path == unknown.file)
-                        && let Some(exports) = self.exports.get(&file.path)
+                    if !seen_modules.insert(unknown.file.as_str()) {
+                        continue;
+                    }
+                    let known_files = file_set.get_or_insert_with(|| {
+                        self.files.iter().map(|file| file.path.as_str()).collect()
+                    });
+                    if known_files.contains(unknown.file.as_str())
+                        && let Some(exports) = self.exports.get(&unknown.file)
                     {
                         for key in exports.values() {
                             if live.insert(key.clone()) {
@@ -72,9 +111,24 @@ impl<'a> Builder<'a> {
                 "file" => {
                     // `eval` and `new Function` can read any binding in the
                     // file, including private declarations that never leave it.
-                    for symbol in &self.symbols {
-                        if symbol.file == unknown.file && live.insert(symbol.key.clone()) {
-                            queue.push_back(symbol.key.as_str());
+                    if widened_repo || !seen_files.insert(unknown.file.as_str()) {
+                        continue;
+                    }
+                    let by_file = symbols_by_file.get_or_insert_with(|| {
+                        let mut grouped: HashMap<&str, Vec<&str>> = HashMap::new();
+                        for symbol in &self.symbols {
+                            grouped
+                                .entry(symbol.file.as_str())
+                                .or_default()
+                                .push(symbol.key.as_str());
+                        }
+                        grouped
+                    });
+                    if let Some(keys) = by_file.get(unknown.file.as_str()) {
+                        for &key in keys {
+                            if live.insert(key.to_string()) {
+                                queue.push_back(key);
+                            }
                         }
                     }
                 }
@@ -132,7 +186,7 @@ impl<'a> Builder<'a> {
                 } else if incoming_edges == 0 && outgoing_edges == 0 {
                     "no witness; isolated symbol".to_string()
                 } else {
-                    "no witness from any entry".to_string()
+                    NO_WITNESS_REASON.to_string()
                 },
                 incoming: incoming
                     .get(symbol.key.as_str())

@@ -64,4 +64,5 @@ pub struct Resolver {
     /// tree. Configs, manifests, and resolved source read from it.
     pub(crate) tree: Option<Arc<SourceTree>>,
     pub(crate) oxc: oxc_resolver::ResolverGeneric<OverlayFs>,
+    pub(crate) path_tsconfigs: Vec<(String, Arc<oxc_resolver::TsConfig>)>,
 }

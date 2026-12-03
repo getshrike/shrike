@@ -1,15 +1,15 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use shrike_graph::GraphSnapshot;
+use shrike_graph::{GraphSnapshot, SymbolRecord};
 
 use crate::types::BatchSummary;
 
 pub(crate) fn cascade_closure(head: &GraphSnapshot, seeds: &BTreeSet<String>) -> BTreeSet<String> {
-    let mut reverse: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut reverse: HashMap<&str, Vec<&str>> = HashMap::new();
     for edge in &head.edges {
         reverse.entry(&edge.target).or_default().push(&edge.source);
     }
-    let candidates: BTreeSet<&str> = head.candidates.iter().map(String::as_str).collect();
+    let candidates: HashSet<&str> = head.candidates.iter().map(String::as_str).collect();
     let mut result: BTreeSet<String> = seeds.clone();
     let mut queue: VecDeque<String> = seeds.iter().cloned().collect();
     while let Some(symbol) = queue.pop_front() {
@@ -24,14 +24,28 @@ pub(crate) fn cascade_closure(head: &GraphSnapshot, seeds: &BTreeSet<String>) ->
     result
 }
 
+#[cfg(test)]
 pub(crate) fn partition(head: &GraphSnapshot, symbols: &BTreeSet<String>) -> Vec<BatchSummary> {
+    let head_symbols: HashMap<&str, &SymbolRecord> = head
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.key.as_str(), symbol))
+        .collect();
+    partition_with_symbols(head, symbols, &head_symbols)
+}
+
+pub(crate) fn partition_with_symbols(
+    head: &GraphSnapshot,
+    symbols: &BTreeSet<String>,
+    head_symbols: &HashMap<&str, &SymbolRecord>,
+) -> Vec<BatchSummary> {
     let mut units: Vec<(String, Vec<String>, Vec<String>)> =
         shrike_graph::deletion_groups(head, symbols)
             .into_iter()
             .filter_map(|group| {
                 let mut keys: Vec<String> = group
                     .into_iter()
-                    .filter(|key| head.symbol(key).is_some())
+                    .filter(|key| head_symbols.contains_key(key.as_str()))
                     .collect();
                 if keys.is_empty() {
                     return None;
@@ -39,7 +53,7 @@ pub(crate) fn partition(head: &GraphSnapshot, symbols: &BTreeSet<String>) -> Vec
                 keys.sort();
                 let mut files: Vec<String> = keys
                     .iter()
-                    .filter_map(|key| head.symbol(key))
+                    .filter_map(|key| head_symbols.get(key.as_str()))
                     .map(|symbol| symbol.file.clone())
                     .collect();
                 files.sort();
@@ -64,7 +78,7 @@ pub(crate) fn partition(head: &GraphSnapshot, symbols: &BTreeSet<String>) -> Vec
             // in the file. A one-line orphan in a large file removes one line.
             let lines: u32 = symbols
                 .iter()
-                .filter_map(|key| head.symbol(key))
+                .filter_map(|key| head_symbols.get(key.as_str()))
                 .map(|symbol| symbol.lines)
                 .sum();
             let id = format!("batch_{}", batches.len() + 1);

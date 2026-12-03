@@ -12,10 +12,10 @@ import { SafePathError } from "../safe-path.ts";
 import { VERSION, PROTOCOL_VERSION } from "../version.ts";
 import { loadBuildEvidence } from "../build.ts";
 import { readReceipt, listReceipts, receiptsDir, summarizeReceipts } from "@shrike/receipts";
-import { analyze, analyzePair, baseSourceTexts, guardPayload, toReceiptBuild } from "../session.ts";
+import { analyze, analyzePair, baseSourceTexts, guardPayload } from "../session.ts";
 import { storePlan } from "../plan-store.ts";
 import { renderDelta, renderPlan } from "../render.ts";
-import type { BuildJoinResult, GuardReport, Plan, Snapshot } from "../cli-types.ts";
+import type { BuildJoinResult, GuardReport, Plan } from "../cli-types.ts";
 
 export function versionCommand(args: ParsedArgs): number {
   rejectUnknownFlags(args, ["json", "help"]);
@@ -275,13 +275,28 @@ export async function cacheCommand(root: string, args: ParsedArgs): Promise<numb
   if (action === "verify") {
     const snapshots = join(cacheDir, "snapshots");
     const entries = existsSync(snapshots)
-      ? readdirSync(snapshots).filter((name) => name.endsWith(".json"))
+      ? readdirSync(snapshots).filter((name) => name.endsWith(".bin"))
       : [];
     const broken: string[] = [];
     for (const name of entries) {
       try {
-        const parsed = JSON.parse(readFileSync(join(snapshots, name), "utf8")) as { schemaVersion?: string };
-        if (parsed.schemaVersion !== "1.0") broken.push(name);
+        const bytes = readFileSync(join(snapshots, name));
+        const magic = Buffer.from("SHRIKE-SNAPSHOT\0", "latin1");
+        if (!bytes.subarray(0, magic.length).equals(magic)) throw new Error("missing magic");
+        const newline = bytes.indexOf(0x0a, magic.length);
+        if (newline < 0) throw new Error("missing header");
+        const header = JSON.parse(bytes.subarray(magic.length, newline).toString("utf8")) as {
+          format?: number;
+          schemaVersion?: string;
+          bytes?: number;
+        };
+        if (
+          header.format !== 1 ||
+          header.schemaVersion !== "1.0" ||
+          header.bytes !== bytes.length - newline - 1
+        ) {
+          broken.push(name);
+        }
       } catch {
         broken.push(name);
       }

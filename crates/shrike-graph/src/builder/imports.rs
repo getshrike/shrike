@@ -39,11 +39,16 @@ fn dynamic_edge_kind(record: &DynamicRecord) -> &'static str {
 /// `navigator.serviceWorker.register("/sw.js")`); it cannot expose another
 /// analyzed module, so it must not widen the repository.
 fn is_runtime_worker_url(specifier: &str) -> bool {
-    specifier.starts_with('/')
-        || specifier.starts_with("http://")
+    specifier.starts_with('/') || is_scheme_specifier(specifier)
+}
+
+fn is_scheme_specifier(specifier: &str) -> bool {
+    specifier.starts_with("http://")
         || specifier.starts_with("https://")
         || specifier.starts_with("data:")
         || specifier.starts_with("blob:")
+        || specifier.starts_with("node:")
+        || specifier.starts_with("virtual:")
 }
 
 /// Imports the TypeScript graph does not analyze: bundler assets, framework
@@ -54,7 +59,7 @@ fn is_non_source_specifier(specifier: &str) -> bool {
         ".css", ".scss", ".sass", ".less", ".styl", ".svg", ".png", ".jpg", ".jpeg", ".gif",
         ".webp", ".avif", ".ico", ".bmp", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp4",
         ".webm", ".mp3", ".wav", ".pdf", ".wasm", ".json", ".yaml", ".yml", ".toml", ".graphql",
-        ".gql",
+        ".gql", ".html", ".htm", ".txt",
     ];
     // Bundler suffixes (`?url`, `?raw`, `#fragment`) do not change the file.
     let path = specifier.split(['?', '#']).next().unwrap_or(specifier);
@@ -240,18 +245,24 @@ impl<'a> Builder<'a> {
                             self.link_dynamic_exports(&summary.path, target, dynamic, &mut edges);
                         }
                     } else if !resolution.external {
-                        unknowns.push(UnknownRecord {
-                            reason: format!("dynamic import `{specifier}` did not resolve"),
-                            scope: "repo".to_string(),
-                            package: self.package_of.get(&summary.path).cloned(),
-                            file: summary.path.clone(),
-                            span: dynamic.span,
-                        });
+                        diagnostics.push(
+                            Diagnostic::warning(
+                                shrike_core::DiagnosticCategory::UnresolvedImport,
+                                true,
+                                "unresolved_dynamic_import",
+                                format!("cannot resolve dynamic import `{specifier}`"),
+                            )
+                            .in_file(&summary.path)
+                            .at(dynamic.span),
+                        );
                     } else {
                         external.push(specifier.clone());
                     }
                 }
                 DynamicSpecifier::TemplatePrefix(prefix) => {
+                    if is_scheme_specifier(prefix) {
+                        continue;
+                    }
                     let base =
                         normalize_relative(&format!("{}/{}", parent_dir(&summary.path), prefix));
                     let mut matched = 0;
@@ -269,10 +280,15 @@ impl<'a> Builder<'a> {
                         }
                     }
                     if matched == 0 {
+                        let package = self.package_of.get(&summary.path).cloned();
                         unknowns.push(UnknownRecord {
                             reason: format!("dynamic prefix `{prefix}` matched no files"),
-                            scope: "repo".to_string(),
-                            package: self.package_of.get(&summary.path).cloned(),
+                            scope: if package.is_some() {
+                                "package".to_string()
+                            } else {
+                                "file".to_string()
+                            },
+                            package,
                             file: summary.path.clone(),
                             span: dynamic.span,
                         });
@@ -294,10 +310,15 @@ impl<'a> Builder<'a> {
                                 .in_file(&summary.path)
                                 .at(dynamic.span),
                             );
+                            let package = self.package_of.get(&summary.path).cloned();
                             unknowns.push(UnknownRecord {
                                 reason: format!("glob pattern `{pattern}` cannot be bounded"),
-                                scope: "repo".to_string(),
-                                package: self.package_of.get(&summary.path).cloned(),
+                                scope: if package.is_some() {
+                                    "package".to_string()
+                                } else {
+                                    "file".to_string()
+                                },
+                                package,
                                 file: summary.path.clone(),
                                 span: dynamic.span,
                             });
@@ -379,10 +400,15 @@ impl<'a> Builder<'a> {
                                 .in_file(&summary.path)
                                 .at(dynamic.span),
                             );
+                            let package = self.package_of.get(&summary.path).cloned();
                             unknowns.push(UnknownRecord {
                                 reason: "dynamic glob cannot be compiled".to_string(),
-                                scope: "repo".to_string(),
-                                package: self.package_of.get(&summary.path).cloned(),
+                                scope: if package.is_some() {
+                                    "package".to_string()
+                                } else {
+                                    "file".to_string()
+                                },
+                                package,
                                 file: summary.path.clone(),
                                 span: dynamic.span,
                             });
@@ -406,15 +432,25 @@ impl<'a> Builder<'a> {
             }
         }
         for unknown in &summary.unknown {
+            let package = self.package_of.get(&summary.path).cloned();
+            let scope = match unknown.scope {
+                shrike_syntax::UnknownScope::Repo => {
+                    if package.is_some() {
+                        "package".to_string()
+                    } else if unknown.reason == "computed access on a global object" {
+                        "file".to_string()
+                    } else {
+                        "repo".to_string()
+                    }
+                }
+                shrike_syntax::UnknownScope::Package(_) => "package".to_string(),
+                shrike_syntax::UnknownScope::Module(_) => "module".to_string(),
+                shrike_syntax::UnknownScope::File => "file".to_string(),
+            };
             unknowns.push(UnknownRecord {
                 reason: unknown.reason.clone(),
-                scope: match unknown.scope {
-                    shrike_syntax::UnknownScope::Repo => "repo".to_string(),
-                    shrike_syntax::UnknownScope::Package(_) => "package".to_string(),
-                    shrike_syntax::UnknownScope::Module(_) => "module".to_string(),
-                    shrike_syntax::UnknownScope::File => "file".to_string(),
-                },
-                package: self.package_of.get(&summary.path).cloned(),
+                scope,
+                package,
                 file: summary.path.clone(),
                 span: unknown.span,
             });
@@ -1138,5 +1174,35 @@ mod tests {
             &snapshot,
             "app/pages/dashboard.tsx#Dashboard"
         ));
+    }
+
+    #[test]
+    fn dynamic_unknown_widens_only_its_own_package() {
+        let snapshot = snapshot(&[
+            (
+                "package.json",
+                r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+            ),
+            ("packages/a/package.json", r#"{"name":"@acme/a"}"#),
+            ("packages/b/package.json", r#"{"name":"@acme/b"}"#),
+            (
+                "packages/a/src/index.ts",
+                "const name = 'value';\n\
+                 export function load(): Promise<unknown> { return import(name); }\n",
+            ),
+            (
+                "packages/b/src/dead.ts",
+                "export function dead() { return 1; }\n",
+            ),
+        ]);
+        let unknown = snapshot
+            .unknowns
+            .iter()
+            .find(|unknown| unknown.reason == "dynamic specifier cannot be bounded")
+            .expect("dynamic unknown");
+        assert_eq!(unknown.scope, "package", "{:?}", snapshot.unknowns);
+        assert_eq!(unknown.package.as_deref(), Some("@acme/a"));
+        assert!(!is_live(&snapshot, "packages/b/src/dead.ts#dead"));
+        assert!(is_candidate(&snapshot, "packages/b/src/dead.ts#dead"));
     }
 }

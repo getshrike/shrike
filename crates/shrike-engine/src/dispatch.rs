@@ -1,16 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
-use serde_json::{Value, json};
-use shrike_core::{Diagnostic, PROTOCOL_VERSION, ShrikeError, ShrikeResult, TOOL_VERSION};
+use serde_json::{Value, json, value::RawValue};
+use shrike_core::{
+    Diagnostic, NO_WITNESS_REASON, PROTOCOL_VERSION, ShrikeError, ShrikeResult, TIMING_ENV,
+    TOOL_VERSION,
+};
 use shrike_protocol::Request;
 use shrike_syntax::ParseStatus;
 
-use crate::analyze::{Analyzed, analyze_payload};
+use crate::analyze::{Analysis, Analyzed, analyze_payload, analyze_scan};
+use crate::inputs::SOURCE_EXTENSIONS;
 use crate::payloads::{
     AnalyzePayload, ArchPayload, BuildPayload, CleanupPayload, DeltaPayload, DupesPayload,
     EditsPayload, FlagsPayload, GuardPayload, HealthPayload, ManifestsPayload, PlanPayload,
-    ProofPayload, SecurityPayload, SourcesPayload, StylePayload,
+    ProofPayload, SecurityPayload, SnapshotHandle, SourcesPayload, StylePayload,
 };
 
 /// A command result that can be serialized straight into the response.
@@ -23,7 +27,80 @@ use crate::payloads::{
 pub enum DispatchResult {
     Analyze(AnalyzeResult),
     Scan(ScanResult),
+    /// A lean `scan` result body served verbatim from the sidecar cache.
+    CachedScan {
+        result: Vec<u8>,
+    },
     Json(Value),
+}
+
+/// The graph fields a lean `scan` keeps. Files and symbols are filtered to the
+/// ones the report names; edges, witnesses, proofs, SCCs, and the live set are
+/// the bulk of a snapshot and are not needed to print current-state evidence.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LeanSnapshot<'a> {
+    schema_version: &'a str,
+    protocol_version: &'a str,
+    tool_version: &'a str,
+    config_hash: &'a str,
+    resolver_hash: &'a str,
+    files: Vec<&'a shrike_graph::FileRecord>,
+    symbols: Vec<&'a shrike_graph::SymbolRecord>,
+    modules: &'a [shrike_graph::ModuleRecord],
+    entries: &'a [shrike_graph::EntryRecord],
+    edges: &'a [shrike_graph::EdgeRecord],
+    sccs: &'a [Vec<String>],
+    live: &'a [String],
+    candidates: &'a [String],
+    unused_files: &'a [String],
+    internal_only: &'a [String],
+    witnesses: &'a [shrike_graph::WitnessRecord],
+    proofs: &'a [shrike_graph::ProofRecord],
+    unknowns: &'a [shrike_graph::UnknownRecord],
+    diagnostics: &'a [shrike_core::Diagnostic],
+    graph_hash: &'a str,
+}
+
+fn lean_snapshot_json(snapshot: &shrike_graph::GraphSnapshot) -> String {
+    let candidates: std::collections::HashSet<&str> =
+        snapshot.candidates.iter().map(String::as_str).collect();
+    let symbols: Vec<&shrike_graph::SymbolRecord> = snapshot
+        .symbols
+        .iter()
+        .filter(|symbol| candidates.contains(symbol.key.as_str()))
+        .collect();
+    let mut file_paths: std::collections::HashSet<&str> =
+        symbols.iter().map(|symbol| symbol.file.as_str()).collect();
+    file_paths.extend(snapshot.unused_files.iter().map(String::as_str));
+    let files: Vec<&shrike_graph::FileRecord> = snapshot
+        .files
+        .iter()
+        .filter(|file| file_paths.contains(file.path.as_str()))
+        .collect();
+    let lean = LeanSnapshot {
+        schema_version: &snapshot.schema_version,
+        protocol_version: &snapshot.protocol_version,
+        tool_version: &snapshot.tool_version,
+        config_hash: &snapshot.config_hash,
+        resolver_hash: &snapshot.resolver_hash,
+        files,
+        symbols,
+        modules: &[],
+        entries: &[],
+        edges: &[],
+        sccs: &[],
+        live: &[],
+        candidates: &snapshot.candidates,
+        unused_files: &snapshot.unused_files,
+        internal_only: &snapshot.internal_only,
+        witnesses: &[],
+        proofs: &[],
+        unknowns: &snapshot.unknowns,
+        diagnostics: &snapshot.diagnostics,
+        graph_hash: &snapshot.graph_hash,
+    };
+    serde_json::to_string(&lean).expect("lean snapshot is serializable")
 }
 
 /// Write a success response directly to the output.
@@ -41,15 +118,63 @@ pub fn write_response<W: std::io::Write>(
 ) -> std::io::Result<()> {
     match result {
         DispatchResult::Analyze(result) => {
-            write_snapshot_result(writer, id, &result.analyzed, None, None)
+            write_envelope_start(writer, id)?;
+            write_scan_body(
+                writer,
+                &result.analyzed,
+                None,
+                None,
+                None,
+                result.analyzed.snapshot_key.as_deref(),
+            )?;
+            write_envelope_end(writer)
         }
-        DispatchResult::Scan(result) => write_snapshot_result(
-            writer,
-            id,
-            &result.analyzed,
-            Some(&result.candidates),
-            Some((&result.analyzed.snapshot, &result.packages)),
-        ),
+        DispatchResult::Scan(result) => {
+            let dependency_input = Some((
+                &result.analyzed.snapshot,
+                result.analyzed.manifests.as_slice(),
+            ));
+            if let (Some(cache_path), Some(lean_snapshot)) =
+                (&result.analyzed.cache_path, result.lean_snapshot.as_deref())
+            {
+                // Build the body once: the sidecar serves it verbatim on the
+                // next warm run, and the current response reuses the same bytes.
+                let mut body = Vec::new();
+                write_scan_body(
+                    &mut body,
+                    &result.analyzed,
+                    Some(&result.candidates),
+                    dependency_input,
+                    Some(lean_snapshot),
+                    None,
+                )?;
+                if let Ok(bytes) = crate::snapshot::encode_lean_result(&body) {
+                    let _ = crate::cache::write_cache_bytes(
+                        &crate::snapshot::lean_sidecar_path(cache_path),
+                        &bytes,
+                    );
+                }
+                write_envelope_start(writer, id)?;
+                writer.write_all(&body)?;
+                write_envelope_end(writer)
+            } else {
+                write_envelope_start(writer, id)?;
+                write_scan_body(
+                    writer,
+                    &result.analyzed,
+                    Some(&result.candidates),
+                    dependency_input,
+                    result.lean_snapshot.as_deref(),
+                    None,
+                )?;
+                write_envelope_end(writer)
+            }
+        }
+        DispatchResult::CachedScan { result } => {
+            write_envelope_start(writer, id)?;
+            writer.write_all(result)?;
+            write_envelope_end(writer)
+        }
         DispatchResult::Json(value) => {
             let line = shrike_protocol::encode_success_line(id, value);
             writer.write_all(line.as_bytes())
@@ -57,27 +182,51 @@ pub fn write_response<W: std::io::Write>(
     }
 }
 
-fn write_snapshot_result<W: std::io::Write>(
+fn write_envelope_start<W: std::io::Write>(writer: &mut W, id: &str) -> std::io::Result<()> {
+    writer.write_all(b"{\"protocolVersion\":")?;
+    serde_json::to_writer(&mut *writer, PROTOCOL_VERSION)?;
+    writer.write_all(b",\"id\":")?;
+    serde_json::to_writer(&mut *writer, id)?;
+    writer.write_all(b",\"ok\":true,\"result\":")
+}
+
+fn write_envelope_end<W: std::io::Write>(writer: &mut W) -> std::io::Result<()> {
+    writer.write_all(b",\"error\":null}\n")
+}
+
+fn write_scan_body<W: std::io::Write>(
     writer: &mut W,
-    id: &str,
     analyzed: &Analyzed,
     candidates: Option<&[CandidateView]>,
     dependency_input: Option<(
         &shrike_graph::GraphSnapshot,
         &[crate::manifests::PackageManifest],
     )>,
+    lean_snapshot: Option<&str>,
+    snapshot_key: Option<&str>,
 ) -> std::io::Result<()> {
-    writer.write_all(b"{\"protocolVersion\":")?;
-    serde_json::to_writer(&mut *writer, PROTOCOL_VERSION)?;
-    writer.write_all(b",\"id\":")?;
-    serde_json::to_writer(&mut *writer, id)?;
-    writer.write_all(b",\"ok\":true,\"result\":{\"snapshot\":")?;
-    writer.write_all(analyzed.snapshot_json.as_bytes())?;
-    writer.write_all(b",\"diagnostics\":")?;
-    serde_json::to_writer(&mut *writer, &analyzed.snapshot.diagnostics)?;
+    writer.write_all(b"{\"snapshot\":")?;
+    match lean_snapshot {
+        Some(json) => writer.write_all(json.as_bytes())?,
+        None => writer.write_all(analyzed.snapshot_json().as_bytes())?,
+    }
+    // The lean projection carries diagnostics inside the snapshot only; the
+    // top-level copy exists for older hosts and would duplicate ~100 KB.
+    if lean_snapshot.is_none() {
+        writer.write_all(b",\"diagnostics\":")?;
+        serde_json::to_writer(&mut *writer, &analyzed.snapshot.diagnostics)?;
+    }
+    if let Some(key) = snapshot_key {
+        writer.write_all(b",\"snapshotKey\":")?;
+        serde_json::to_writer(&mut *writer, key)?;
+    }
     if let Some(candidates) = candidates {
         writer.write_all(b",\"candidates\":")?;
         serde_json::to_writer(&mut *writer, candidates)?;
+    }
+    if lean_snapshot.is_some() {
+        writer.write_all(b",\"fileCount\":")?;
+        serde_json::to_writer(&mut *writer, &analyzed.snapshot.files.len())?;
     }
     if let Some((snapshot, packages)) = dependency_input {
         let mut input = DependencyInput::from(snapshot);
@@ -98,7 +247,7 @@ fn write_snapshot_result<W: std::io::Write>(
         write!(writer, "{:016x}", bytes)?;
         writer.write_all(b"\"")?;
     }
-    writer.write_all(b"},\"error\":null}\n")
+    writer.write_all(b"}")
 }
 
 /// Count bytes written without buffering the value. Only the small dependency
@@ -165,6 +314,7 @@ struct DependencyModule<'a> {
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct DependencyEntry<'a> {
     symbol: &'a str,
     framework: &'a str,
@@ -252,7 +402,8 @@ pub struct AnalyzeResult {
 pub struct ScanResult {
     analyzed: Analyzed,
     candidates: Vec<CandidateView>,
-    packages: Vec<crate::manifests::PackageManifest>,
+    /// Serialized lean snapshot when the request omitted the full graph.
+    lean_snapshot: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -263,9 +414,8 @@ struct CandidateView {
     kind: String,
     lines: u32,
     reason: &'static str,
+    incoming: usize,
 }
-
-const SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs", "cjs"];
 
 fn source_map(
     root: &str,
@@ -308,7 +458,12 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
         }
         "scan" => {
             let payload: AnalyzePayload = parse(&request.payload)?;
-            let analyzed = analyze_payload(&payload)?;
+            let analyzed = match analyze_scan(&payload, !payload.include_graph)? {
+                Analysis::Analyzed(analyzed) => *analyzed,
+                Analysis::CachedLean { result } => {
+                    return Ok(DispatchResult::CachedScan { result });
+                }
+            };
             // Candidate keys are a subset of the symbol keys. Index them once
             // rather than scanning every symbol per candidate.
             let symbols: HashMap<&str, _> = analyzed
@@ -317,6 +472,10 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                 .iter()
                 .map(|symbol| (symbol.key.as_str(), symbol))
                 .collect();
+            let mut incoming: HashMap<&str, usize> = HashMap::new();
+            for edge in &analyzed.snapshot.edges {
+                *incoming.entry(edge.target.as_str()).or_default() += 1;
+            }
             let candidates: Vec<CandidateView> = analyzed
                 .snapshot
                 .candidates
@@ -328,28 +487,64 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                         file: symbol.file.clone(),
                         kind: symbol.kind.clone(),
                         lines: symbol.lines,
-                        reason: "no witness from any entry",
+                        reason: NO_WITNESS_REASON,
+                        incoming: incoming.get(key.as_str()).copied().unwrap_or(0),
                     })
                 })
                 .collect();
-            let packages = crate::manifests::discover(Path::new(&payload.root))?;
+            let lean_snapshot =
+                (!payload.include_graph).then(|| lean_snapshot_json(&analyzed.snapshot));
             Ok(DispatchResult::Scan(ScanResult {
                 analyzed,
                 candidates,
-                packages,
+                lean_snapshot,
             }))
         }
         "delta" => {
+            let timing = std::env::var_os(TIMING_ENV).is_some();
+            let decode_start = std::time::Instant::now();
             let payload: DeltaPayload = parse(&request.payload)?;
-            let report = shrike_delta::compute_delta(
-                &payload.base_snapshot,
-                &payload.head_snapshot,
-                payload.base_ref,
-                payload.base_commit,
-                payload.head_commit,
-                payload.dirty,
+            let decoded = decode_start.elapsed();
+            let DeltaPayload {
+                base_snapshot,
+                head_snapshot,
+                base_snapshot_key,
+                head_snapshot_key,
+                base_ref,
+                base_commit,
+                head_commit,
+                dirty,
+            } = payload;
+            let load_start = std::time::Instant::now();
+            let (base, head) = rayon::join(
+                || delta_snapshot(base_snapshot, base_snapshot_key, "base"),
+                || delta_snapshot(head_snapshot, head_snapshot_key, "head"),
             );
-            Ok(DispatchResult::Json(serde_json::to_value(report)?))
+            let base = base?;
+            let head = head?;
+            let loaded = load_start.elapsed();
+            let compute_start = std::time::Instant::now();
+            let report = shrike_delta::compute_delta(
+                &base,
+                &head,
+                base_ref,
+                base_commit,
+                head_commit,
+                dirty,
+            );
+            let computed = compute_start.elapsed();
+            let encode_start = std::time::Instant::now();
+            let value = serde_json::to_value(report)?;
+            if timing {
+                eprintln!(
+                    "shrike timing: delta_decode={}ms delta_load={}ms delta_compute={}ms delta_encode={}ms",
+                    decoded.as_millis(),
+                    loaded.as_millis(),
+                    computed.as_millis(),
+                    encode_start.elapsed().as_millis()
+                );
+            }
+            Ok(DispatchResult::Json(value))
         }
         "guard" => {
             let payload: GuardPayload = parse(&request.payload)?;
@@ -519,10 +714,34 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
     }
 }
 
-fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> ShrikeResult<T> {
-    // Deserialize from the borrowed value. `from_value(value.clone())` copied
-    // the entire payload tree before decoding it.
-    T::deserialize(value).map_err(|error| ShrikeError::Protocol(error.to_string()))
+fn parse<T: serde::de::DeserializeOwned>(payload: &RawValue) -> ShrikeResult<T> {
+    // Deserialize directly from the raw JSON payload slice without allocating an
+    // intermediate `serde_json::Value` DOM tree for large request snapshots.
+    serde_json::from_str(payload.get()).map_err(|error| ShrikeError::Protocol(error.to_string()))
+}
+
+/// Resolve one side of a delta request.
+///
+/// A readable cache handle keeps repository-sized snapshots off the wire. When
+/// both a handle and an inline snapshot are present, the handle wins and a miss
+/// falls back to the inline copy. A handle-only miss is a retryable snapshot
+/// error so the host can resend the snapshot it still holds in memory.
+fn delta_snapshot(
+    inline: Option<shrike_graph::GraphSnapshot>,
+    handle: Option<SnapshotHandle>,
+    side: &str,
+) -> ShrikeResult<shrike_graph::GraphSnapshot> {
+    if let Some(handle) = handle
+        && let Some(snapshot) =
+            crate::snapshot::load_cached(Path::new(&handle.cache_dir), &handle.key)
+    {
+        return Ok(snapshot);
+    }
+    inline.ok_or_else(|| {
+        ShrikeError::Snapshot(format!(
+            "delta {side} snapshot is unavailable; resend it inline or rerun analyze"
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -560,12 +779,7 @@ mod command_contract_tests {
     ];
 
     fn request(command: &str) -> Request {
-        Request {
-            protocol_version: "1.0".to_string(),
-            id: "req_contract".to_string(),
-            command: command.to_string(),
-            payload: json!({}),
-        }
+        Request::new("req_contract", command, json!({}))
     }
 
     #[test]
@@ -602,7 +816,10 @@ mod envelope_tests {
     use shrike_core::EngineConfig;
     use tempfile::tempdir;
 
-    use super::write_snapshot_result;
+    use super::{
+        DispatchResult, dispatch, write_envelope_end, write_envelope_start, write_response,
+        write_scan_body,
+    };
     use crate::analyze::analyze_payload;
     use crate::payloads::AnalyzePayload;
 
@@ -619,18 +836,22 @@ mod envelope_tests {
             config: EngineConfig::default(),
             cache_dir: Some(temp.path().join("cache").to_string_lossy().into_owned()),
             git_commit: None,
+            include_graph: true,
         })
         .expect("analyzed");
 
         let mut out = Vec::new();
-        write_snapshot_result(
+        write_envelope_start(&mut out, "req_scan").expect("envelope start");
+        write_scan_body(
             &mut out,
-            "req_scan",
             &analyzed,
             Some(&[]),
             Some((&analyzed.snapshot, &[])),
+            None,
+            None,
         )
-        .expect("write");
+        .expect("body");
+        write_envelope_end(&mut out).expect("envelope end");
         let line = String::from_utf8(out).expect("utf8");
 
         const PROJECTION_FIELD_LEN: usize = ",\"dependencyInput\":".len();
@@ -656,5 +877,302 @@ mod envelope_tests {
         let envelope: serde_json::Value = serde_json::from_str(line.trim_end()).expect("envelope");
         assert_eq!(envelope["result"]["dependencyInputBytes"], hex);
         assert_eq!(envelope["result"]["dependencyInput"], projection);
+    }
+
+    /// The lean projection keeps every report input and drops the graph lists
+    /// that dominate response bytes. Candidate symbols and their files must
+    /// survive or the host cannot render evidence without a full scan.
+    #[test]
+    fn lean_scan_keeps_report_evidence_and_drops_the_full_graph() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path();
+        fs::write(root.join("package.json"), r#"{"name":"lean-scan"}"#).expect("manifest");
+        fs::write(
+            root.join("a.ts"),
+            "export const dead = 1;\nexport const live = 2;\n",
+        )
+        .expect("source");
+        fs::write(
+            root.join("b.ts"),
+            "import { live } from \"./a\";\nconsole.log(live);\n",
+        )
+        .expect("consumer");
+        let analyzed = analyze_payload(&AnalyzePayload {
+            root: root.to_string_lossy().into_owned(),
+            config: EngineConfig::default(),
+            cache_dir: Some(temp.path().join("cache").to_string_lossy().into_owned()),
+            git_commit: None,
+            include_graph: true,
+        })
+        .expect("analyzed");
+        let snapshot = &analyzed.snapshot;
+        let lean: serde_json::Value =
+            serde_json::from_str(&super::lean_snapshot_json(snapshot)).expect("lean json");
+
+        for field in [
+            "edges",
+            "witnesses",
+            "proofs",
+            "sccs",
+            "live",
+            "modules",
+            "entries",
+        ] {
+            assert_eq!(
+                lean[field].as_array().map(Vec::len),
+                Some(0),
+                "{field} must be empty in the lean projection"
+            );
+        }
+        assert_eq!(
+            lean["candidates"],
+            serde_json::to_value(&snapshot.candidates).expect("candidates")
+        );
+        assert_eq!(
+            lean["unusedFiles"],
+            serde_json::to_value(&snapshot.unused_files).expect("unused files")
+        );
+        assert_eq!(
+            lean["internalOnly"],
+            serde_json::to_value(&snapshot.internal_only).expect("internal only")
+        );
+        assert_eq!(
+            lean["diagnostics"],
+            serde_json::to_value(&snapshot.diagnostics).expect("diagnostics")
+        );
+        assert_eq!(
+            lean["graphHash"],
+            serde_json::Value::String(snapshot.graph_hash.clone())
+        );
+
+        let candidates: std::collections::BTreeSet<&str> =
+            snapshot.candidates.iter().map(String::as_str).collect();
+        for symbol in lean["symbols"].as_array().expect("symbols") {
+            let key = symbol["key"].as_str().expect("symbol key");
+            assert!(candidates.contains(key), "lean symbols must be candidates");
+        }
+        let mut expected_files: std::collections::BTreeSet<&str> =
+            snapshot.unused_files.iter().map(String::as_str).collect();
+        for symbol in &snapshot.symbols {
+            if candidates.contains(symbol.key.as_str()) {
+                expected_files.insert(symbol.file.as_str());
+            }
+        }
+        let files: std::collections::BTreeSet<&str> = lean["files"]
+            .as_array()
+            .expect("files")
+            .iter()
+            .map(|file| file["path"].as_str().expect("file path"))
+            .collect();
+        assert_eq!(files, expected_files);
+    }
+
+    /// A warm lean scan must serve the exact body the cold run produced,
+    /// without decoding the snapshot. A damaged sidecar falls back to the
+    /// snapshot cache and is rewritten.
+    #[test]
+    fn lean_scan_sidecar_serves_exact_body_and_recovers_from_corruption() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        fs::create_dir_all(&root).expect("repo dir");
+        fs::write(root.join("package.json"), r#"{"name":"lean-sidecar"}"#).expect("manifest");
+        fs::write(
+            root.join("a.ts"),
+            "export const dead = 1;\nexport const live = 2;\n",
+        )
+        .expect("source");
+        fs::write(
+            root.join("b.ts"),
+            "import { live } from \"./a\";\nconsole.log(live);\n",
+        )
+        .expect("consumer");
+        let cache = temp.path().join("cache");
+        let request = shrike_protocol::Request::new(
+            "req_scan",
+            "scan",
+            serde_json::json!({
+                "root": root.to_string_lossy(),
+                "config": EngineConfig::default(),
+                "cacheDir": cache.to_string_lossy(),
+                "includeGraph": false,
+            }),
+        );
+
+        let cold = dispatch(&request).expect("cold dispatch");
+        assert!(matches!(cold, DispatchResult::Scan(_)));
+        let mut cold_bytes = Vec::new();
+        write_response(&mut cold_bytes, "req_scan", &cold).expect("cold response");
+        let envelope: serde_json::Value =
+            serde_json::from_slice(cold_bytes.strip_suffix(b"\n").unwrap_or(&cold_bytes))
+                .expect("envelope json");
+        assert_eq!(envelope["result"]["fileCount"], 2);
+        assert!(
+            envelope["result"]["snapshot"]["edges"]
+                .as_array()
+                .expect("edges")
+                .is_empty()
+        );
+
+        let warm = dispatch(&request).expect("warm dispatch");
+        assert!(matches!(warm, DispatchResult::CachedScan { .. }));
+        let mut warm_bytes = Vec::new();
+        write_response(&mut warm_bytes, "req_scan", &warm).expect("warm response");
+        assert_eq!(warm_bytes, cold_bytes);
+
+        let sidecar = fs::read_dir(cache.join("snapshots"))
+            .expect("snapshots")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().ends_with(".lean.json"))
+            })
+            .expect("lean sidecar");
+        fs::write(&sidecar, b"not a lean result").expect("corrupt sidecar");
+
+        let recovered = dispatch(&request).expect("fallback dispatch");
+        assert!(matches!(recovered, DispatchResult::Scan(_)));
+        let mut recovered_bytes = Vec::new();
+        write_response(&mut recovered_bytes, "req_scan", &recovered).expect("recovered response");
+        assert_eq!(recovered_bytes, cold_bytes);
+        assert!(
+            crate::snapshot::decode_lean_result(&fs::read(&sidecar).expect("repaired sidecar"))
+                .is_some()
+        );
+    }
+
+    /// Delta can reload persisted snapshots by cache handle. The handle path
+    /// must produce the same report as inline snapshots so the faster wire
+    /// format cannot change analysis output.
+    #[test]
+    fn delta_snapshot_handles_match_inline_snapshots() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        fs::create_dir_all(&root).expect("repo dir");
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"delta-handle","main":"b.ts"}"#,
+        )
+        .expect("manifest");
+        fs::write(
+            root.join("a.ts"),
+            "export const dead = 1;\nexport const live = 2;\n",
+        )
+        .expect("source");
+        fs::write(
+            root.join("b.ts"),
+            "import { live } from \"./a\";\nconsole.log(live);\n",
+        )
+        .expect("consumer");
+        let cache = temp.path().join("cache");
+        let payload = || AnalyzePayload {
+            root: root.to_string_lossy().into_owned(),
+            config: EngineConfig::default(),
+            cache_dir: Some(cache.to_string_lossy().into_owned()),
+            git_commit: None,
+            include_graph: true,
+        };
+
+        let base = analyze_payload(&payload()).expect("base analysis");
+        let base_key = base.snapshot_key.clone().expect("base snapshot key");
+        fs::write(root.join("b.ts"), "console.log(\"no imports\");\n").expect("edit consumer");
+        let head = analyze_payload(&payload()).expect("head analysis");
+        let head_key = head.snapshot_key.clone().expect("head snapshot key");
+        assert_ne!(base_key, head_key, "an edit must change the snapshot key");
+
+        let inline = dispatch(&shrike_protocol::Request::new(
+            "req_inline",
+            "delta",
+            serde_json::json!({
+                "baseSnapshot": base.snapshot.clone(),
+                "headSnapshot": head.snapshot.clone(),
+                "baseRef": "base",
+                "baseCommit": "base",
+                "headCommit": "head",
+                "dirty": false,
+            }),
+        ))
+        .expect("inline delta");
+        let cached = dispatch(&shrike_protocol::Request::new(
+            "req_cached",
+            "delta",
+            serde_json::json!({
+                "baseSnapshotKey": {
+                    "cacheDir": cache.to_string_lossy(),
+                    "key": base_key,
+                },
+                "headSnapshotKey": {
+                    "cacheDir": cache.to_string_lossy(),
+                    "key": head_key,
+                },
+                "baseRef": "base",
+                "baseCommit": "base",
+                "headCommit": "head",
+                "dirty": false,
+            }),
+        ))
+        .expect("cached delta");
+
+        let DispatchResult::Json(inline) = inline else {
+            panic!("inline delta returned a non-JSON result");
+        };
+        let DispatchResult::Json(cached) = cached else {
+            panic!("cached delta returned a non-JSON result");
+        };
+        assert_eq!(inline, cached);
+        assert!(
+            inline["newlyDead"]
+                .as_array()
+                .expect("newlyDead")
+                .iter()
+                .any(|item| item["symbol"] == "a.ts#live"),
+            "the removed consumer must make live newly dead: {inline}"
+        );
+
+        // A cache eviction between analyze and delta must not fail when the
+        // host still has the snapshot, and a handle-only miss must fail closed.
+        let missing = serde_json::json!({
+            "cacheDir": cache.to_string_lossy(),
+            "key": format!("blake3:{}", "0".repeat(64)),
+        });
+        let mixed = dispatch(&shrike_protocol::Request::new(
+            "req_mixed",
+            "delta",
+            serde_json::json!({
+                "baseSnapshotKey": missing.clone(),
+                "baseSnapshot": base.snapshot,
+                "headSnapshotKey": {
+                    "cacheDir": cache.to_string_lossy(),
+                    "key": head_key,
+                },
+                "baseRef": "base",
+                "baseCommit": "base",
+                "headCommit": "head",
+                "dirty": false,
+            }),
+        ))
+        .expect("inline fallback delta");
+        let DispatchResult::Json(mixed) = mixed else {
+            panic!("fallback delta returned a non-JSON result");
+        };
+        assert_eq!(inline, mixed);
+
+        let missing_only = dispatch(&shrike_protocol::Request::new(
+            "req_missing",
+            "delta",
+            serde_json::json!({
+                "baseSnapshotKey": missing,
+                "headSnapshotKey": {
+                    "cacheDir": cache.to_string_lossy(),
+                    "key": head_key,
+                },
+                "baseCommit": "base",
+                "headCommit": "head",
+            }),
+        ));
+        assert!(matches!(
+            missing_only,
+            Err(shrike_core::ShrikeError::Snapshot(_))
+        ));
     }
 }
