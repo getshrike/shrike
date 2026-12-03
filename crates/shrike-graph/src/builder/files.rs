@@ -650,7 +650,17 @@ impl<'a> Builder<'a> {
     /// specifiers are included even when type-only because Next.js flags the
     /// exported name; local `interface` and `type` declarations are erased and
     /// are not reported.
+    pub(super) fn project_uses_next(&self) -> bool {
+        self.package_declares_any("", &["next"]) == Some(true)
+            || self.resolver.packages().iter().any(|package| {
+                self.package_declares_any(&package.directory, &["next"]) == Some(true)
+            })
+    }
+
     pub(super) fn detect_invalid_client_exports(&mut self) {
+        if !self.project_uses_next() {
+            return;
+        }
         let summaries = self.summaries.clone();
         let page_extensions = self.configured_page_extensions();
         for summary in summaries.iter() {
@@ -1094,6 +1104,9 @@ impl<'a> Builder<'a> {
     /// named `instant` or a re-exported `runtime` is not reported. Only the
     /// definite value forms Next.js extracts are considered.
     pub(super) fn detect_next_segment_config_conflicts(&mut self) {
+        if !self.project_uses_next() {
+            return;
+        }
         let summaries = self.summaries.clone();
         let page_extensions = self.configured_page_extensions();
         for summary in summaries.iter() {
@@ -1277,6 +1290,9 @@ impl<'a> Builder<'a> {
     /// checks, as they do in Next.js. Runtime config is still validated there,
     /// except that API routes accept `edge`.
     pub(super) fn detect_next_pages_router_exports(&mut self) {
+        if !self.project_uses_next() {
+            return;
+        }
         let summaries = self.summaries.clone();
         let page_extensions = self.configured_page_extensions();
         for summary in summaries.iter() {
@@ -1440,6 +1456,9 @@ impl<'a> Builder<'a> {
     /// segments are excluded. This mirrors fallow 3.45.0's `route_tree`
     /// primitive while keeping Shrike's per-package Next gate.
     pub(super) fn detect_next_route_conflicts(&mut self) {
+        if !self.project_uses_next() {
+            return;
+        }
         let summaries = self.summaries.clone();
         let page_extensions = self.configured_page_extensions();
         let mut collisions: BTreeMap<(String, String, String), Vec<String>> = BTreeMap::new();
@@ -1557,6 +1576,9 @@ impl<'a> Builder<'a> {
     /// `dynamic_segment_name_conflict`; the catch-all and specificity failures
     /// use `pages_router_route_conflict`.
     pub(super) fn detect_next_pages_router_route_conflicts(&mut self) {
+        if !self.project_uses_next() {
+            return;
+        }
         let summaries = self.summaries.clone();
         let page_extensions = self.configured_page_extensions();
         let mut nodes: BTreeMap<(String, &'static str, String), PagesRouteNode> = BTreeMap::new();
@@ -1907,6 +1929,13 @@ impl<'a> Builder<'a> {
                 }
             }
             for local_export in &summary.local_exports {
+                if export_map.contains_key(&local_export.exported) {
+                    self.diagnostics.push(duplicate_export(
+                        &summary.path,
+                        &local_export.exported,
+                        local_export.span,
+                    ));
+                }
                 let key = self.add_alias_symbol(
                     summary,
                     &local_export.exported,
@@ -1926,6 +1955,13 @@ impl<'a> Builder<'a> {
                 }
             }
             for re_export in &summary.re_exports {
+                if export_map.contains_key(&re_export.exported) {
+                    self.diagnostics.push(duplicate_export(
+                        &summary.path,
+                        &re_export.exported,
+                        re_export.span,
+                    ));
+                }
                 let key = self.add_alias_symbol(
                     summary,
                     &re_export.exported,
@@ -1936,6 +1972,13 @@ impl<'a> Builder<'a> {
             }
             for export_all in &summary.export_alls {
                 if let Some(exported) = &export_all.exported {
+                    if export_map.contains_key(exported) {
+                        self.diagnostics.push(duplicate_export(
+                            &summary.path,
+                            exported,
+                            export_all.span,
+                        ));
+                    }
                     let key = self.add_alias_symbol(
                         summary,
                         exported,
@@ -1962,5 +2005,100 @@ impl<'a> Builder<'a> {
         type_only: bool,
     ) -> String {
         self.add_symbol(summary, name, "re-export", span, true, type_only)
+    }
+}
+
+/// Report a named export that is bound twice in one module.
+///
+/// Declarations are deliberately not compared: TypeScript overload signatures
+/// repeat the same declaration name legally. A duplicate alias, re-export, or
+/// declaration-plus-alias is an error in TypeScript and a finding in Knip, and
+/// the alias insert is where the graph would otherwise overwrite silently.
+fn duplicate_export(path: &str, name: &str, span: Span) -> Diagnostic {
+    Diagnostic::warning(
+        shrike_core::DiagnosticCategory::Types,
+        false,
+        "duplicate_export",
+        format!("module exports `{name}` more than once; the later export hides the earlier one"),
+    )
+    .in_file(path)
+    .at(span)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use shrike_core::EngineConfig;
+    use tempfile::tempdir;
+
+    use crate::discovery::analyze_paths;
+    use crate::types::GraphSnapshot;
+
+    fn snapshot(files: &[(&str, &str)]) -> GraphSnapshot {
+        let directory = tempdir().expect("tempdir");
+        for (path, content) in files {
+            let full = directory.path().join(path);
+            if let Some(parent) = full.parent() {
+                fs::create_dir_all(parent).expect("create parents");
+            }
+            fs::write(full, content).expect("write fixture");
+        }
+        let paths: Vec<String> = files.iter().map(|(path, _)| (*path).to_string()).collect();
+        analyze_paths(directory.path(), &EngineConfig::default(), &paths)
+    }
+
+    fn duplicates(snapshot: &GraphSnapshot) -> Vec<&shrike_core::Diagnostic> {
+        snapshot
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "duplicate_export")
+            .collect()
+    }
+
+    fn package() -> &'static str {
+        r#"{"name":"probe","private":true,"main":"src/index.ts"}"#
+    }
+
+    #[test]
+    fn reports_a_duplicate_reexport_but_not_overloads_or_export_star() {
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            ("src/a.ts", "export const value = 1;\n"),
+            ("src/b.ts", "export const value = 2;\n"),
+            (
+                "src/index.ts",
+                "export { value } from \"./a\";\nexport { value } from \"./b\";\n",
+            ),
+            (
+                "src/overload.ts",
+                "export function parse(value: string): string;\nexport function parse(value: number): number;\nexport function parse(value: string | number) { return value; }\n",
+            ),
+            (
+                "src/star.ts",
+                "export * from \"./a\";\nexport * from \"./b\";\n",
+            ),
+        ]);
+        let findings = duplicates(&snapshot);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("`value`"));
+        assert_eq!(findings[0].file.as_deref(), Some("src/index.ts"));
+        assert_eq!(findings[0].span.map(|span| span.line), Some(2));
+        assert!(!findings[0].actionable);
+    }
+
+    #[test]
+    fn reports_a_declaration_shadowed_by_a_local_export_alias() {
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            (
+                "src/index.ts",
+                "export const value = 1;\nexport { value as value };\n",
+            ),
+        ]);
+        let findings = duplicates(&snapshot);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("`value`"));
+        assert_eq!(findings[0].span.map(|span| span.line), Some(2));
     }
 }
