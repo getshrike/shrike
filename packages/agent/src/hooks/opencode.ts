@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  HookConfigError, OPENCODE_PLUGIN_MARKER, type InstallResult, isRecord, readJsonObject,
+  HookConfigError, OPENCODE_PLUGIN_MARKER, type InstallResult, readJsonObject,
   writeFileAtomic, writeJsonIfChanged,
 } from "./common.ts";
 
