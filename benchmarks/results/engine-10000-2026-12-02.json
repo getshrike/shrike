@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "1.0",
+  "engine": "/home/mark/code/projects/shrike/target/release/shrike-engine",
+  "seed": 42,
+  "requestedFiles": 10000,
+  "sourceFiles": 10398,
+  "runs": 5,
+  "warmups": 3,
+  "coldMs": 3857,
+  "coldRssMb": 217,
+  "warm": {
+    "n": 5,
+    "min": 0.7459594610000003,
+    "median": 0.7902819369999997,
+    "p95": 0.8065093789999992,
+    "max": 0.8065093789999992,
+    "mean": 0.7794743761999998,
+    "stdev": 0.028676972006840735,
+    "medianCI": [
+      0.7459594610000003,
+      0.8065093789999992
+    ]
+  },
+  "delta": {
+    "n": 5,
+    "min": 9.346168944999997,
+    "median": 10.323113443000002,
+    "p95": 12.591617970000003,
+    "max": 12.591617970000003,
+    "mean": 10.6414246652,
+    "stdev": 1.328647195973764,
+    "medianCI": [
+      9.346168944999997,
+      12.591617970000003
+    ],
+    "hit": true,
+    "expected": "apps/web/components/Dashboard.tsx#Dashboard"
+  },
+  "determinism": true,
+  "truth": {
+    "precision": 0.9999161987765022,
+    "recall": 1,
+    "f1": 0.9999580976325163,
+    "tp": 11932,
+    "fp": 1,
+    "fn": 0,
+    "casePass": "15/16"
+  }
+}

@@ -58,10 +58,6 @@ function commitBase(directory) {
   git(directory, ["commit", "-q", "-m", "base"]);
 }
 
-function manifest(directory) {
-  return JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
-}
-
 const directory = mkdtempSync(join(tmpdir(), "shrike-move-deps-"));
 const fakeBin = mkdtempSync(join(tmpdir(), "shrike-move-deps-bin-"));
 const npmLog = join(fakeBin, "npm-args.txt");

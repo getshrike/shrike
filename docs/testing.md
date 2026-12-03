@@ -108,50 +108,39 @@ runs twice with `RAYON_NUM_THREADS=1` and `=4` in fresh caches and must match
 byte for byte. Do not introduce timestamps, random IDs, iteration order over
 hash maps, or absolute host paths into artifacts.
 
-## Performance
+## Performance and accuracy
 
-The benchmark harness generates deterministic synthetic repositories:
+The benchmark suite was rebuilt around independent ground truth. Details and
+research basis are in [`benchmarks/METHODOLOGY.md`](../benchmarks/METHODOLOGY.md);
+the protocol in one page is [`benchmarks/README.md`](../benchmarks/README.md).
 
 ```bash
 cargo build --release -p shrike-engine
-pnpm run bench
-node benchmarks/harness.mjs --files 10000 --runs 7
-node benchmarks/harness.mjs --files 200 --analysis dupes --runs 5 --warmups 3
+pnpm run build:cli
+pnpm bench                                  # paired accuracy + speed, all tools
+pnpm bench:report                           # JSON -> markdown
+pnpm bench:verify                           # determinism + scoring gate
+node benchmarks/engine.mjs --files 10000 --runs 7
 ```
 
-`generate.mjs` writes a TypeScript monorepo with workspace packages,
-conditional `exports`, package `#internal` imports, `tsconfig`
-`extends`/`references`, barrel chains, classes, generics, and shadowed locals.
-It also writes `truth.json`, and the harness scores precision and recall
-against it: anything planted dead that is missed, anything live that is
-reported or never discovered, any trap, or a missed delta edit fails the run.
+`benchmarks/lib/generate.mjs` writes a deterministic TypeScript monorepo and an
+independent `truth.json`: planted dead symbols/files, live symbols reached from
+declared entries, and a planted one-file delta. It also writes a zero-control
+corpus with no dead items. `benchmarks/run.mjs` runs Shrike, Fallow, Knip,
+ts-prune, ts-unused-exports, and depcheck over the same inputs, rotates tool
+order in every paired round, separates cold from warm cache lanes, validates
+exit codes and parseable output, and reports precision/recall/F1 alongside
+median, p95, peak RSS, and bootstrap intervals. Narrow tools are reported as
+context, not as full-scan wins.
 
-`--analysis dupes|health|arch|flags|style|security` measures one opt-in
-analysis on the same generated repository after the snapshot cache is warm.
-The default report also includes the warm 1-file edit and the three-step
-`delta --base` pipeline (base commit from the Git object database, edited
-working tree, diff). The 2026-12-01 run is in
-[`../benchmarks/generated-2026-12-01.md`](../benchmarks/generated-2026-12-01.md).
-
+`benchmarks/engine.mjs` measures the raw engine on the same corpus: cold/warm
+`analyze`, byte-identical snapshots, truth recall, and the planted delta.
 Budgets: 1,000 files ≤ 1.5 s cold / ≤ 400 ms warm; 10,000 files ≤ 6 s cold /
-≤ 600 MB peak RSS; a 1,000-file warm delta ≤ 1 s. Benchmarks are
-environment-specific — report the machine and commit with any measurement, and
+≤ 600 MB peak RSS; a 1,000-file warm delta ≤ 1 s. Absolute times are
+machine-specific — report the machine and commit with any measurement, and
 never treat a local number as a CI gate.
 
-The cleanup deletion benchmark is separate from the default-path harness. It
-scores deletion coverage, false-positive rate, regression rate, and runtime on
-real and fixture repositories:
-
-```bash
-node benchmarks/cleanup/run.mjs --list
-node benchmarks/cleanup/run.mjs --tasks fixture-app --tools shrike
-node benchmarks/cleanup/run.mjs --tasks all --tools shrike,knip,fallow,jscpd
-node benchmarks/cleanup/run.mjs --tasks fixture-app --tools shrike --apply
-node scripts/check-cleanup-benchmark.mjs
-```
-
-Real-repository tasks resolve checkouts under `$SHRIKE_BENCH_WORK` (default
-`/tmp/opencode/bench-v2`) and skip when a checkout or tool is absent. The gate
-runs the scoring unit tests and the committed fixture tasks; applied runs are
-manual because they need package-manager access and generated framework types.
-See `benchmarks/cleanup/README.md` for the task format and metric definitions.
+`pnpm bench:verify` checks generator determinism, label invariants, scoring on
+hand-computed examples, and result shape. It runs in `node scripts/check.mjs`.
+Committed observations, including machine metadata and tool versions, live in
+`benchmarks/results/`.

@@ -1,5 +1,4 @@
 import type {
-  Baseline,
   BaselineStatus,
   BatchOutcome,
   CheckClassification,
@@ -53,27 +52,6 @@ export function classifyCheck(
     return sameSignature ? "known-failure" : "new-failure";
   }
   return "fail";
-}
-
-/** Compare a set of after-results to a stored baseline. */
-export function compareToBaseline(
-  baseline: Baseline,
-  after: CheckResult[],
-): ComparedCheck[] {
-  const byName = new Map<string, CheckResult>();
-  for (const check of baseline.checks) {
-    byName.set(check.name, check);
-  }
-
-  return after.map((result) => {
-    const baselineResult = byName.get(result.name);
-    return {
-      ...result,
-      baselineStatus: baselineResult?.status ?? "missing",
-      baselineSignature: baselineResult?.signature ?? null,
-      classification: classifyCheck(result, baselineResult),
-    };
-  });
 }
 
 /** True when a classification must block a deletion. */
@@ -140,15 +118,4 @@ export function batchOutcome(
   return "verified";
 }
 
-/** Human-readable one-line summary of a check set. */
-export function summarizeChecks(checks: ComparedCheck[]): string {
-  if (checks.length === 0) return "no checks";
-  return checks
-    .map((check) => `${check.name}:${check.classification}`)
-    .join(" ");
-}
 
-/** Baseline failures are non-blocking only when their signature is stable. */
-export function unstableBaseline(baseline: Baseline): CheckResult[] {
-  return baseline.checks.filter((check) => check.flaky);
-}

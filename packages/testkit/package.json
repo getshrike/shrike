@@ -3,7 +3,7 @@
   "version": "1.4.0",
   "private": true,
   "type": "module",
-  "description": "Engine protocol harness and fixture loaders for Shrike tests.",
+  "description": "Engine protocol harness for Shrike tests.",
   "exports": {
     ".": "./src/index.ts"
   },

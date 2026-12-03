@@ -2,9 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import {
-  canonicalize, isRecord, stableStringify as stable,
-} from "@shrike/receipts";
+import { isRecord, stableStringify as stable } from "@shrike/receipts";
 export { isRecord };
 
 export type HookTarget = "claude" | "cursor" | "opencode";

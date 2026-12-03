@@ -6,7 +6,7 @@
  * case trees and appends the manifest entries once. It is idempotent, so the
  * cases can be reviewed and edited like any other fixture.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const root = resolve(new URL("..", import.meta.url).pathname);

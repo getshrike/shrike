@@ -24,7 +24,6 @@ function compareText(left: string, right: string): number {
 }
 
 export const SIMILAR_MODEL = "shrike-structural-v2";
-export const SIMILAR_MODEL_VERSION = "2";
 export const DEFAULT_THRESHOLD = 0.85;
 export const DEFAULT_MAX_CANDIDATES = 200;
 
