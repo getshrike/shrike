@@ -11,16 +11,18 @@ use std::collections::BTreeMap;
 
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, ArrowFunctionExpression, AssignmentExpression,
-    AssignmentTarget, BindingIdentifier, BindingPattern, BindingPatternKind, CallExpression,
-    ChainElement, Class, Expression, Function, IdentifierReference, JSXAttribute, JSXAttributeName,
-    JSXAttributeValue, MemberExpression, NewExpression, ObjectPropertyKind, PropertyKey,
-    UnaryOperator, VariableDeclaration,
+    AssignmentTarget, BindingPattern, BindingPatternKind, CallExpression, ChainElement, Class,
+    Expression, Function, IdentifierReference, JSXAttribute, JSXAttributeName, JSXAttributeValue,
+    NewExpression, ObjectPropertyKind, PropertyKey, UnaryOperator, VariableDeclaration,
 };
 use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk;
-use oxc_semantic::{ScopeFlags, Scoping, SymbolId};
+use oxc_semantic::{ScopeFlags, Scoping};
 use oxc_span::Span as OxcSpan;
-use shrike_core::LineIndex;
+use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, LineIndex};
+use shrike_syntax::{
+    VarKey, binding_key, member_path, path_segments, reference_key, static_string,
+};
 
 use crate::types::{
     SecurityBlindSpot, SecurityCandidate, SecurityDiagnostic, SecurityInput, SecurityReport,
@@ -73,13 +75,6 @@ struct Taint {
     sanitized: bool,
 }
 
-/// Symbol identity when semantic analysis resolved it, otherwise the name.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum VarKey {
-    Symbol(SymbolId),
-    Name(String),
-}
-
 struct Seed {
     targets: Vec<VarKey>,
     source: Option<String>,
@@ -100,68 +95,6 @@ fn source_for_path(path: &[String]) -> Option<String> {
             None
         }
     })
-}
-
-fn path_segments(expression: &Expression<'_>) -> Option<Vec<String>> {
-    match expression {
-        Expression::Identifier(identifier) => Some(vec![identifier.name.to_string()]),
-        Expression::MetaProperty(meta) => Some(vec![
-            meta.meta.name.to_string(),
-            meta.property.name.to_string(),
-        ]),
-        Expression::ChainExpression(chain) => chain_path(&chain.expression),
-        Expression::ParenthesizedExpression(paren) => path_segments(&paren.expression),
-        Expression::TSAsExpression(cast) => path_segments(&cast.expression),
-        Expression::TSSatisfiesExpression(cast) => path_segments(&cast.expression),
-        Expression::TSTypeAssertion(cast) => path_segments(&cast.expression),
-        Expression::TSNonNullExpression(cast) => path_segments(&cast.expression),
-        Expression::TSInstantiationExpression(instantiation) => {
-            path_segments(&instantiation.expression)
-        }
-        _ => member_path(expression.as_member_expression()?),
-    }
-}
-
-fn chain_path(element: &ChainElement<'_>) -> Option<Vec<String>> {
-    match element {
-        ChainElement::CallExpression(call) => path_segments(&call.callee),
-        ChainElement::TSNonNullExpression(expression) => path_segments(&expression.expression),
-        _ => member_path(element.member_expression()?),
-    }
-}
-
-fn member_path(member: &MemberExpression<'_>) -> Option<Vec<String>> {
-    match member {
-        MemberExpression::StaticMemberExpression(member) => {
-            let mut path = path_segments(&member.object)?;
-            path.push(member.property.name.to_string());
-            Some(path)
-        }
-        MemberExpression::ComputedMemberExpression(member) => {
-            let mut path = path_segments(&member.object)?;
-            if let Some(key) = static_string(&member.expression) {
-                path.push(key);
-            }
-            Some(path)
-        }
-        MemberExpression::PrivateFieldExpression(member) => {
-            let mut path = path_segments(&member.object)?;
-            path.push(format!("#{}", member.field.name));
-            Some(path)
-        }
-    }
-}
-
-fn static_string(expression: &Expression<'_>) -> Option<String> {
-    match expression {
-        Expression::StringLiteral(literal) => Some(literal.value.to_string()),
-        Expression::TemplateLiteral(template) if template.expressions.is_empty() => template
-            .quasis
-            .first()
-            .map(|quasi| quasi.value.raw.to_string()),
-        Expression::ParenthesizedExpression(paren) => static_string(&paren.expression),
-        _ => None,
-    }
 }
 
 fn argument_expression<'a, 'b>(argument: &'b Argument<'a>) -> Option<&'b Expression<'a>> {
@@ -392,21 +325,6 @@ fn collect_binding_keys(kind: &BindingPatternKind<'_>, keys: &mut Vec<VarKey>) {
             collect_binding_keys(&pattern.left.kind, keys);
         }
     }
-}
-
-fn binding_key(identifier: &BindingIdentifier<'_>) -> VarKey {
-    identifier
-        .symbol_id
-        .get()
-        .map_or_else(|| VarKey::Name(identifier.name.to_string()), VarKey::Symbol)
-}
-
-fn reference_key(reference: &IdentifierReference<'_>, scoping: &Scoping) -> VarKey {
-    let symbol = reference
-        .reference_id
-        .get()
-        .and_then(|id| scoping.get_reference(id).symbol_id());
-    symbol.map_or_else(|| VarKey::Name(reference.name.to_string()), VarKey::Symbol)
 }
 
 fn push_key(keys: &mut Vec<VarKey>, key: VarKey) {
@@ -802,7 +720,7 @@ pub fn analyze(inputs: &[SecurityInput], graph_hash: &str) -> SecurityReport {
         .filter(|candidate| candidate.sanitized)
         .count();
     SecurityReport {
-        schema_version: "1.0".to_string(),
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
         graph_hash: graph_hash.to_string(),
         summary: SecuritySummary {
             candidates: u32::try_from(candidates.len()).unwrap_or(0),

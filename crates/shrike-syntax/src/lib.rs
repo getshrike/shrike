@@ -6,9 +6,13 @@
 //! reference facts survive. No source text is retained beyond names and spans.
 
 mod parse;
+mod path_refs;
 mod summary;
 
-pub use parse::{parse_file, parse_source, with_semantic};
+pub use parse::{parse_source, with_semantic};
+pub use path_refs::{
+    VarKey, binding_key, member_path, path_segments, reference_key, static_string,
+};
 pub use summary::{
     BindingKind, ClassBindingRecord, ClassMemberKind, ClassMemberRecord, ClassRecord,
     ComponentContractProp, ComponentContractRecord, ComponentPropRecord, DeadBranchRecord,
