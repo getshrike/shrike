@@ -9,3 +9,9 @@ export const RECEIPT = "npx getshrike receipt 1";
 export const VERIFY = "npx getshrike verify --plan 9f2c";
 export const WHY = "npx getshrike why src/lib/currency.ts#formatInvoice";
 export const EVIDENCE = "npx getshrike evidence --build .next";
+
+/** Package manager install commands shown by the install widget. */
+export const INSTALL_NPM = "npm install -D getshrike";
+export const INSTALL_PNPM = "pnpm add -D getshrike";
+export const INSTALL_BUN = "bun add -d getshrike";
+export const INSTALL_YARN = "yarn add -D getshrike";

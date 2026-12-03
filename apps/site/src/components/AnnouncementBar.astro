@@ -1,8 +1,9 @@
 ---
 import { version } from "../../../../package.json";
 import ExternalArrow from "./ExternalArrow.astro";
+import { GITHUB_URL } from "../consts";
 
-const href = `https://github.com/getshrike/shrike/releases/tag/v${version}`;
+const href = `${GITHUB_URL}/releases/tag/v${version}`;
 const announcement = `Shrike ${version} is out`;
 ---
 
@@ -12,7 +13,7 @@ const announcement = `Shrike ${version} is out`;
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      class="group block w-full"
+      class="group block w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
     >
       <div
         class="flex cursor-pointer items-center justify-center py-2 text-sm font-medium"

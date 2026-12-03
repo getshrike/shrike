@@ -92,7 +92,7 @@ src/
   content.config.ts        build-time changelog content collection
   layouts/BaseLayout.astro document shell, fonts, metadata
   components/              announcement bar, header, hero, agent setup, features, CTA, footer
-  scripts/                 terminal playback, shared mechanics, scripted commands
+  scripts/                 component behavior, terminal playback, shared mechanics
   consts.ts                site origin and tagline
   assets/illustrations/    SVG illustration assets
   assets/images/           terminal and CTA backdrops
@@ -106,15 +106,19 @@ public/
 
 ## Conventions
 
-- `src/consts.ts` owns the site origin and tagline; import them rather than
-  spelling either out again.
+- `src/consts.ts` owns the site origin, tagline, docs URL, GitHub URL, and agent
+  setup skill URL; import them rather than spelling them out again.
 - Component frontmatter declares `interface Props` and destructures
-  `Astro.props`. Shared components take a `variant` prop; changing them changes
-  every instance, so keep scripted content in `src/scripts/`.
+  `Astro.props` when the component takes props. Shared components take a
+  `variant` prop; changing them changes every instance.
+- Behavior lives in `src/scripts/`. Each component has one short `<script>` that
+  imports and calls an `init` function, so components with no props only hold
+  markup and styles.
 - Terminal playback lives in `src/scripts/hero-terminal.ts` and
   `src/scripts/feature-scroll.ts`, with shared mechanics in
   `terminal-shared.ts` and commands in `terminal-commands.ts`. Refactors must
-  preserve the schedule exactly.
+  preserve the schedule exactly. Install commands and the copy feedback delay
+  are shared there too.
 - Generated output is never hand-edited; regenerate with the build. The version
   in the announcement bar and structured data is imported from the root
   [`package.json`](../../package.json).
@@ -131,7 +135,8 @@ The full rule list is in [`AGENTS.md`](AGENTS.md).
   intersection, and falls back to a static report under `prefers-reduced-motion`.
 - The three "How it works" tiles use WebGL2 fluid simulations to stir silver
   gradient textures; they initialise one per frame, pause off-screen, and keep a
-  CSS gradient fallback. Source: `src/components/HowItWorksOrb.astro`.
+  CSS gradient fallback. Markup in `src/components/HowItWorksOrb.astro`, engine
+  in `src/scripts/how-orb/`.
 - The sticky header swaps its palette and logo when a section declaring
   `data-header-surface="dark"` reaches its bottom edge; the feature rail follows
   the visible section's theme.

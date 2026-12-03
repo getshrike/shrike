@@ -34,8 +34,7 @@ TypeScript host. The engine and host only exchange JSON through
 
 ## Data model
 
-`shrike-core` defines `u32` handle types (`FileId`, `SymbolId`, `ModuleId`, ...),
-but the graph works with **stable string keys** — `file#name` for symbols and
+The graph works with **stable string keys** — `file#name` for symbols and
 normalized paths for files — so snapshots remain comparable across processes.
 No pointer addresses, hash-map iteration order, or timestamps enter a key.
 
@@ -77,6 +76,13 @@ from removing the whole statement. A parse failure is a diagnostic; **unparsed
 files never yield candidates**. Generated files and public API surfaces are
 recorded and excluded by policy.
 
+A module that binds the same exported name twice through aliases, re-exports,
+or a declaration shadowed by an alias gets a `duplicate_export` diagnostic.
+Declaration overloads are exempt: repeating a function signature is legal
+TypeScript, so the check runs only where an alias would overwrite an existing
+export binding. `export *` collisions are left to the resolver instead of
+being guessed from source order.
+
 Framework components are not opaque: the leading Astro frontmatter and every
 `<script>` block in a `.vue`, `.svelte`, or `.astro` file are parsed in place,
 so their imports and declarations keep the real component byte offsets while
@@ -90,7 +96,9 @@ project references, tsconfig `paths`/`baseUrl`, workspace packages and
 symlinks, `package.json` `exports`/`imports` including wildcard and nested
 conditional targets, TypeScript extension aliases (`.js` to `.ts`, `.jsx` to
 `.tsx`, `.mjs` to `.mts`, `.cjs` to `.cts`), barrel chains, and platform
-variants (for example Metro's `ios`/`android`/`native` order). A target outside
+variants (for example Metro's `ios`/`android`/`native` order). The repository
+walk collects source files, `tsconfig*.json`, and `package.json` manifests in
+one pass, so the resolver does not traverse the tree again. A target outside
 the analyzed set stays external or unresolved instead of entering the graph,
 and unresolved specifiers are recorded, never silently dropped.
 
@@ -180,13 +188,36 @@ that lacks the objects materializes a temporary worktree, prints that fallback
 on stderr, and continues; base suppression comments and guard comparisons read
 the same commit tree through the `sources` command.
 
-For a `scan`, the engine writes the already-serialized snapshot bytes verbatim
-and adds a compact `dependencyInput` projection with a declared
+For a `scan`, the engine writes a lean projection by default: the snapshot
+keeps hashes, candidates, unused files, internal-only exports, diagnostics, and
+the candidate symbols and files needed to render evidence. Edges, witnesses,
+proofs, SCCs, the live set, and non-candidate symbols are omitted unless the
+host requests `includeGraph` (`--with-graph`, or `--cleanup`). The engine also
+adds a compact `dependencyInput` projection with a declared
 `dependencyInputBytes` field (a fixed-width hex byte length). The host reads
 that field from a bounded response suffix and splices the snapshot without
 decoding or re-encoding it; a response without the field falls back to a full
-decode. Both shapes are declared in `schemas/protocol.schema.json`. The delta
-is then:
+decode. Both shapes are declared in `schemas/protocol.schema.json`.
+
+An `analyze` response also carries a `snapshotKey` when the engine persisted or
+read the whole binary snapshot. The host passes `{ cacheDir, key }` handles for
+base and head to `delta`, so two repository-sized snapshots stay in the cache
+instead of being serialized into the request. Each side is chosen
+independently: when build evidence augments the head snapshot in memory, the
+head travels inline while the base keeps its handle. The engine reloads both
+handles in parallel, verifies the cache header and schema version, and falls
+back to the inline snapshots the host still holds if a cache file disappears
+between `analyze` and `delta`. The handle path changes transport only: a
+regression test asserts its report is byte-identical to the inline path.
+
+Dependency evidence is filesystem-only, so the host starts its bounded
+dependency walk when it sends the scan request and reuses the cached directory
+listings and per-path config/development flags when the response arrives. That
+walk overlaps engine analysis instead of extending the post-response critical
+path. The published launcher also enables Node's on-disk compile cache before
+loading the bundle, so repeat CLI starts skip recompiling it; a missing or
+read-only cache directory only falls back to normal compilation. The delta is
+then:
 
 ```text
 assert comparable(base, head)
@@ -421,15 +452,25 @@ walk, so the host does not repeat the directory traversal. The LSP server holds
 one warm engine session and re-runs `scan` plus `cleanup` on debounced edits
 instead of spawning a new CLI process.
 
-Whole-snapshot entries are backed by a content-addressed per-file summary
-cache under `.shrike/cache/v<ANALYSIS_VERSION>/summaries/<xx>/<hash>.pc`.
-A summary key covers the analysis version, the summary wire layout, the source
-profile (extension), and the source content hash, but not the path: a rename
-or a second file with identical bytes can reuse the shard. The cached record
-stores an empty path and is relocated when it is loaded. When the whole
-snapshot misses, only files whose summary shard is absent are read and
-parsed; corrupt or mismatched shards are discarded and rewritten. The cache
-is always optional, so a read-only checkout still analyzes. Set
+Whole-snapshot entries are stored at
+`.shrike/cache/snapshots/<key>.bin`. The payload is a postcard-encoded mirror
+that always writes fields JSON may omit (`deadBranches`, `declaratorSpan`, and
+optional diagnostic spans); a skipped field would shift every following byte
+in a non-self-describing stream. One JSON header line records the cache format,
+snapshot schema version, and payload length, so `shrike cache verify` can
+detect truncation without a postcard decoder. Corrupt, truncated, or
+version-mismatched files are misses and are rebuilt from source.
+
+Whole-snapshot misses are backed by a packed per-file summary cache at
+`.shrike/cache/v<ANALYSIS_VERSION>/summaries.pack`. A summary key covers the
+analysis version, the summary wire layout, the source profile (extension), and
+the source content hash, but not the path: a rename or a second file with
+identical bytes can reuse the entry. The cached record stores an empty path and
+is relocated when it is loaded. The pack is read once per run; misses are
+parsed in parallel, merged into the pack, and written with one atomic rename.
+When the whole snapshot misses, only files whose summary entry is absent are
+read and parsed; corrupt or mismatched entries are discarded and rewritten.
+The cache is always optional, so a read-only checkout still analyzes. Set
 `SHRIKE_TIMING=1` to report `summary_hits` and `summary_misses` alongside the
 other phases.
 

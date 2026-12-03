@@ -7,8 +7,8 @@
 </h1>
 
 <p align="center">
-  <strong>Your agent writes dead code. Shrike deletes it — and proves the app still builds.</strong><br>
-  The cleanup layer for AI-built TypeScript apps.
+  <strong>Code intelligence for TypeScript and JavaScript. Shrike finds dead code, deletes it, and verifies your app still builds.</strong><br>
+  The cleanup layer for code written by AI agents.
 </p>
 
 <p align="center">
@@ -29,18 +29,18 @@
 
 ## Why Shrike
 
-AI agents add code much faster than they remove it. A deleted caller leaves its
-helper behind. A replaced data path leaves the old hook behind. A removed route
-leaves its components behind. Tests and lint stay green because the leftover
-code is unreachable, not wrong, and the next agent builds on top of it.
+AI agents add code faster than they remove it. A deleted caller leaves its
+helper behind, and a removed route leaves its components behind. Tests and lint
+stay green because the leftover code is unreachable rather than wrong, so the
+next agent builds on top of it.
 
-Shrike measures the **dead weight** — removable source lines divided by
-analyzed non-generated source lines — then removes what the engine proves is
-orphaned and runs your checks before and after.
+Shrike measures dead weight: removable source lines divided by analyzed
+non-generated source lines. It removes what the engine proves is orphaned, then
+runs your checks before and after.
 
 - **Whole-graph orphan delta.** Compares the merge-base graph with the PR head
-  graph, so it finds code that became dead anywhere in the repository —
-  including files the PR never touched.
+  graph, so it finds code that became dead anywhere in the repository, including
+  files the PR never touched.
 - **Verified deletion batches.** Applies each batch in a branch worktree, runs
   the project's own checks against a baseline, bisects failures, and reverts
   only the culprit.
@@ -61,7 +61,7 @@ Start read-only with the report:
 npx getshrike report
 ```
 
-It prints the deterministic plain report. To open the read-only interactive
+It prints a deterministic plain text report. To open the read-only interactive
 view, run `npx getshrike` with no arguments on an interactive TTY (both stdin
 and stdout, at least 40×10 columns, no CI or agent markers); in CI, a pipe, or
 an agent session it falls back to plain output. To make the commands local:
@@ -129,8 +129,8 @@ They never commit to the base branch. Add `--pr` to open a draft PR with `gh`.
 
 ## How it works
 
-Shrike builds two deterministic snapshots — one at the merge base, one at the PR
-head — and diffs their live sets:
+Shrike builds two deterministic snapshots, one at the merge base and one at the
+PR head, then diffs their live sets:
 
 ```text
 merge-base ─┐
@@ -243,10 +243,10 @@ file that merely looks like a route in an unrelated package stays analyzable.
   documented `pull-requests: write` permission. The action wraps the CLI:
   `mode: delta` is read-only, and `mode: prune` produces a verified cleanup PR
   and refuses fork PRs.
-- **MCP server.** `npx getshrike mcp serve` exposes four read-only tools —
-  `shrike_delta`, `shrike_plan`, `shrike_proof`, and `shrike_receipt` — over
-  stdio. Only `shrike_plan` writes plan artifacts under `.shrike/`; no tool
-  edits project source, runs checks, or reads `.env`.
+- **MCP server.** `npx getshrike mcp serve` exposes four read-only tools over
+  stdio: `shrike_delta`, `shrike_plan`, `shrike_proof`, and `shrike_receipt`.
+  Only `shrike_plan` writes plan artifacts under `.shrike/`; no tool edits
+  project source, runs checks, or reads `.env`.
 
 ## Performance
 
@@ -261,9 +261,10 @@ produces byte-identical output, regardless of thread count.
 | 10,000 files, warm | ≤ 2 s |
 | 10,000 files, peak RSS | ≤ 600 MB |
 
-The harness and reported runs are in [`benchmarks/`](benchmarks/README.md).
-Absolute times are machine-specific; every reported number includes the machine
-and commit.
+Accuracy against independently generated ground truth and paired cold/warm
+comparisons with Fallow, Knip, ts-prune, ts-unused-exports, and depcheck are in
+[`benchmarks/`](benchmarks/README.md). Absolute times are machine-specific;
+every reported number includes the machine, tool versions, and commit.
 
 ## Scope
 

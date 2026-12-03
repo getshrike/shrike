@@ -1,16 +1,18 @@
 ---
+import { DOCS_URL, GITHUB_URL } from "../consts";
+
 const links = [
   {
     label: "How It Works",
-    href: "https://github.com/getshrike/shrike#how-it-works",
+    href: `${GITHUB_URL}#how-it-works`,
   },
   {
     label: "Docs",
-    href: "https://docs.getshrike.dev",
+    href: DOCS_URL,
   },
   {
     label: "Benchmarks",
-    href: "https://github.com/getshrike/shrike#performance",
+    href: `${GITHUB_URL}#performance`,
   },
   {
     label: "Changelog",
@@ -20,7 +22,7 @@ const links = [
 
 const mobileLinks = [{ label: "Home", href: "/" }, ...links, { label: "Privacy", href: "/privacy" }];
 
-const github = "https://github.com/getshrike/shrike";
+const github = GITHUB_URL;
 const getStarted = "/#install";
 const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 ---
@@ -39,6 +41,7 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
         <img
           src="/brand/shrike-logo.svg"
           alt=""
+          aria-hidden="true"
           width="94"
           height="32"
           class="navbar-logo navbar-logo--ink h-8 w-auto origin-left"
@@ -46,6 +49,7 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
         <img
           src="/brand/shrike-logo-paper.svg"
           alt=""
+          aria-hidden="true"
           width="94"
           height="32"
           class="navbar-logo navbar-logo--paper h-8 w-auto origin-left"
@@ -61,7 +65,11 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
       >
         {
           links.map((link) => (
-            <a class="site-header-link" href={link.href}>
+            <a
+              class="site-header-link"
+              href={link.href}
+              {...(link.href.startsWith("http") ? external : {})}
+            >
               {link.label}
             </a>
           ))
@@ -195,87 +203,8 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 </div>
 
 <script>
-  const header = document.querySelector<HTMLElement>("[data-site-header]");
-
-  if (header) {
-    const surfaces = Array.from(
-      document.querySelectorAll<HTMLElement>("[data-header-surface]"),
-    );
-
-    const update = () => {
-      const probe = header.getBoundingClientRect().bottom;
-      let theme = "light";
-      for (const surface of surfaces) {
-        const rect = surface.getBoundingClientRect();
-        if (rect.top <= probe && rect.bottom > probe) {
-          theme =
-            surface.dataset.headerSurface === "dark" ? "dark" : "light";
-          break;
-        }
-      }
-      if (header.dataset.headerTheme !== theme) {
-        header.dataset.headerTheme = theme;
-      }
-    };
-
-    let ticking = false;
-    const requestUpdate = () => {
-      if (ticking) return;
-      ticking = true;
-      window.requestAnimationFrame(() => {
-        update();
-        ticking = false;
-      });
-    };
-
-    window.addEventListener("scroll", requestUpdate, { passive: true });
-    window.addEventListener("resize", requestUpdate);
-    update();
-  }
-</script>
-
-<script>
-  const toggle = document.querySelector<HTMLButtonElement>("[data-mobile-nav-toggle]");
-  const layer = document.querySelector<HTMLElement>("[data-mobile-nav]");
-  const backdrop = layer?.querySelector<HTMLElement>("[data-mobile-nav-backdrop]");
-  const links = layer?.querySelectorAll<HTMLAnchorElement>("[data-mobile-nav-link]");
-
-  if (toggle && layer) {
-    let closeTimer: number | undefined;
-    let previousOverflow = "";
-
-    const setOpen = (open: boolean) => {
-      window.clearTimeout(closeTimer);
-      const expanded = String(open);
-      toggle.setAttribute("aria-expanded", expanded);
-      toggle.setAttribute("aria-label", open ? "Close mobile menu" : "Open mobile menu");
-      layer.setAttribute("aria-hidden", String(!open));
-      layer.dataset.state = open ? "open" : "closing";
-
-      if (open) {
-        layer.classList.remove("hidden");
-        previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = "hidden";
-      } else {
-        document.body.style.overflow = previousOverflow;
-        closeTimer = window.setTimeout(() => {
-          layer.dataset.state = "closed";
-          layer.classList.add("hidden");
-        }, 220);
-      }
-    };
-
-    toggle.addEventListener("click", () => {
-      setOpen(toggle.getAttribute("aria-expanded") !== "true");
-    });
-    backdrop?.addEventListener("click", () => setOpen(false));
-    links?.forEach((link) => link.addEventListener("click", () => setOpen(false)));
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && toggle.getAttribute("aria-expanded") === "true") {
-        setOpen(false);
-      }
-    });
-  }
+  import { initSiteHeader } from "../scripts/site-header";
+  initSiteHeader();
 </script>
 
 <style>
