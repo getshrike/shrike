@@ -14,7 +14,8 @@ import { compareText } from "./report/format.ts";
 /** The producer declares category and actionable; the host does not infer them. */
 export type DiagnosticLike = Pick<
   Diagnostic,
-  "category" | "actionable" | "code" | "severity" | "message" | "file"
+  | "category" | "actionable" | "code" | "severity" | "message" | "file"
+  | "span" | "removalSpan"
 >;
 
 export interface DiagnosticGroup {
@@ -34,6 +35,66 @@ export interface DiagnosticSummary {
   bySeverity: { error: number; warning: number; info: number };
   byCode: Record<string, number>;
   groups: DiagnosticGroup[];
+}
+
+/** Member diagnostics the graph computes but does not turn into symbols. */
+const MEMBER_CODES = new Set([
+  "unused_class_member",
+  "unused_enum_member",
+  "unused_namespace_member",
+]);
+
+export interface MemberDiagnostic {
+  code: string;
+  file: string;
+  line: number;
+  name: string;
+  message: string;
+  /** An exact span makes the member removable by `clean --members`. */
+  removable: boolean;
+}
+
+/** The engine puts the member name in the final backticked segment. */
+export function memberName(message: string): string | null {
+  const matches = [...message.matchAll(/`([^`]+)`/g)];
+  return matches.at(-1)?.[1] ?? null;
+}
+
+/**
+ * Format member diagnostics for scan output.
+ *
+ * The graph already emits one diagnostic per unused class member, enum member,
+ * and namespace member. They are not symbols, so the scan candidate list never
+ * contains them; this projection gives the human and JSON views the same
+ * file, line, and name detail that `clean --members` uses.
+ */
+export function memberDiagnostics(items: DiagnosticLike[] = []): MemberDiagnostic[] {
+  const members: MemberDiagnostic[] = [];
+  for (const item of items) {
+    if (!MEMBER_CODES.has(item.code) || item.file === undefined) continue;
+    members.push({
+      code: item.code,
+      file: item.file,
+      line: item.span?.line ?? 0,
+      name: memberName(item.message) ?? "member",
+      message: item.message,
+      removable: item.removalSpan !== undefined,
+    });
+  }
+  return members.sort(
+    (left, right) =>
+      compareText(left.file, right.file)
+      || left.line - right.line
+      || compareText(left.name, right.name)
+      || compareText(left.code, right.code),
+  );
+}
+
+/** Parse diagnostics stop the analysis from proving reachability. */
+export function parseErrorCount(summary: DiagnosticSummary): number {
+  return summary.groups
+    .filter((group) => group.category === "parse")
+    .reduce((total, group) => total + group.count, 0);
 }
 
 /** Group diagnostics by cause, severity, and code. Deterministic order. */

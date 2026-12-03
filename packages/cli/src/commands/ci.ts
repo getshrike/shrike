@@ -36,7 +36,6 @@ function yamlScalar(value: string): string {
 }
 
 export function generateWorkflow(options: WorkflowOptions): string {
-  const mode = options.gate ? "gate" : "advisory";
   const permission = options.gate
     ? "  contents: read\n  pull-requests: write"
     : "  contents: read";
