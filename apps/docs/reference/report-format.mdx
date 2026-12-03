@@ -24,6 +24,8 @@ Shrike writes schema version `"1.1"`; the schema also accepts `"1.0"`. The top-l
 | `candidates` | array, optional | Unified cleanup candidates, added by `--cleanup` or `--with`. See [Analyses and candidates](/guides/analyses#cleanup-candidates). |
 | `evidenceSummary`, `gaps`, `actions` | arrays, optional | Counts of evidence kinds, the evidence gaps, and counts of cleanup actions across candidates. |
 | `baseline` | object, optional | `{ path, hidden }` when a baseline was applied; `hidden` counts the candidates it hid. |
+| `baselineGrowth` | object, optional | `{ growth, reason, current, baseline }` when a baseline was applied. `reason` is `summary` (compared against the baseline's recorded totals) or `new-candidates` (the baseline has no totals, so `baseline` is `null`). `current` and `baseline` hold `candidates`, `removableFiles`, `removableSymbols`, `removableLines`, and `deadWeightBasisPoints`. |
+| `workspace` | array, optional | Repository-relative directories of the packages selected with `--workspace`. Absent when the selection includes the repository root package. |
 | `suppressions` | object, optional | `{ total, matched, stale, missingReason }` suppression comment counts. |
 
 `base.ref` is the ref you passed when it is known, otherwise `null`; `base.commit` and `head.commit` are full commit IDs. `graphHash` is present when the engine returned one. Paths are repository-relative POSIX strings. Symbol keys are `path#Name`.

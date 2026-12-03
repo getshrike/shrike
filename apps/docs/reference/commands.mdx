@@ -12,8 +12,8 @@ The `getshrike` binary is equivalent to `shrike`. The examples use `shrike` afte
 | Command | Syntax | Purpose | Mutates | `--json` |
 | --- | --- | --- | --- | --- |
 | `init` | `shrike init [--force]` | Create `shrike.config.ts` and ignore `.shrike/` | Config and `.gitignore` | Yes |
-| `report` | `shrike report [--base <ref>] [--cleanup] [--with <analysis>] [--build <path>] [--baseline <file>] [--format sarif\|codeclimate\|gitlab\|github] [--verbose] [--quiet] [--width <n>] [--no-tui] [--allow-dirty]` | Dead-weight report (always plain; run `shrike` with no command for the TUI). `--cleanup` adds unified cleanup candidates; `--format` prints machine-readable findings for CI and code scanning | Cache only; branch scope reads base Git objects | Yes |
-| `scan` | `shrike scan [--cleanup] [--watch]` | Current-state dead-code evidence and candidates; `--watch` re-runs after edits | Cache only | Yes |
+| `report` | `shrike report [--base <ref>] [--cleanup] [--with <analysis>] [--build <path>] [--baseline <file>] [--workspace <glob>]... [--fail-on-parse-error] [--fail-on-baseline-growth] [--format sarif\|codeclimate\|gitlab\|github] [--verbose] [--quiet] [--width <n>] [--no-tui] [--allow-dirty]` | Dead-weight report (always plain; run `shrike` with no command for the TUI). `--cleanup` adds unified cleanup candidates; `--format` prints machine-readable findings for CI and code scanning; `--workspace` scopes findings to matching packages | Cache only; branch scope reads base Git objects | Yes |
+| `scan` | `shrike scan [--cleanup] [--watch] [--workspace <glob>]... [--fail-on-parse-error]` | Current-state dead-code evidence and candidates, plus unused class, enum, and namespace members; `--watch` re-runs after edits | Cache only | Yes |
 | `deps` | `shrike deps` | Unused and unlisted dependency evidence | Cache only | Yes |
 | `delta` | `shrike delta --base <ref> [--fail-on newly-dead\|never]` | Whole-graph PR orphan delta | Cache only | Yes |
 | `plan` | `shrike plan --base <ref>` | Deletion batches, impact, blast radius; stores the plan | Cache and `.shrike/` plan artifacts | Yes |
@@ -50,6 +50,18 @@ The `getshrike` binary is equivalent to `shrike`. The examples use `shrike` afte
 | `version` | `shrike version` | Host version, protocol version, and engine name | No | Yes |
 
 `delta`, `plan`, `clean`, and `prune` accept `--base <ref>`. If omitted, Shrike tries `origin/main`, `main`, `origin/master`, then `master`. `clean --all` is the exception: it has no branch base and rejects `--base`. `clean --session` reads its base from `--base`, then `SHRIKE_SESSION_BASE`, then `.shrike/session-base`, and exits `2` when none is set.
+
+`report` and `scan` accept `--workspace <glob>`, repeatable, to scope a monorepo run to matching packages. A glob matches a package's `package.json` name or its repository-relative directory; `*` stays within one path segment and `**` crosses segments. The engine still analyzes the whole repository, so reachability across packages is unchanged. Only candidates, unused files, diagnostics, dependency findings, and protected items are filtered, and the report's dead-weight metric is recomputed over the selected packages. A pattern that matches no package exits `2`.
+
+```bash
+npx shrike report --workspace "packages/*"
+npx shrike scan --workspace @acme/web --json
+```
+
+Two opt-in gates turn otherwise informational results into exit `1`:
+
+- `--fail-on-parse-error` (`report` and `scan`): exit `1` when any file failed to parse, since an unparsed file stops Shrike from proving reachability.
+- `--fail-on-baseline-growth` (`report` only): exit `1` when dead code grew relative to the [baseline](/guides/analyses#baselines). It implies `--cleanup` and requires `--baseline <file>` or `suppressions.baseline`; without either it exits `2`.
 
 ## Aliases and related commands
 
