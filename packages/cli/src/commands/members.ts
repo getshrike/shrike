@@ -4,7 +4,7 @@ import {
   booleanFlag, hasFlag, rejectUnknownFlags, stringFlag, type ParsedArgs,
 } from "../args.ts";
 import { removeSpans, type SpanRemoval } from "../apply.ts";
-import { loadConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { loadConfig, type VerificationTier } from "../config.ts";
 import { projectCleanup } from "../cleanup.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { headCommit, isDirty } from "../git.ts";

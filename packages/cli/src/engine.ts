@@ -207,7 +207,8 @@ function unref(stream: unknown): void {
  */
 class EngineClient {
   private child: ChildProcessWithoutNullStreams | null = null;
-  private buffer = "";
+  private stdoutChunks: Buffer[] = [];
+  private stdoutBytes = 0;
   private stderr = "";
   private active: PendingRequest | null = null;
   private readonly queue: PendingRequest[] = [];
@@ -248,7 +249,8 @@ class EngineClient {
     }
     const child = this.child;
     this.child = null;
-    this.buffer = "";
+    this.stdoutChunks = [];
+    this.stdoutBytes = 0;
     child?.stdin.end();
     child?.kill("SIGTERM");
   }
@@ -291,11 +293,11 @@ class EngineClient {
       windowsHide: true,
     });
     this.child = child;
-    this.buffer = "";
+    this.stdoutChunks = [];
+    this.stdoutBytes = 0;
     this.stderr = "";
-    child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => this.onData(chunk));
+    child.stdout.on("data", (chunk: Buffer) => this.onData(chunk));
     child.stderr.on("data", (chunk: string) => {
       // Diagnostics are bounded: a noisy engine must not grow host memory.
       this.stderr = (this.stderr + chunk).slice(-16_384);
@@ -309,14 +311,34 @@ class EngineClient {
     unref(child.stderr);
   }
 
-  private onData(chunk: string): void {
-    this.buffer += chunk;
-    for (;;) {
-      const newline = this.buffer.indexOf("\n");
-      if (newline < 0) break;
-      const line = this.buffer.slice(0, newline).trim();
-      this.buffer = this.buffer.slice(newline + 1);
-      if (line.length === 0) continue;
+  private onData(chunk: Buffer): void {
+    let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(0x0a, offset);
+      if (newline < 0) {
+        const tail = offset === 0 ? chunk : chunk.subarray(offset);
+        this.stdoutChunks.push(tail);
+        this.stdoutBytes += tail.length;
+        break;
+      }
+      const slice = chunk.subarray(offset, newline);
+      offset = newline + 1;
+      let line: Buffer;
+      if (this.stdoutChunks.length === 0) {
+        const trimmed = trimLineBuffer(slice);
+        if (trimmed.length === 0) continue;
+        line = Buffer.from(trimmed);
+      } else {
+        if (slice.length > 0) {
+          this.stdoutChunks.push(slice);
+          this.stdoutBytes += slice.length;
+        }
+        const combined = Buffer.concat(this.stdoutChunks, this.stdoutBytes);
+        this.stdoutChunks = [];
+        this.stdoutBytes = 0;
+        line = trimLineBuffer(combined);
+        if (line.length === 0) continue;
+      }
       const pending = this.active;
       if (pending === null) continue;
       this.active = null;
@@ -324,7 +346,7 @@ class EngineClient {
       logTiming(`engine_${pending.command}_roundtrip`, pending.started);
       pending.resolve({
         id: pending.id,
-        stdout: Buffer.from(line),
+        stdout: line,
         stderr: this.stderr,
         exitCode: this.child?.exitCode ?? null,
       });
@@ -369,6 +391,26 @@ export function closeEngineSession(): void {
  */
 function runEngine(command: string, payload: unknown): Promise<EngineRun> {
   return engineClient.request(command, payload);
+}
+
+function isAsciiWhitespace(byte: number): boolean {
+  return byte === 0x20 || byte === 0x09 || byte === 0x0d || byte === 0x0a;
+}
+
+function trimLineBuffer(buffer: Buffer): Buffer {
+  let start = 0;
+  let end = buffer.length;
+  while (start < end) {
+    const byte = buffer[start];
+    if (byte === undefined || !isAsciiWhitespace(byte)) break;
+    start += 1;
+  }
+  while (end > start) {
+    const byte = buffer[end - 1];
+    if (byte === undefined || !isAsciiWhitespace(byte)) break;
+    end -= 1;
+  }
+  return start === 0 && end === buffer.length ? buffer : buffer.subarray(start, end);
 }
 
 /** Extract the single non-empty response line and validate its envelope. */

@@ -1,4 +1,6 @@
-import { booleanFlag, hasFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
+import {
+  booleanFlag, hasFlag, rejectUnknownFlags, stringFlag, stringFlags, type ParsedArgs,
+} from "../args.ts";
 import { analysisSelection } from "../cleanup.ts";
 import { engineConfig, loadConfig } from "../config.ts";
 import { analyzeDependencies, loadPackageManifests } from "../dependencies.ts";
@@ -11,6 +13,9 @@ import { analyze, analyzePair, guardPayload } from "../session.ts";
 import { buildBranchReport, buildCurrentReport, reportExitCode } from "../report/build.ts";
 import { colorEnabled, renderReport, resolveWidth } from "../report/render.ts";
 import { loadTuiModule } from "../tui/load.ts";
+import {
+  requireWorkspaces, scopeDelta, scopeDependencies, scopeReport, scopeSnapshot,
+} from "../workspace.ts";
 import type { GuardReport, Plan } from "../cli-types.ts";
 import type { CleanupReport } from "../report/types.ts";
 
@@ -29,6 +34,9 @@ const REPORT_FLAGS = [
   "build",
   "baseline",
   "format",
+  "workspace",
+  "fail-on-parse-error",
+  "fail-on-baseline-growth",
   "help",
 ];
 
@@ -95,6 +103,22 @@ async function applyBaselineFlag(
   return applyBaselineToReport(report, loadCleanupBaseline(absolute), baselinePath);
 }
 
+function parseErrors(report: CleanupReport): number {
+  return report.diagnostics.groups
+    .filter((group) => group.category === "parse")
+    .reduce((total, group) => total + group.count, 0);
+}
+
+function reportGate(report: CleanupReport, args: ParsedArgs): number {
+  if (booleanFlag(args, "fail-on-parse-error") && parseErrors(report) > 0) {
+    return ExitCode.FINDINGS;
+  }
+  if (booleanFlag(args, "fail-on-baseline-growth") && report.baselineGrowth?.growth) {
+    return ExitCode.FINDINGS;
+  }
+  return reportExitCode(report);
+}
+
 function parseWidth(args: ParsedArgs): number | undefined {
   const raw = stringFlag(args, "width");
   if (raw === undefined) {
@@ -127,14 +151,16 @@ export async function buildCleanupReport(
   }
   const analysis = analysisSelection(args);
   const cleanupRequested = booleanFlag(args, "cleanup") || analysis !== undefined;
+  const workspacePatterns = stringFlags(args, "workspace");
   if (base === undefined) {
     const config = await loadConfig(root);
     const snapshot = await analyze(root, config);
-    const dependencies = analyzeDependencies(
-      root,
-      snapshot,
-      config.ignoreDependencies,
-      await loadPackageManifests(root),
+    const manifests = await loadPackageManifests(root);
+    const workspaces = requireWorkspaces(manifests, workspacePatterns);
+    scopeSnapshot(snapshot, workspaces);
+    const dependencies = scopeDependencies(
+      analyzeDependencies(root, snapshot, config.ignoreDependencies, manifests),
+      workspaces,
     );
     const diagnostics = summarizeDiagnostics(snapshot.diagnostics ?? []);
     let report = buildCurrentReport({
@@ -162,7 +188,11 @@ export async function buildCleanupReport(
       if (cleanup.hiddenSubjects.size > 0) {
         report = filterReportBySubjects(report, cleanup.hiddenSubjects);
       }
+    }
+    report = scopeReport(report, snapshot, workspaces);
+    if (cleanupRequested) {
       report = await applyBaselineFlag(root, report, config, stringFlag(args, "baseline"));
+      if (workspaces.length > 0) report.baselineGrowth = undefined;
     }
     return report;
   }
@@ -170,20 +200,25 @@ export async function buildCleanupReport(
   const pair = await analyzePair(root, args, {
     extraFlags: [
       "verbose", "quiet", "no-tui", "width", "cleanup", "with", "tests", "routes", "build",
+      "workspace", "fail-on-parse-error", "fail-on-baseline-growth",
     ],
   });
   try {
     const config = await loadConfig(root);
+    const manifests = await loadPackageManifests(root);
+    const workspaces = requireWorkspaces(manifests, workspacePatterns);
+    if (workspaces.length > 0) {
+      scopeSnapshot(pair.head, workspaces);
+      pair.delta = scopeDelta(pair.delta, workspaces);
+    }
     const plan = await requestEngine<Plan>("plan", {
       snapshot: pair.head,
       delta: pair.delta,
       config: engineConfig(config),
     });
-    const dependencies = analyzeDependencies(
-      root,
-      pair.head,
-      config.ignoreDependencies,
-      await loadPackageManifests(root),
+    const dependencies = scopeDependencies(
+      analyzeDependencies(root, pair.head, config.ignoreDependencies, manifests),
+      workspaces,
     );
     const diagnostics = summarizeDiagnostics(pair.head.diagnostics ?? []);
     let report = buildBranchReport({
@@ -217,7 +252,11 @@ export async function buildCleanupReport(
       if (cleanup.hiddenSubjects.size > 0) {
         report = filterReportBySubjects(report, cleanup.hiddenSubjects);
       }
+    }
+    report = scopeReport(report, pair.head, workspaces);
+    if (cleanupRequested) {
       report = await applyBaselineFlag(root, report, config, stringFlag(args, "baseline"));
+      if (workspaces.length > 0) report.baselineGrowth = undefined;
     }
     return report;
   } finally {
@@ -237,6 +276,15 @@ export async function reportCommand(
 ): Promise<number> {
   const width = parseWidth(args);
   const format = reportFormat(args);
+  if (booleanFlag(args, "fail-on-baseline-growth")) {
+    const config = await loadConfig(root);
+    if (!stringFlag(args, "baseline") && !config.suppressions.baseline) {
+      throw new UsageError(
+        "--fail-on-baseline-growth requires --baseline or suppressions.baseline",
+      );
+    }
+    args.values.set("cleanup", true);
+  }
   // Machine reporters need the unified candidates, not only the grouped
   // summary. Asking for a reporter is the same request as --cleanup.
   if (format !== "human" && format !== "json") args.values.set("cleanup", true);
@@ -248,7 +296,7 @@ export async function reportCommand(
       const { renderReportFormat } = await import("@shrike/reporters");
       writeRawJson(renderReportFormat(report, format));
     }
-    return reportExitCode(report);
+    return reportGate(report, args);
   }
 
   const resolvedWidth = resolveWidth(width, process.stdout.columns, process.env.COLUMNS);
@@ -281,5 +329,5 @@ export async function reportCommand(
     }
   }
   writeHuman(renderReport(report, renderOptions));
-  return reportExitCode(report);
+  return reportGate(report, args);
 }

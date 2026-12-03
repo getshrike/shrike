@@ -33,7 +33,13 @@ export async function baselineCommand(root: string, args: ParsedArgs): Promise<n
   }
   const { loadCleanupBaseline, writeCleanupBaseline, writeBaselineEntries } = await import("../cleanup-baseline.ts");
   if (action === "save") {
-    const baseline = writeCleanupBaseline(path, report.candidates);
+    const baseline = writeCleanupBaseline(path, report.candidates, {
+      candidates: report.candidates.length,
+      removableFiles: report.summary.removableFiles,
+      removableSymbols: report.summary.removableSymbols,
+      removableLines: report.summary.removableLines,
+      deadWeightBasisPoints: report.summary.deadWeightBasisPoints,
+    });
     if (booleanFlag(args, "json")) writeJson({ path, candidates: baseline.candidates.length });
     else writeHuman(`wrote ${baseline.candidates.length} candidate(s) to ${path}`);
     return ExitCode.OK;
@@ -44,6 +50,9 @@ export async function baselineCommand(root: string, args: ParsedArgs): Promise<n
   const baseline = loadCleanupBaseline(path);
   const current = new Set(report.candidates.map((candidate) => candidate.id));
   const kept = baseline.candidates.filter((entry) => current.has(entry.id));
+  // A pruned baseline keeps only IDs that still exist. Its old summary would
+  // describe candidates that were just removed, so the next growth check falls
+  // back to comparing IDs: any candidate outside the pruned set is new.
   writeBaselineEntries(path, kept);
   if (booleanFlag(args, "json")) {
     writeJson({ path, kept: kept.length, removed: baseline.candidates.length - kept.length });

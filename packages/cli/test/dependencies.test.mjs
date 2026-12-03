@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { analyzeDependencies } from "../src/dependencies.ts";
+import {
+  analyzeDependencies,
+  primeDependencyEvidence,
+} from "../src/dependencies.ts";
 
 function makeRepo(t) {
   const root = mkdtempSync(join(tmpdir(), "shrike-dependencies-"));
@@ -812,4 +815,145 @@ test("engine-discovered manifests replace the JavaScript walk", (t) => {
   assert.equal(report.packages.length, 1);
   assert.equal(report.packages[0].name, "engine-fixture");
   assert.deepEqual(unusedNames(report), ["unused"]);
+});
+
+test("prefetched evidence produces the same report as the direct walk", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "root",
+    devDependencies: { "deploy-tool": "^1.0.0", husky: "^9.0.0" },
+  });
+  manifest(root, {
+    name: "web",
+    dependencies: { vue: "^3.0.0" },
+    devDependencies: { "jest-helper": "^1.0.0", "storybook-helper": "^1.0.0" },
+  }, "packages/web/package.json");
+  write(root, "packages/web/src/app.css", '@import "tailwindcss";\n');
+  write(root, "packages/web/src/App.vue", '<script setup>import "vue";</script>\n');
+  write(root, "packages/web/src/index.test.ts", 'import "jest-helper";\n');
+  write(root, "packages/web/.storybook/preview.ts", 'import "storybook-helper";\n');
+  write(root, "packages/web/jest/setup.js", 'require("jest-helper");\n');
+  write(root, ".husky/pre-commit", "deploy-tool --check\n");
+
+  const snapshot = {
+    files: [
+      { path: "packages/web/src/index.test.ts" },
+      { path: "packages/web/src/App.vue" },
+    ],
+    modules: [
+      {
+        path: "packages/web/src/index.test.ts",
+        specifiers: ["jest-helper"],
+        external: ["jest-helper"],
+      },
+    ],
+    packages: [
+      { directory: "", json: { name: "root", devDependencies: { "deploy-tool": "^1.0.0", husky: "^9.0.0" } } },
+      {
+        directory: "packages/web",
+        json: {
+          name: "web",
+          dependencies: { vue: "^3.0.0" },
+          devDependencies: { "jest-helper": "^1.0.0", "storybook-helper": "^1.0.0" },
+        },
+      },
+    ],
+  };
+
+  const direct = analyzeDependencies(root, snapshot);
+  const primed = analyzeDependencies(
+    root,
+    snapshot,
+    [],
+    snapshot.packages,
+    primeDependencyEvidence(root),
+  );
+  assert.deepEqual(primed, direct);
+  assert.deepEqual(unusedNames(primed), []);
+});
+
+test("resolves a scoped package linked in the hoisted node_modules root", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "app",
+    scripts: { lint: "scoped-cli" },
+    devDependencies: { "@scope/tool": "^1.0.0" },
+  });
+  write(
+    root,
+    "node_modules/@scope/tool/package.json",
+    JSON.stringify({ name: "@scope/tool", bin: { "scoped-cli": "cli.js" } }),
+  );
+
+  const report = analyzeDependencies(root, snapshot([]));
+  assert.deepEqual(unusedNames(report), []);
+});
+
+test("attributes a .bin link to the package its target names", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "app",
+    scripts: { run: "linked-tool" },
+    devDependencies: { "linked-tool": "^1.0.0" },
+  });
+  write(
+    root,
+    "node_modules/linked-tool/package.json",
+    JSON.stringify({ name: "linked-tool" }),
+  );
+  mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
+  symlinkSync("../linked-tool/cli.js", join(root, "node_modules/.bin/linked-tool"));
+
+  const report = analyzeDependencies(root, snapshot([]));
+  assert.deepEqual(unusedNames(report), []);
+});
+
+test("does not credit a package named only inside another package's bin path", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "app",
+    scripts: { run: "run" },
+    devDependencies: { alpha: "^1.0.0", beta: "^1.0.0" },
+  });
+  write(root, "node_modules/beta/package.json", JSON.stringify({ name: "beta" }));
+  mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
+  // The link belongs to beta. The old substring match also credited alpha.
+  symlinkSync("../beta/alpha/run.js", join(root, "node_modules/.bin/run"));
+
+  const report = analyzeDependencies(root, snapshot([]));
+  assert.deepEqual(unusedNames(report), ["alpha"]);
+});
+
+test("skips https URL schemes, preserves declared mixed-case packages, and credits karma plugins", (t) => {
+  const root = makeRepo(t, {
+    "package.json": JSON.stringify({
+      name: "real-edge-cases",
+      scripts: { test: "karma start karma.conf.js" },
+      dependencies: { JSONStream: "^1.3.5" },
+      devDependencies: {
+        karma: "^6.4.4",
+        "karma-mocha": "^2.0.1",
+        "karma-unused-unconfigured": "^1.0.0",
+      },
+    }),
+    "karma.conf.js": "module.exports = function(config) { config.set({}); };\n",
+  });
+  const report = analyzeDependencies(root, {
+    files: [
+      { path: "src/index.ts", lines: 2 },
+      { path: "deno/mod.ts", lines: 1 },
+    ],
+    modules: [
+      { path: "src/index.ts", specifiers: ["JSONStream"], external: ["JSONStream"] },
+      { path: "deno/mod.ts", specifiers: ["https://deno.land/x/foo/mod.ts"], external: ["https://deno.land/x/foo/mod.ts"] },
+    ],
+    entries: [{ symbol: "src/index.ts#__module__", framework: "package" }],
+    live: ["src/index.ts#__module__", "deno/mod.ts#__module__"],
+    symbols: [
+      { key: "src/index.ts#__module__", kind: "module", file: "src/index.ts" },
+      { key: "deno/mod.ts#__module__", kind: "module", file: "deno/mod.ts" },
+    ],
+  });
+  assert.deepEqual(unusedNames(report), []);
+  assert.deepEqual(unlistedNames(report), []);
 });

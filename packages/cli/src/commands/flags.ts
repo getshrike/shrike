@@ -14,7 +14,7 @@ import { writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
 import { plannedSpans, spanText, validByteSpan } from "../removal-plan.ts";
 import { detectRepositoryChecks } from "@shrike/verifier";
-import type { FlagsReport, Snapshot } from "../cli-types.ts";
+import type { FlagsReport } from "../cli-types.ts";
 
 export interface FlagRemoval extends SpanRemoval {
   subject: string;

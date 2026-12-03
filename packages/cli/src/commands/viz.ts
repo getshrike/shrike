@@ -68,7 +68,6 @@ function selectedLenses(args: ParsedArgs): Set<string> {
 
 async function lenses(
   root: string,
-  args: ParsedArgs,
   selected: Set<string>,
 ): Promise<{ duplication: DupesLens; health: HealthLens; architecture: ArchLens }> {
   const config = await loadConfig(root);
@@ -275,7 +274,7 @@ export async function vizCommand(root: string, args: ParsedArgs): Promise<number
   reportArgs.values.delete("lens");
   reportArgs.values.set("cleanup", true);
   const report = await buildCleanupReport(root, reportArgs);
-  const analysis = await lenses(root, args, selected);
+  const analysis = await lenses(root, selected);
   const output = resolve(root, stringFlag(args, "output") ?? ".shrike/report.html");
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, renderViz({

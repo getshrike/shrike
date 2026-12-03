@@ -14,30 +14,97 @@ import {
 import { EMPTY_BUILD_HASH, loadBuildEvidence } from "./build.ts";
 import type { ReceiptBuild } from "@shrike/receipts";
 import type {
-  BuildEvidenceInfo, BuildJoinResult, DeltaReport, Snapshot,
+  AnalyzeResult, BuildEvidenceInfo, BuildJoinResult, DeltaReport, Snapshot, SnapshotHandle,
 } from "./cli-types.ts";
+
+interface AnalyzedSnapshot {
+  snapshot: Snapshot;
+  /** Cache handle the engine can reload instead of receiving inline JSON. */
+  handle: SnapshotHandle | null;
+}
 
 async function analyzeCommit(
   root: string,
   config: ShrikeConfig,
   commit: string,
-): Promise<Snapshot> {
-  const result = await requestEngine<{ snapshot: Snapshot }>("analyze", {
+): Promise<AnalyzedSnapshot> {
+  const cacheDir = cacheDirectory(root, config);
+  const result = await requestEngine<AnalyzeResult>("analyze", {
     root,
     config: engineConfig(config),
-    cacheDir: cacheDirectory(root, config),
+    cacheDir,
     gitCommit: commit,
   });
-  return result.snapshot;
+  return {
+    snapshot: result.snapshot,
+    handle: result.snapshotKey ? { cacheDir, key: result.snapshotKey } : null,
+  };
+}
+
+async function analyzeWithHandle(
+  root: string,
+  config: ShrikeConfig,
+): Promise<AnalyzedSnapshot> {
+  const cacheDir = cacheDirectory(root, config);
+  const result = await requestEngine<AnalyzeResult>("analyze", {
+    root,
+    config: engineConfig(config),
+    cacheDir,
+  });
+  return {
+    snapshot: result.snapshot,
+    handle: result.snapshotKey ? { cacheDir, key: result.snapshotKey } : null,
+  };
 }
 
 export async function analyze(root: string, config: ShrikeConfig): Promise<Snapshot> {
-  const result = await requestEngine<{ snapshot: Snapshot }>("analyze", {
-    root,
-    config: engineConfig(config),
-    cacheDir: cacheDirectory(root, config),
+  return (await analyzeWithHandle(root, config)).snapshot;
+}
+
+/**
+ * Compute a delta from cache handles when either snapshot is persisted.
+ *
+ * Each side is chosen independently: build evidence can augment the head
+ * snapshot in memory, so that side falls back to inline JSON while the base
+ * still uses its cache handle.
+ *
+ * A cache eviction between analyze and delta is recoverable: both snapshots
+ * are still in memory, so a retryable `snapshot_error` falls back to the
+ * inline payload that older engines already accept.
+ */
+async function computeDelta(
+  base: AnalyzedSnapshot,
+  head: AnalyzedSnapshot,
+  meta: {
+    baseRef: string;
+    baseCommit: string;
+    headCommit: string;
+    dirty: boolean;
+  },
+): Promise<DeltaReport> {
+  if (base.handle !== null || head.handle !== null) {
+    const payload = {
+      ...(base.handle !== null
+        ? { baseSnapshotKey: base.handle }
+        : { baseSnapshot: base.snapshot }),
+      ...(head.handle !== null
+        ? { headSnapshotKey: head.handle }
+        : { headSnapshot: head.snapshot }),
+      ...meta,
+    };
+    try {
+      return await requestEngine<DeltaReport>("delta", payload);
+    } catch (error) {
+      if (!(error instanceof EngineUnavailableError && error.engineCode === "snapshot_error")) {
+        throw error;
+      }
+    }
+  }
+  return await requestEngine<DeltaReport>("delta", {
+    baseSnapshot: base.snapshot,
+    headSnapshot: head.snapshot,
+    ...meta,
   });
-  return result.snapshot;
 }
 
 export interface AnalysisPair {
@@ -88,7 +155,7 @@ export async function analyzePair(
   }
   let worktree: Worktree | null = null;
   try {
-    let base: Snapshot;
+    let base: AnalyzedSnapshot;
     try {
       base = await analyzeCommit(root, config, baseCommit);
     } catch (error) {
@@ -99,15 +166,29 @@ export async function analyzePair(
         "shrike: base commit objects are unavailable; analyzing a temporary worktree instead",
       );
       worktree = createWorktree(root, baseCommit, "base");
-      base = await analyze(worktree.directory, config);
+      base = await analyzeWithHandle(worktree.directory, config);
     }
-    const headSnapshot = await analyze(root, config);
+    const headInfo = await analyzeWithHandle(root, config);
+    const headSnapshot = headInfo.snapshot;
     const build = await attachBuildEvidence(root, headSnapshot, args, config);
-    const delta = await requestEngine<DeltaReport>("delta", {
-      baseSnapshot: base, headSnapshot, baseRef, baseCommit, headCommit: head, dirty,
+    if (build?.join.status === "full" || build?.join.status === "partial") {
+      // `attachBuildEvidence` mutated the in-memory head snapshot. Its cache
+      // handle still points at the pre-augmentation graph, so send that side
+      // inline while the base keeps its handle.
+      headInfo.handle = null;
+    }
+    const delta = await computeDelta(base, headInfo, {
+      baseRef, baseCommit, headCommit: head, dirty,
     });
     return {
-      base, head: headSnapshot, delta, baseRef, baseCommit, headCommit: head, dirty, build,
+      base: base.snapshot,
+      head: headSnapshot,
+      delta,
+      baseRef,
+      baseCommit,
+      headCommit: head,
+      dirty,
+      build,
       baseDirectory: worktree?.directory ?? root,
       baseObjects: worktree === null,
       cleanup: worktree?.cleanup ?? (() => {}),

@@ -1,23 +1,33 @@
-import { booleanFlag, rejectUnknownFlags, type ParsedArgs } from "../args.ts";
+import { booleanFlag, rejectUnknownFlags, stringFlags, type ParsedArgs } from "../args.ts";
 import { cacheDirectory, engineConfig, loadConfig } from "../config.ts";
 import { parseEngineLine, requestEngineRaw } from "../engine.ts";
 import { ExitCode } from "../errors.ts";
 import { formatCount, writeHuman, writeJson, writeRawJson } from "../output.ts";
 import {
-  analyzeDependencies, loadPackageManifests, type DependencyReport,
-  type SnapshotLike,
+  analyzeDependencies, loadPackageManifests, primeDependencyEvidence,
+  type DependencyReport, type SnapshotLike,
 } from "../dependencies.ts";
 import { logPhase, logTiming } from "../timing.ts";
-import { summarizeDiagnostics, type DiagnosticSummary } from "../diagnostics.ts";
+import {
+  memberDiagnostics, parseErrorCount, summarizeDiagnostics,
+  type DiagnosticSummary, type MemberDiagnostic,
+} from "../diagnostics.ts";
 import type { ScanResult } from "../cli-types.ts";
+import {
+  describeWorkspaces, inWorkspace, requireWorkspaces, scopeDependencies, scopeSnapshot,
+  subjectFile,
+} from "../workspace.ts";
 import type { CleanupProjection, DependencyInput } from "@shrike/protocol";
 import { watchRepository } from "../watch.ts";
+
+type DependencyCache = ReturnType<typeof primeDependencyEvidence>;
 
 interface FastScan {
   resultPrefix: Buffer;
   resultTail: Buffer;
   dependencies: DependencyReport;
   diagnosticsSummary: DiagnosticSummary;
+  memberDiagnostics: MemberDiagnostic[];
   candidateCount: number;
   unusedFileCount: number;
 }
@@ -121,6 +131,7 @@ function fastScan(
   id: string,
   root: string,
   config: Awaited<ReturnType<typeof loadConfig>>,
+  cache?: DependencyCache,
 ): FastScan | null {
   const split = splitScanResponse(line, id);
   if (!split) return null;
@@ -131,6 +142,7 @@ function fastScan(
     projectionSnapshot(split.input),
     config.ignoreDependencies,
     split.input.packages,
+    cache,
   );
   logTiming("dependencies", started);
   return {
@@ -138,6 +150,7 @@ function fastScan(
     resultTail: split.resultTail,
     dependencies,
     diagnosticsSummary: summarizeDiagnostics(split.input.diagnostics),
+    memberDiagnostics: memberDiagnostics(split.input.diagnostics),
     candidateCount: split.input.candidateCount,
     unusedFileCount: split.input.unusedFileCount,
   };
@@ -147,12 +160,15 @@ function scanExitCode(
   candidateCount: number,
   unusedFileCount: number,
   dependencies: DependencyReport,
+  parseErrors: number,
+  failOnParseError: boolean,
 ): number {
   return candidateCount > 0
     || unusedFileCount > 0
     || dependencies.summary.unused > 0
     || dependencies.summary.misplaced > 0
     || dependencies.summary.unlisted > 0
+    || (failOnParseError && parseErrors > 0)
     ? ExitCode.FINDINGS
     : ExitCode.OK;
 }
@@ -241,14 +257,30 @@ async function scanOnce(
   const config = await loadConfig(root);
   logTiming("config", started);
   const engineStarted = performance.now();
-  const raw = await requestEngineRaw("scan", {
+  const cleanupRequested = booleanFlag(args, "cleanup");
+  const workspacePatterns = stringFlags(args, "workspace");
+  // Current-state reports only need the candidate projection. The full graph
+  // (edges, witnesses, proofs, SCCs) is opt-in because it dominates response
+  // bytes and serialization time on large repositories.
+  const includeGraph = booleanFlag(args, "with-graph") || cleanupRequested;
+  const response = requestEngineRaw("scan", {
     root,
     config: engineConfig(config),
     cacheDir: cacheDirectory(root, config),
+    includeGraph,
   });
+  // Dependency evidence is independent of the engine response. Walk it while
+  // the engine analyzes; the later dependency pass then reuses these listings
+  // instead of paying for the same directory reads again.
+  const dependencyCache = cleanupRequested ? null : primeDependencyEvidence(root);
+  const raw = await response;
   logTiming("engine", engineStarted);
-  const cleanupRequested = booleanFlag(args, "cleanup");
-  const fast = cleanupRequested ? null : fastScan(raw.line, raw.id, root, config);
+  // A scoped run must decode the candidate list, so the raw-slice fast path is
+  // only available for an unscoped scan.
+  const fast = cleanupRequested || workspacePatterns.length > 0
+    ? null
+    : fastScan(raw.line, raw.id, root, config, dependencyCache ?? undefined);
+  const failOnParseError = booleanFlag(args, "fail-on-parse-error");
   if (fast) {
     if (booleanFlag(args, "json")) {
       const outputStarted = performance.now();
@@ -256,25 +288,47 @@ async function scanOnce(
         fast.resultPrefix,
         fast.resultTail,
         `,"dependencies":${JSON.stringify(fast.dependencies)}`,
-        `,"diagnosticsSummary":${JSON.stringify(fast.diagnosticsSummary)}}\n`,
+        `,"diagnosticsSummary":${JSON.stringify(fast.diagnosticsSummary)}`,
+        ...(fast.memberDiagnostics.length > 0
+          ? [',"memberDiagnostics":' + JSON.stringify(fast.memberDiagnostics)]
+          : []),
+        "}\n",
       ]);
       logTiming("output", outputStarted);
     } else {
       const result = parseEngineLine<ScanResult>(raw.line, raw.id);
-      renderScan(result, fast.dependencies, fast.diagnosticsSummary);
+      renderScan(result, fast.dependencies, fast.diagnosticsSummary, fast.memberDiagnostics);
     }
-    return scanExitCode(fast.candidateCount, fast.unusedFileCount, fast.dependencies);
+    return scanExitCode(
+      fast.candidateCount,
+      fast.unusedFileCount,
+      fast.dependencies,
+      parseErrorCount(fast.diagnosticsSummary),
+      failOnParseError,
+    );
   }
   const result = parseEngineLine<ScanResult>(raw.line, raw.id);
+  const manifests = result.dependencyInput?.packages ?? await loadPackageManifests(root);
+  const workspaces = requireWorkspaces(manifests, workspacePatterns);
+  if (workspaces.length > 0) {
+    scopeSnapshot(result.snapshot, workspaces);
+    result.candidates = result.candidates.filter((candidate) =>
+      inWorkspace(subjectFile(candidate.symbol), workspaces));
+  }
   const depsStarted = performance.now();
-  const dependencies = analyzeDependencies(
-    root,
-    result.snapshot,
-    config.ignoreDependencies,
-    await loadPackageManifests(root),
+  const dependencies = scopeDependencies(
+    analyzeDependencies(
+      root,
+      result.snapshot,
+      config.ignoreDependencies,
+      manifests,
+      dependencyCache ?? undefined,
+    ),
+    workspaces,
   );
   logTiming("dependencies", depsStarted);
   const diagnosticsSummary = summarizeDiagnostics(result.snapshot.diagnostics ?? []);
+  const members = memberDiagnostics(result.snapshot.diagnostics ?? []);
   let cleanup: CleanupProjection | undefined;
   if (cleanupRequested) {
     const {
@@ -288,17 +342,28 @@ async function scanOnce(
     });
   }
   if (booleanFlag(args, "json")) {
-    const payload = { ...result, dependencies, diagnosticsSummary, ...(cleanup ? { cleanup } : {}) };
+    const payload = {
+      ...result,
+      dependencies,
+      diagnosticsSummary,
+      ...(members.length > 0 ? { memberDiagnostics: members } : {}),
+      ...(workspaces.length > 0
+        ? { workspace: workspaces.map((workspace) => workspace.directory) }
+        : {}),
+      ...(cleanup ? { cleanup } : {}),
+    };
     if (options.compact) writeRawJson([`${JSON.stringify(payload)}\n`]);
     else writeJson(payload);
   } else {
-    renderScan(result, dependencies, diagnosticsSummary);
+    renderScan(result, dependencies, diagnosticsSummary, members, describeWorkspaces(workspaces));
     if (cleanup) renderCleanup(cleanup);
   }
   return scanExitCode(
     result.candidates.length,
     result.snapshot.unusedFiles?.length ?? 0,
     dependencies,
+    parseErrorCount(diagnosticsSummary),
+    failOnParseError,
   );
 }
 
@@ -306,14 +371,20 @@ function renderScan(
   result: ScanResult,
   dependencies: DependencyReport,
   diagnosticsSummary: DiagnosticSummary,
+  members: MemberDiagnostic[],
+  workspace = "",
 ): void {
-  writeHuman(`Shrike scan: ${formatCount(result.candidates.length, "candidate")} (${result.snapshot.files.length} files)`);
+  const fileCount = result.fileCount ?? result.snapshot.files.length;
+  const scope = workspace.length > 0 ? ` [workspace: ${workspace}]` : "";
+  writeHuman(`Shrike scan: ${formatCount(result.candidates.length, "candidate")} (${fileCount} files)${scope}`);
   const incoming = new Map<string, number>();
-  for (const edge of result.snapshot.edges ?? []) {
-    incoming.set(edge.target, (incoming.get(edge.target) ?? 0) + 1);
+  if (result.candidates.some((item) => item.incoming === undefined)) {
+    for (const edge of result.snapshot.edges ?? []) {
+      incoming.set(edge.target, (incoming.get(edge.target) ?? 0) + 1);
+    }
   }
   for (const item of result.candidates) {
-    const references = incoming.get(item.symbol) ?? 0;
+    const references = item.incoming ?? incoming.get(item.symbol) ?? 0;
     const evidence = references > 0
       ? `only dead references (${references})`
       : "no incoming references";
@@ -332,8 +403,24 @@ function renderScan(
     for (const symbol of internalOnly.slice(0, 20)) writeHuman(`  ${symbol}`);
     if (internalOnly.length > 20) writeHuman(`  ... ${internalOnly.length - 20} more`);
   }
+  renderMembers(members);
   renderDiagnostics(diagnosticsSummary);
   renderDependencies(dependencies);
+}
+
+function renderMembers(members: MemberDiagnostic[]): void {
+  if (members.length === 0) return;
+  writeHuman(
+    `Unused members: ${formatCount(members.length, "member")} ` +
+      "(remove with `shrike clean --members`)",
+  );
+  for (const member of members) {
+    const location = member.line > 0 ? `${member.file}:${member.line}` : member.file;
+    writeHuman(
+      `  ${location}  ${member.name}  [${member.code}]` +
+        (member.removable ? "" : "  (advisory)"),
+    );
+  }
 }
 
 function renderCleanup(projection: CleanupProjection): void {
@@ -352,12 +439,15 @@ function renderCleanup(projection: CleanupProjection): void {
 export async function depsCommand(root: string, args: ParsedArgs): Promise<number> {
   rejectUnknownFlags(args, ["json", "help"]);
   const config = await loadConfig(root);
-  const raw = await requestEngineRaw("scan", {
+  const response = requestEngineRaw("scan", {
     root,
     config: engineConfig(config),
     cacheDir: cacheDirectory(root, config),
+    includeGraph: false,
   });
-  const fast = fastScan(raw.line, raw.id, root, config);
+  const dependencyCache = primeDependencyEvidence(root);
+  const raw = await response;
+  const fast = fastScan(raw.line, raw.id, root, config, dependencyCache);
   let dependencies: DependencyReport;
   if (fast) {
     dependencies = fast.dependencies;
@@ -368,6 +458,7 @@ export async function depsCommand(root: string, args: ParsedArgs): Promise<numbe
       result.snapshot,
       config.ignoreDependencies,
       await loadPackageManifests(root),
+      dependencyCache,
     );
   }
   if (booleanFlag(args, "json")) writeJson(dependencies);

@@ -114,6 +114,48 @@
         }
       }
     },
+    "baselineGrowth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "growth",
+        "reason",
+        "current",
+        "baseline"
+      ],
+      "properties": {
+        "growth": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "summary",
+            "new-candidates"
+          ]
+        },
+        "current": {
+          "$ref": "#/$defs/baselineSummary"
+        },
+        "baseline": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/baselineSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "workspace": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "suppressions": {
       "type": "object",
       "additionalProperties": false,
@@ -879,6 +921,39 @@
         "count": {
           "type": "integer",
           "minimum": 1
+        }
+      }
+    },
+    "baselineSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidates",
+        "removableFiles",
+        "removableSymbols",
+        "removableLines",
+        "deadWeightBasisPoints"
+      ],
+      "properties": {
+        "candidates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removableFiles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removableSymbols": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removableLines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deadWeightBasisPoints": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     }

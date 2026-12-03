@@ -15,9 +15,7 @@ import type { DuplicationReport } from "../cli-types.ts";
 import {
   compareText, orderedChecks, parseTier, runCurrentStateAction,
 } from "../receipts.ts";
-import {
-  detectRepositoryChecks, runChecks,
-} from "@shrike/verifier";
+import { detectRepositoryChecks } from "@shrike/verifier";
 
 function patchFiles(patch: string): string[] {
   const files = new Set<string>();

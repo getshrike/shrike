@@ -3,9 +3,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { closeEngineSession, findEngine, parseEngineLine, requestEngine } from "../src/engine.ts";
-import { EngineUnavailableError } from "../src/errors.ts";
+import { join } from "node:path";
+import { closeEngineSession, findEngine, requestEngine } from "../src/engine.ts";
 
 const originalCwd = process.cwd();
 const originalEngine = process.env.SHRIKE_ENGINE;

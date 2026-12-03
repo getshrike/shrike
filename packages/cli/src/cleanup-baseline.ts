@@ -20,10 +20,27 @@ export interface CleanupBaselineEntry {
   subject: string;
 }
 
+export interface CleanupBaselineSummary {
+  candidates: number;
+  removableFiles: number;
+  removableSymbols: number;
+  removableLines: number;
+  deadWeightBasisPoints: number;
+}
+
 export interface CleanupBaseline {
   schemaVersion: "1.0";
   kind: "cleanup-baseline";
   candidates: CleanupBaselineEntry[];
+  /** Present on baselines written by 1.4+; older files are still valid. */
+  summary?: CleanupBaselineSummary;
+}
+
+export interface BaselineGrowth {
+  growth: boolean;
+  reason: "summary" | "new-candidates";
+  current: CleanupBaselineSummary;
+  baseline: CleanupBaselineSummary | null;
 }
 
 export interface BaselineFilterResult {
@@ -60,12 +77,22 @@ export function loadCleanupBaseline(path: string): CleanupBaseline {
       throw new ConfigError(`baseline ${path} contains an invalid entry`);
     }
   }
+  const summary = (parsed as CleanupBaseline).summary;
+  if (summary !== undefined) {
+    const fields = [
+      "candidates", "removableFiles", "removableSymbols", "removableLines", "deadWeightBasisPoints",
+    ] as const;
+    if (fields.some((field) => typeof summary[field] !== "number" || summary[field] < 0)) {
+      throw new ConfigError(`baseline ${path} contains an invalid summary`);
+    }
+  }
   return parsed as CleanupBaseline;
 }
 
 export function writeBaselineEntries(
   path: string,
   entries: CleanupBaselineEntry[],
+  summary?: CleanupBaselineSummary,
 ): CleanupBaseline {
   const baseline: CleanupBaseline = {
     schemaVersion: "1.0",
@@ -74,18 +101,41 @@ export function writeBaselineEntries(
       compareText(left.kind, right.kind) ||
       compareText(left.subject, right.subject) ||
       compareText(left.id, right.id)),
+    ...(summary ? { summary } : {}),
   };
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(baseline, null, 2)}\n`);
   return baseline;
 }
 
-export function writeCleanupBaseline(path: string, candidates: CleanupCandidate[]): CleanupBaseline {
+export function baselineSummary(report: {
+  candidates?: readonly unknown[];
+  summary: {
+    removableFiles: number;
+    removableSymbols: number;
+    removableLines: number;
+    deadWeightBasisPoints: number;
+  };
+}): CleanupBaselineSummary {
+  return {
+    candidates: report.candidates?.length ?? 0,
+    removableFiles: report.summary.removableFiles,
+    removableSymbols: report.summary.removableSymbols,
+    removableLines: report.summary.removableLines,
+    deadWeightBasisPoints: report.summary.deadWeightBasisPoints,
+  };
+}
+
+export function writeCleanupBaseline(
+  path: string,
+  candidates: CleanupCandidate[],
+  summary?: CleanupBaselineSummary,
+): CleanupBaseline {
   return writeBaselineEntries(path, candidates.map((candidate) => ({
     id: candidate.id,
     kind: candidate.kind,
     subject: candidate.subject,
-  })));
+  })), summary);
 }
 
 export function filterBaseline(
@@ -147,12 +197,31 @@ export function applyBaselineToReport(
   path: string,
 ): CleanupReport {
   if (!report.candidates) return report;
+  const current = baselineSummary(report);
   const { candidates, hidden } = filterBaseline(report.candidates, baseline);
   const filtered = filterReportBySubjects(report, new Set(hidden.map((entry) => entry.subject)));
+  const growth: BaselineGrowth = baseline.summary
+    ? {
+      growth:
+        current.candidates > baseline.summary.candidates ||
+        current.deadWeightBasisPoints > baseline.summary.deadWeightBasisPoints,
+      reason: "summary",
+      current,
+      baseline: baseline.summary,
+    }
+    : {
+      // A legacy baseline has no recorded totals, so any candidate outside the
+      // baseline is growth.
+      growth: candidates.length > 0,
+      reason: "new-candidates",
+      current,
+      baseline: null,
+    };
   return {
     ...filtered,
     candidates,
     gaps: filtered.gaps?.filter((gap) => !hidden.some((entry) => entry.id === gap.candidate)),
     baseline: { path, hidden: hidden.length },
+    baselineGrowth: growth,
   };
 }

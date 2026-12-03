@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { booleanFlag, integerFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
-import { cacheDirectory, engineConfig, loadConfig } from "../config.ts";
+import { loadConfig } from "../config.ts";
 import { analyzeDependencies, loadPackageManifests } from "../dependencies.ts";
 import { requestEngine } from "../engine.ts";
 import { ExitCode, UsageError } from "../errors.ts";

@@ -132,7 +132,6 @@ function rowPrefix(row: TuiRow): string {
 }
 
 function listLines(
-  model: TuiModel,
   rows: readonly TuiRow[],
   selection: number,
   width: number,
@@ -324,7 +323,7 @@ export function ReportApp(props: ReportAppProps): ReturnType<typeof h> {
           h(Text, { key: "empty" }, "No removable dead weight found."),
           h(Text, { key: "empty-next" }, `Next: ${model.next[0] ?? "npx getshrike report"}`),
         ]
-        : listLines(model, rows, selection, width, height).map((line, index) => h(Text, { key: `row-${index}` }, line))),
+        : listLines(rows, selection, width, height).map((line, index) => h(Text, { key: `row-${index}` }, line))),
     ));
   }
 

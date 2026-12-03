@@ -39,7 +39,7 @@ const BOOLEAN_FLAGS = new Set([
   "hotspots", "flag-age", "deps", "move-deps", "session", "members", "css", "css-token",
   "keyframes", "font-face", "flags", "changed", "unsafe", "include-public", "allow-unused",
   "check", "write", "watch", "tests", "routes", "summary",
-  "accept-baseline-failures",
+  "accept-baseline-failures", "fail-on-parse-error", "fail-on-baseline-growth",
 ]);
 
 /** Boolean flags for one command, with value-taking collisions removed. */
