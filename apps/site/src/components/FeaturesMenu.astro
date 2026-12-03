@@ -1,4 +1,6 @@
 ---
+import { Picture } from "astro:assets";
+import terminalBackdropPortrait from "../assets/images/terminal-backdrop-portrait.jpg";
 import FeaturesMenuPreview from "./FeaturesMenuPreview.astro";
 import { SITE_FEATURES } from "../features";
 
@@ -62,6 +64,19 @@ const menuId = "features-menu";
       }
     </div>
     <div class="features-menu-preview" aria-hidden="true">
+      <Picture
+        src={terminalBackdropPortrait}
+        alt=""
+        aria-hidden="true"
+        formats={["webp"]}
+        widths={[480, 960, 1440]}
+        sizes="402px"
+        quality={85}
+        loading="lazy"
+        decoding="async"
+        class="features-menu-backdrop"
+      />
+      <div class="features-menu-wash"></div>
       {
         SITE_FEATURES.map((feature, index) => (
           <FeaturesMenuPreview feature={feature} index={index} />
@@ -267,6 +282,23 @@ const menuId = "features-menu";
     border-radius: 0;
     background: var(--header-menu-stage, #f1efe9);
     transition: background-color 300ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .features-menu-backdrop {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    width: 100%;
+    object-fit: cover;
+    object-position: center;
+    pointer-events: none;
+  }
+
+  .features-menu-wash {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.2);
+    pointer-events: none;
   }
 
   @media (min-width: 640px) {

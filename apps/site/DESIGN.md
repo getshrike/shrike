@@ -357,10 +357,10 @@ tall and sticks above the page; the announcement strip sits above it.
 
 The design is flat: hierarchy comes from surface value and hairlines, not
 shadows. One exception is the terminal panel, which uses
-`0 24px 80px rgba(0,0,0,0.45)` to lift off its backdrop. Both backdrops are
-washed — `bg-black/20` behind the hero and previews, and `#090909/60` plus a
-bottom-up `#090909` gradient in the CTA — so the artwork reads as texture
-rather than content.
+`0 24px 80px rgba(0,0,0,0.45)` to lift off its backdrop. The wave backdrops are
+washed — `bg-black/20` behind the hero, feature previews, and the Features
+preview stage, and `#090909/35` plus a bottom-up `#090909` gradient in the CTA —
+so the artwork reads as texture rather than content.
 
 ## Shapes
 
@@ -408,9 +408,10 @@ animate layout properties.
   two-column plate on hover, pointer activation, or keyboard activation. The
   `680px` panel follows the react.doctor list layout: a `264px` item column,
   4px padding and gap, 59px items without indices, and a larger preview pane.
-  Edges are square to match the header action buttons. Each terminal preview
-  reuses the shared `TerminalFrame` chrome, tab row, and terminal-line styles;
-  the CI preview is a check card. The highlight slides over 220ms, the preview
+  Edges are square to match the header action buttons. The stage sits on the
+  portrait wave crop under a `bg-black/20` wash. Each terminal preview reuses
+  the shared `TerminalFrame` chrome, tab row, and terminal-line styles; the CI
+  preview is a check card. The highlight slides over 220ms, the preview
   cross-fades over 200ms, and the panel enters at 180ms opacity with a 500ms
   transform. Item clicks are inert until feature pages exist. On mobile the
   same features expand inside the menu. Reduced motion removes the transitions.
@@ -439,13 +440,17 @@ animate layout properties.
 - **FAQ** — native `<details>` items; opening rotates the `+` 45° and animates
   height and opacity. Reduced motion falls back to the instant toggle.
 - **CTA and footer** — a bottom-aligned dark banner followed flush by the dark
-  footer; both use the paper logo on ink.
+  footer; both use the paper logo on ink. Below `640px` the CTA swaps the wide
+  crop for the portrait wave crop, so the phone banner is not a narrow centre
+  slice of a 3000px image.
 
 ## Do's and Don'ts
 
 - Do keep the backdrops at their committed files and aspect ratios — 3000×1688
-  terminal, 3000×1008 CTA, both crops of one Pexels wave photograph under the
-  Pexels License. Don't substitute or upscale artwork without updating this spec.
+  terminal, 3000×1008 CTA, and the 1496×1688 portrait crop used by the phone
+  CTA and the Features preview stage, all crops of one Pexels wave photograph
+  under the Pexels License. Don't substitute or upscale artwork without updating
+  this spec.
 - Do keep all Geist Mono text on the global size scale. Don't add local
   `font-size` rules that make the previews smaller than the hero.
 - Do keep rail links and "Dead code" labels identical at 20px Overused Grotesk.
