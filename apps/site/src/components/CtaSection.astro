@@ -1,7 +1,40 @@
 ---
-import { Picture } from "astro:assets";
+import { getImage } from "astro:assets";
 import ctaBackdrop from "../assets/images/cta-backdrop.jpg";
+import terminalBackdropPortrait from "../assets/images/terminal-backdrop-portrait.jpg";
 import InstallWidget from "./InstallWidget.astro";
+
+// The wide CTA crop is unusable on a portrait phone: it would show a narrow
+// centre slice and upscale badly. Serve a portrait crop under 640px instead.
+const mobileWidths = [390, 585, 780, 1170, 1496];
+const desktopWidths = [768, 1200, 1600, 2000, 2560, 2880];
+const mobileBackdrop = await getImage({
+  src: terminalBackdropPortrait,
+  format: "webp",
+  widths: mobileWidths,
+  quality: 85,
+});
+const mobileBackdropFallback = await getImage({
+  src: terminalBackdropPortrait,
+  format: "jpg",
+  widths: mobileWidths,
+  quality: 85,
+});
+const desktopBackdrop = await getImage({
+  src: ctaBackdrop,
+  format: "webp",
+  widths: desktopWidths,
+  quality: 85,
+});
+const desktopBackdropFallback = await getImage({
+  src: ctaBackdrop,
+  format: "jpg",
+  widths: desktopWidths,
+  quality: 85,
+});
+// `object-cover` keeps the banner height and crops the sides, so the source
+// width needed tracks the 440/400/494px banner height, not the viewport width.
+const desktopSizes = "(min-width: 1024px) 1470px, 1190px";
 ---
 
 <section
@@ -10,18 +43,35 @@ import InstallWidget from "./InstallWidget.astro";
   data-header-surface="dark"
   data-cta
 >
-  <Picture
-    src={ctaBackdrop}
-    alt=""
-    aria-hidden="true"
-    formats={["webp"]}
-    widths={[768, 1200, 1600, 2000, 2560, 2880]}
-    sizes="100vw"
-    quality={85}
-    loading="lazy"
-    decoding="async"
-    class="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
-  />
+  <picture>
+    <source
+      media="(max-width: 639px)"
+      srcset={mobileBackdrop.srcSet.attribute}
+      sizes="100vw"
+      type="image/webp"
+    />
+    <source
+      media="(max-width: 639px)"
+      srcset={mobileBackdropFallback.srcSet.attribute}
+      sizes="100vw"
+      type="image/jpeg"
+    />
+    <source
+      srcset={desktopBackdrop.srcSet.attribute}
+      sizes={desktopSizes}
+      type="image/webp"
+    />
+    <img
+      src={desktopBackdropFallback.src}
+      srcset={desktopBackdropFallback.srcSet.attribute}
+      sizes={desktopSizes}
+      alt=""
+      aria-hidden="true"
+      loading="lazy"
+      decoding="async"
+      class="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+    />
+  </picture>
   <div class="absolute inset-0 bg-[#090909]/35"></div>
   <div
     class="absolute inset-0 bg-gradient-to-t from-[#090909] via-[#090909]/35 to-transparent"
