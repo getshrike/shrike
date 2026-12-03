@@ -2,14 +2,16 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 use rayon::prelude::*;
-use shrike_core::{SNAPSHOT_SCHEMA_VERSION, ShrikeError, ShrikeResult, hash_bytes};
+use shrike_core::{SNAPSHOT_SCHEMA_VERSION, ShrikeError, ShrikeResult, TIMING_ENV, hash_bytes};
 use shrike_syntax::{FileSummary, parse_source};
 
 use crate::cache::{
-    SummaryCache, load_manifest, snapshot_cache_key, write_cache_bytes, write_manifest,
+    CACHE_MANIFEST_VERSION, SummaryCache, default_cache_dir, load_manifest, snapshot_cache_key,
+    write_cache_bytes, write_manifest,
 };
 use crate::payloads::{AnalyzePayload, CacheManifest, ManifestEntry};
 
@@ -22,45 +24,111 @@ pub(crate) struct CacheStats {
     pub(crate) summary_misses: usize,
 }
 
-/// A built snapshot plus its canonical JSON. The JSON is produced once and
-/// reused for the cache file and the protocol response; serializing a
-/// repository-sized snapshot is expensive enough to matter on every scan.
+/// A built snapshot plus its canonical JSON. The JSON is produced on demand so
+/// a lean `scan` response never pays for serializing a repository-sized graph;
+/// callers that need the full snapshot (or the JSON cache) request it once.
 #[derive(Debug)]
 pub(crate) struct Analyzed {
     pub(crate) snapshot: shrike_graph::GraphSnapshot,
-    pub(crate) snapshot_json: String,
+    snapshot_json: OnceLock<String>,
     pub(crate) stats: CacheStats,
+    /// Parsed workspace manifests for host dependency analysis. Empty unless
+    /// the caller asked for them; `scan` needs them inside the response and
+    /// must not walk the repository a second time.
+    pub(crate) manifests: Vec<crate::manifests::PackageManifest>,
+    /// Binary snapshot cache path for this analysis, when one exists. `scan`
+    /// uses it to store and find the lean result sidecar; `delta` uses the key
+    /// to reload the snapshot without piping repository-sized JSON.
+    pub(crate) cache_path: Option<PathBuf>,
+    /// Cache key of the persisted binary snapshot. Present only when the cache
+    /// file was read successfully or written during this analysis, so a host
+    /// can reference it from a later `delta` request.
+    pub(crate) snapshot_key: Option<String>,
+}
+
+/// One working-tree analysis. A lean `scan` can reuse a complete cached
+/// response instead of decoding the snapshot; every other caller needs the
+/// graph itself.
+pub(crate) enum Analysis {
+    Analyzed(Box<Analyzed>),
+    CachedLean { result: Vec<u8> },
 }
 
 impl Analyzed {
-    fn new(snapshot: shrike_graph::GraphSnapshot, stats: CacheStats) -> Self {
-        let snapshot_json = shrike_graph::snapshot_json(&snapshot);
+    fn new(
+        snapshot: shrike_graph::GraphSnapshot,
+        stats: CacheStats,
+        manifests: Vec<crate::manifests::PackageManifest>,
+    ) -> Self {
         Self {
             snapshot,
-            snapshot_json,
+            snapshot_json: OnceLock::new(),
             stats,
+            manifests,
+            cache_path: None,
+            snapshot_key: None,
         }
+    }
+
+    pub(crate) fn snapshot_json(&self) -> &str {
+        self.snapshot_json
+            .get_or_init(|| shrike_graph::snapshot_json(&self.snapshot))
     }
 }
 
 pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed> {
-    if let Some(commit) = payload.git_commit.as_deref() {
-        return analyze_commit(payload, commit);
+    match analyze_with_manifests(payload, false, false)? {
+        Analysis::Analyzed(analyzed) => Ok(*analyzed),
+        Analysis::CachedLean { .. } => unreachable!("lean cache is only requested by scan"),
     }
-    let timing = std::env::var_os("SHRIKE_TIMING").is_some();
+}
+
+/// Analyze for `scan`, allowing a lean response to be served from its sidecar
+/// cache. The snapshot is not decoded when the sidecar hits.
+pub(crate) fn analyze_scan(payload: &AnalyzePayload, lean: bool) -> ShrikeResult<Analysis> {
+    analyze_with_manifests(payload, true, lean)
+}
+
+fn analyze_with_manifests(
+    payload: &AnalyzePayload,
+    collect_manifests: bool,
+    lean: bool,
+) -> ShrikeResult<Analysis> {
+    if let Some(commit) = payload.git_commit.as_deref() {
+        return analyze_commit(payload, commit)
+            .map(|analyzed| Analysis::Analyzed(Box::new(analyzed)));
+    }
+    let timing = std::env::var_os(TIMING_ENV).is_some();
     let started = std::time::Instant::now();
     payload.config.validate().map_err(ShrikeError::Config)?;
     let root = Path::new(&payload.root);
     let shrike_graph::Discovery {
         files,
         cache_inputs,
+        tsconfigs,
+        manifests,
     } = shrike_graph::discover(root, &payload.config);
-    let resolver = shrike_resolve::Resolver::new(root, &files, &payload.config);
+    let resolver = shrike_resolve::Resolver::new_discovered(
+        root,
+        &files,
+        &payload.config,
+        &tsconfigs,
+        &manifests,
+    );
+    // The walk already found every manifest. Parsing the bounded subset here
+    // keeps the host from walking the repository again for dependency
+    // analysis, and only `scan` asks for it.
+    let packages = if collect_manifests {
+        crate::manifests::discover_from_paths(root, &manifests)
+    } else {
+        Vec::new()
+    };
+    let mut packages = Some(packages);
     let discovered = started.elapsed();
     let cache_dir = payload
         .cache_dir
         .as_ref()
-        .map_or_else(|| root.join(".shrike").join("cache"), PathBuf::from);
+        .map_or_else(|| default_cache_dir(root), PathBuf::from);
     let summary_cache = SummaryCache::new(&cache_dir);
     let manifest_path = cache_dir.join("manifest.json");
     let manifest = load_manifest(&manifest_path);
@@ -140,48 +208,83 @@ pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed
         );
     }
     let scanned = started.elapsed();
-    let cache_key = snapshot_cache_key(&payload.config, &resolver.resolver_hash, &entries);
+    let cache_key = snapshot_cache_key(
+        &payload.config,
+        &resolver.resolver_hash,
+        entries
+            .iter()
+            .map(|(path, entry)| (path.as_str(), entry.hash.as_str())),
+    );
     let cache_path = cache_dir
         .join("snapshots")
-        .join(format!("{}.json", cache_key.trim_start_matches("blake3:")));
+        .join(format!("{}.bin", cache_key.trim_start_matches("blake3:")));
     if let Ok(bytes) = fs::read(&cache_path) {
         let cache_read = started.elapsed();
-        if let Ok(snapshot) = serde_json::from_slice::<shrike_graph::GraphSnapshot>(&bytes) {
-            let cache_parsed = started.elapsed();
-            if snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION {
-                let _ = write_manifest(
-                    &manifest_path,
-                    &CacheManifest {
-                        version: 1,
-                        entries,
-                    },
-                );
-                // The cache file is canonical snapshot JSON. Reuse it for the
-                // response instead of re-serializing the snapshot.
-                let snapshot_json = String::from_utf8(bytes)
-                    .map_err(|error| ShrikeError::Protocol(error.to_string()))?;
-                let analyzed = Analyzed {
-                    snapshot,
-                    snapshot_json,
-                    stats: CacheStats {
-                        snapshot_hit: true,
-                        ..CacheStats::default()
-                    },
-                };
-                if timing {
-                    eprintln!(
-                        "shrike timing: discover={}ms scan={}ms cache_read={}ms cache_parse={}ms cache=hit snapshot_hit={} summary_hits={} summary_misses={} total={}ms",
-                        discovered.as_millis(),
-                        (scanned - discovered).as_millis(),
-                        (cache_read - discovered).as_millis(),
-                        (cache_parsed - cache_read).as_millis(),
-                        analyzed.stats.snapshot_hit,
-                        analyzed.stats.summary_hits,
-                        analyzed.stats.summary_misses,
-                        started.elapsed().as_millis()
+        // A lean sidecar is only trusted while the binary snapshot for the same
+        // key is complete. A corrupt or truncated snapshot forces a rebuild,
+        // which also rewrites the sidecar.
+        if crate::snapshot::cache_file_is_intact(&bytes) {
+            if lean {
+                let sidecar = crate::snapshot::lean_sidecar_path(&cache_path);
+                if let Ok(sidecar_bytes) = fs::read(&sidecar)
+                    && let Some(result) = crate::snapshot::decode_lean_result(&sidecar_bytes)
+                {
+                    let cache_parsed = started.elapsed();
+                    let _ = write_manifest(
+                        &manifest_path,
+                        &CacheManifest {
+                            version: CACHE_MANIFEST_VERSION,
+                            entries,
+                        },
                     );
+                    if timing {
+                        eprintln!(
+                            "shrike timing: discover={}ms scan={}ms cache_read={}ms cache_parse={}ms cache=hit-lean snapshot_hit=true summary_hits=0 summary_misses=0 total={}ms",
+                            discovered.as_millis(),
+                            (scanned - discovered).as_millis(),
+                            (cache_read - discovered).as_millis(),
+                            (cache_parsed - cache_read).as_millis(),
+                            started.elapsed().as_millis()
+                        );
+                    }
+                    return Ok(Analysis::CachedLean { result });
                 }
-                return Ok(analyzed);
+            }
+            if let Some(snapshot) = crate::snapshot::decode(&bytes) {
+                let cache_parsed = started.elapsed();
+                if snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION {
+                    let _ = write_manifest(
+                        &manifest_path,
+                        &CacheManifest {
+                            version: CACHE_MANIFEST_VERSION,
+                            entries,
+                        },
+                    );
+                    let mut analyzed = Analyzed::new(
+                        snapshot,
+                        CacheStats {
+                            snapshot_hit: true,
+                            ..CacheStats::default()
+                        },
+                        packages.take().unwrap_or_default(),
+                    );
+                    analyzed.cache_path = Some(cache_path);
+                    analyzed.snapshot_key = Some(cache_key);
+                    if timing {
+                        eprintln!(
+                            "shrike timing: discover={}ms scan={}ms cache_read={}ms cache_parse={}ms cache=hit snapshot_hit={} summary_hits={} summary_misses={} total={}ms",
+                            discovered.as_millis(),
+                            (scanned - discovered).as_millis(),
+                            (cache_read - discovered).as_millis(),
+                            (cache_parsed - cache_read).as_millis(),
+                            analyzed.stats.snapshot_hit,
+                            analyzed.stats.summary_hits,
+                            analyzed.stats.summary_misses,
+                            started.elapsed().as_millis()
+                        );
+                    }
+                    return Ok(Analysis::Analyzed(Box::new(analyzed)));
+                }
             }
         }
     }
@@ -208,24 +311,32 @@ pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed
         .par_iter()
         .filter(|(_, hit)| !hit)
         .for_each(|(summary, _)| summary_cache.store(&summary.path, summary));
+    summary_cache.flush();
     let stored = started.elapsed();
     let summaries: Vec<FileSummary> = hydrated.into_iter().map(|(summary, _)| summary).collect();
     let snapshot = shrike_graph::build_snapshot_with_resolver(summaries, &payload.config, resolver);
     let built = started.elapsed();
-    let analyzed = Analyzed::new(
+    let mut analyzed = Analyzed::new(
         snapshot,
         CacheStats {
             snapshot_hit: false,
             summary_hits,
             summary_misses,
         },
+        packages.take().unwrap_or_default(),
     );
-    // Cache is an optimization. A read-only checkout still analyzes.
-    let _ = write_cache_bytes(&cache_path, analyzed.snapshot_json.as_bytes());
+    analyzed.cache_path = Some(cache_path.clone());
+    // Cache is an optimization. A read-only checkout still analyzes, but a
+    // snapshot key is only advertised when the binary is actually readable.
+    if let Ok(bytes) = crate::snapshot::encode(&analyzed.snapshot)
+        && write_cache_bytes(&cache_path, &bytes).is_ok()
+    {
+        analyzed.snapshot_key = Some(cache_key);
+    }
     let _ = write_manifest(
         &manifest_path,
         &CacheManifest {
-            version: 1,
+            version: CACHE_MANIFEST_VERSION,
             entries,
         },
     );
@@ -244,7 +355,7 @@ pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed
             started.elapsed().as_millis()
         );
     }
-    Ok(analyzed)
+    Ok(Analysis::Analyzed(Box::new(analyzed)))
 }
 
 /// Analyze a commit tree from the Git object database.
@@ -253,56 +364,79 @@ pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed
 /// parsing all use the tree. Summary shards are shared with working-tree runs
 /// by content, so a base analysis reuses every unchanged file.
 fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyzed> {
-    let timing = std::env::var_os("SHRIKE_TIMING").is_some();
+    let timing = std::env::var_os(TIMING_ENV).is_some();
     let started = std::time::Instant::now();
     payload.config.validate().map_err(ShrikeError::Config)?;
     let root = Path::new(&payload.root);
     let git = crate::git::read_tree(root, commit)?;
     let discovered_at = started.elapsed();
-    let shrike_graph::Discovery { files, .. } =
-        shrike_graph::discover_tree(&git.tree, &payload.config);
+    let discovery = shrike_graph::discover_tree(&git.tree, &payload.config);
+    let files = &discovery.files;
     let classified_at = started.elapsed();
-    let resolver = shrike_resolve::Resolver::new_in_tree(
+    let resolver = shrike_resolve::Resolver::new_in_tree_discovered(
         root,
-        &files,
+        files,
         &payload.config,
         std::sync::Arc::clone(&git.tree),
+        &discovery.tsconfigs,
+        &discovery.manifests,
     );
     let cache_dir = payload
         .cache_dir
         .as_ref()
-        .map_or_else(|| root.join(".shrike").join("cache"), PathBuf::from);
+        .map_or_else(|| default_cache_dir(root), PathBuf::from);
     let summary_cache = SummaryCache::new(&cache_dir);
-    let hydrated: Vec<(FileSummary, bool)> = files
+    let hydrated: Vec<(FileSummary, bool, String)> = files
         .par_iter()
         .filter_map(|path| {
             let source = git.tree.read_text(path)?;
             let hash = hash_bytes(source.as_bytes());
             if let Some(summary) = summary_cache.load(path, &hash) {
-                return Some((summary, true));
+                return Some((summary, true, hash));
             }
-            Some((parse_source(path, source), false))
+            Some((parse_source(path, source), false, hash))
         })
         .collect();
     let hydrated_at = started.elapsed();
-    let summary_hits = hydrated.iter().filter(|(_, hit)| *hit).count();
+    let summary_hits = hydrated.iter().filter(|(_, hit, _)| *hit).count();
     let summary_misses = hydrated.len() - summary_hits;
     hydrated
         .par_iter()
-        .filter(|(_, hit)| !hit)
-        .for_each(|(summary, _)| summary_cache.store(&summary.path, summary));
+        .filter(|(_, hit, _)| !hit)
+        .for_each(|(summary, _, _)| summary_cache.store(&summary.path, summary));
+    summary_cache.flush();
     let stored = started.elapsed();
-    let summaries: Vec<FileSummary> = hydrated.into_iter().map(|(summary, _)| summary).collect();
+    let cache_key = snapshot_cache_key(
+        &payload.config,
+        &resolver.resolver_hash,
+        hydrated
+            .iter()
+            .map(|(summary, _, hash)| (summary.path.as_str(), hash.as_str())),
+    );
+    let cache_path = cache_dir
+        .join("snapshots")
+        .join(format!("{}.bin", cache_key.trim_start_matches("blake3:")));
+    let summaries: Vec<FileSummary> = hydrated
+        .into_iter()
+        .map(|(summary, _, _)| summary)
+        .collect();
     let snapshot = shrike_graph::build_snapshot_with_resolver(summaries, &payload.config, resolver);
     let built = started.elapsed();
-    let analyzed = Analyzed::new(
+    let mut analyzed = Analyzed::new(
         snapshot,
         CacheStats {
             snapshot_hit: false,
             summary_hits,
             summary_misses,
         },
+        Vec::new(),
     );
+    analyzed.cache_path = Some(cache_path.clone());
+    if let Ok(bytes) = crate::snapshot::encode(&analyzed.snapshot)
+        && write_cache_bytes(&cache_path, &bytes).is_ok()
+    {
+        analyzed.snapshot_key = Some(cache_key);
+    }
     if timing {
         eprintln!(
             "shrike timing: git_tree={}ms discover={}ms hydrate={}ms store={}ms build={}ms commit={} tree={} files={} summary_hits={} summary_misses={} total={}ms",
@@ -342,6 +476,7 @@ mod tests {
             config: EngineConfig::default(),
             cache_dir: Some(cache.to_string_lossy().into_owned()),
             git_commit: None,
+            include_graph: true,
         }
     }
 
@@ -391,7 +526,7 @@ mod tests {
         assert!(!warm.stats.snapshot_hit);
         assert_eq!(warm.stats.summary_hits, files.len());
         assert_eq!(warm.stats.summary_misses, 0);
-        assert_eq!(warm.snapshot_json, cold.snapshot_json);
+        assert_eq!(warm.snapshot_json(), cold.snapshot_json());
 
         // One edit invalidates the snapshot and exactly one summary.
         write(
@@ -408,12 +543,12 @@ mod tests {
         let cold_cache = temp.path().join("cold-cache");
         let fresh = analyze_payload(&payload(&root, &cold_cache)).expect("fresh analysis");
         assert_eq!(fresh.stats.summary_misses, files.len());
-        assert_eq!(incremental.snapshot_json, fresh.snapshot_json);
+        assert_eq!(incremental.snapshot_json(), fresh.snapshot_json());
 
         // The whole-snapshot cache still short-circuits an unchanged run.
         let repeat = analyze_payload(&payload(&root, &cache)).expect("repeat analysis");
         assert!(repeat.stats.snapshot_hit);
-        assert_eq!(repeat.snapshot_json, fresh.snapshot_json);
+        assert_eq!(repeat.snapshot_json(), fresh.snapshot_json());
     }
 
     #[test]
@@ -439,7 +574,7 @@ mod tests {
         assert!(!warm.stats.snapshot_hit);
         assert_eq!(warm.stats.summary_hits, files.len());
         assert_eq!(warm.stats.summary_misses, 0);
-        assert_eq!(warm.snapshot_json, cold.snapshot_json);
+        assert_eq!(warm.snapshot_json(), cold.snapshot_json());
     }
 
     #[test]
@@ -474,12 +609,12 @@ mod tests {
         let warm = analyze_payload(&payload(&root, &cache)).expect("warm analysis");
         assert_eq!(warm.stats.summary_hits, 1);
         assert_eq!(warm.stats.summary_misses, 1);
-        assert!(warm.snapshot_json.contains("src/moved.ts"));
-        assert!(!warm.snapshot_json.contains("src/original.ts"));
+        assert!(warm.snapshot_json().contains("src/moved.ts"));
+        assert!(!warm.snapshot_json().contains("src/original.ts"));
 
         let cold_cache = temp.path().join("cold-cache");
         let fresh = analyze_payload(&payload(&root, &cold_cache)).expect("fresh analysis");
-        assert_eq!(warm.snapshot_json, fresh.snapshot_json);
+        assert_eq!(warm.snapshot_json(), fresh.snapshot_json());
     }
 
     /// Create the minimal `.git` layout that `gix_discover` recognizes and
@@ -611,7 +746,7 @@ mod tests {
         let clean = analyze_payload(&payload(&root, &cache)).expect("clean worktree analysis");
         let historical = analyze_payload(&commit_payload(&root, &cache, &commit.to_string()))
             .expect("commit analysis");
-        assert_eq!(historical.snapshot_json, clean.snapshot_json);
+        assert_eq!(historical.snapshot_json(), clean.snapshot_json());
         assert_eq!(historical.stats.summary_misses, 0);
         assert_eq!(historical.stats.summary_hits, clean.stats.summary_misses);
 
@@ -622,10 +757,10 @@ mod tests {
         write(&root, "src/untracked.ts", "export const extra = 3;\n");
         let again = analyze_payload(&commit_payload(&root, &cache, &commit.to_string()))
             .expect("commit analysis after edits");
-        assert_eq!(again.snapshot_json, clean.snapshot_json);
-        assert!(again.snapshot_json.contains("src/b.ts"));
-        assert!(!again.snapshot_json.contains("src/untracked.ts"));
-        assert!(!again.snapshot_json.contains("edited"));
+        assert_eq!(again.snapshot_json(), clean.snapshot_json());
+        assert!(again.snapshot_json().contains("src/b.ts"));
+        assert!(!again.snapshot_json().contains("src/untracked.ts"));
+        assert!(!again.snapshot_json().contains("edited"));
     }
 
     #[test]
@@ -661,9 +796,9 @@ mod tests {
         let clean = analyze_payload(&payload(&project, &cache)).expect("clean project analysis");
         let historical = analyze_payload(&commit_payload(&project, &cache, &commit.to_string()))
             .expect("historical project analysis");
-        assert_eq!(historical.snapshot_json, clean.snapshot_json);
-        assert!(historical.snapshot_json.contains("src/a.ts"));
-        assert!(!historical.snapshot_json.contains("apps/api"));
+        assert_eq!(historical.snapshot_json(), clean.snapshot_json());
+        assert!(historical.snapshot_json().contains("src/a.ts"));
+        assert!(!historical.snapshot_json().contains("apps/api"));
 
         // The project directory did not exist at this older commit. Analysis
         // succeeds with an empty tree rather than reading the working copy.
@@ -734,7 +869,7 @@ mod tests {
         assert_eq!(target(&clean.snapshot).as_deref(), Some("src/a.ts"));
         assert_eq!(target(&head.snapshot).as_deref(), Some("app/b.ts"));
         assert_eq!(target(&historical.snapshot).as_deref(), Some("src/a.ts"));
-        assert_eq!(historical.snapshot_json, clean.snapshot_json);
+        assert_eq!(historical.snapshot_json(), clean.snapshot_json());
     }
 
     #[test]
@@ -860,18 +995,17 @@ mod tests {
         );
         let head = analyze_payload(&payload(&root, &cache)).expect("head");
 
-        let request = shrike_protocol::Request {
-            protocol_version: "1.0".to_string(),
-            id: "req_guard_sources".to_string(),
-            command: "guard".to_string(),
-            payload: serde_json::json!({
+        let request = shrike_protocol::Request::new(
+            "req_guard_sources",
+            "guard",
+            serde_json::json!({
                 "baseRoot": root.to_string_lossy(),
                 "headRoot": root.to_string_lossy(),
                 "baseSnapshot": base.snapshot,
                 "headSnapshot": head.snapshot,
                 "gitCommit": commit.to_string(),
             }),
-        };
+        );
         let crate::dispatch::DispatchResult::Json(value) =
             crate::dispatch::dispatch(&request).expect("guard")
         else {
