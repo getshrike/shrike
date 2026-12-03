@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use shrike_core::{EngineConfig, hash_json, short_hash};
+use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, EngineConfig, hash_json, short_hash};
 use shrike_delta::DeltaReport;
 use shrike_graph::GraphSnapshot;
 
@@ -148,7 +148,7 @@ pub fn build_plan(
         .len();
     let total_lines: u32 = batches.iter().map(|batch| batch.lines).sum();
     DeletionPlan {
-        schema_version: "1.0".to_string(),
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
         id: plan_id,
         base: delta.base.clone(),
         head: delta.head.clone(),

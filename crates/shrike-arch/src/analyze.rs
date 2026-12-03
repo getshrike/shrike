@@ -5,8 +5,8 @@ use crate::types::{
     ZoneRule,
 };
 use globset::{Glob, GlobMatcher, GlobSet, GlobSetBuilder};
-use shrike_core::hash_bytes;
 use shrike_core::module_symbol_key;
+use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, hash_bytes};
 use shrike_graph::GraphSnapshot;
 
 struct ZoneMatcher {
@@ -398,7 +398,7 @@ pub fn analyze(snapshot: &GraphSnapshot, options: &ArchOptions) -> ArchReport {
     }
 
     ArchReport {
-        schema_version: "1.0".to_string(),
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
         graph_hash: snapshot.graph_hash.clone(),
         summary: ArchSummary {
             cycles: u32::try_from(cycles.len()).unwrap_or(0),

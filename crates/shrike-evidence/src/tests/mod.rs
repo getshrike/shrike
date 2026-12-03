@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use shrike_core::{Span, hash_json};
+use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, PROTOCOL_VERSION, Span, hash_json};
 use shrike_graph::{FileRecord, GraphSnapshot, SymbolRecord};
 
 mod augment;
@@ -18,8 +18,8 @@ fn snapshot() -> GraphSnapshot {
         end_line: 1,
     };
     GraphSnapshot {
-        schema_version: "1.0".into(),
-        protocol_version: "1.0".into(),
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.into(),
+        protocol_version: PROTOCOL_VERSION.into(),
         tool_version: "1.0.0".into(),
         config_hash: "blake3:00".into(),
         resolver_hash: "blake3:00".into(),

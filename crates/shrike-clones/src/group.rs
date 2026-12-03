@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use shrike_core::{hash_bytes, is_declaration_file};
+use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, hash_bytes, is_declaration_file};
 
 use crate::index;
 use crate::lexer::{Token, lex};
@@ -396,7 +396,7 @@ pub fn detect(
     };
 
     DuplicationReport {
-        schema_version: "1.0".to_string(),
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
         graph_hash: graph_hash.to_string(),
         options: OptionsRecord {
             mode: options.mode.as_str().to_string(),
