@@ -413,9 +413,17 @@ animate layout properties.
   the shared `TerminalFrame` chrome, tab row, and terminal-line styles; the CI
   preview is a check card. The highlight slides over 220ms, the preview
   cross-fades over 200ms, and the panel enters at 180ms opacity with a 500ms
-  transform. Item clicks are inert until feature pages exist. On mobile the
-  same features expand inside the menu. Reduced motion removes the transitions.
-  Source: `@src/components/FeaturesMenu.astro`.
+  transform. Each item links to its feature page. On mobile the same features
+  expand inside the menu and link to the same pages. Reduced motion removes the
+  transitions. Source: `@src/components/FeaturesMenu.astro`.
+- **Feature pages** — six prerendered pages at `/features/<slug>` reuse the
+  header, announcement, CTA, and footer. Each opens with a breadcrumb, a
+  left-aligned headline, three quick facts, and a wave-backed terminal sample
+  from `FeatureSample.astro`. The body is a `220px` sticky "In this feature"
+  rail beside numbered sections, a step list, command rows, and docs links;
+  three related-feature cards close the content before the CTA. Edges stay flat
+  and square except the shared terminal frame. Source:
+  `@src/pages/features/[slug].astro`.
 - **Agent setup button** — a square outlined button at the bottom-right of the
   hero install widget, opposite the package-manager tabs and matched to their
   height. It reads "Setup with agent", carries 14px ink-coloured icons for

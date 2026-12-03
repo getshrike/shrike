@@ -1,0 +1,422 @@
+---
+import { Picture } from "astro:assets";
+import terminalBackdrop from "../../assets/images/terminal-backdrop.jpg";
+import AnnouncementBar from "../../components/AnnouncementBar.astro";
+import CtaSection from "../../components/CtaSection.astro";
+import ExternalArrow from "../../components/ExternalArrow.astro";
+import FeatureSample from "../../components/FeatureSample.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import SiteHeader from "../../components/SiteHeader.astro";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { DOCS_URL } from "../../consts";
+import { FEATURE_PAGES } from "../../feature-pages";
+import {
+  SITE_FEATURES,
+  featureHref,
+  getFeature,
+  type SiteFeature,
+} from "../../features";
+
+export function getStaticPaths() {
+  return SITE_FEATURES.map((feature) => ({
+    params: { slug: feature.slug },
+    props: { feature },
+  }));
+}
+
+interface Props {
+  feature: SiteFeature;
+}
+
+const { feature } = Astro.props;
+const content = FEATURE_PAGES[feature.slug];
+const related = content.related.map((slug) => getFeature(slug));
+const external = { target: "_blank", rel: "noopener noreferrer" } as const;
+const sectionId = (index: number) => `section-${index + 1}`;
+---
+
+<BaseLayout
+  title={`${feature.label} | Shrike`}
+  description={content.metaDescription}
+>
+  <AnnouncementBar />
+  <SiteHeader />
+  <main id="main">
+    <section
+      class="relative w-full overflow-hidden bg-[#FCFCFC] pt-10 pb-16 sm:pt-12 sm:pb-20 lg:pt-14 lg:pb-24"
+    >
+      <div
+        class="pointer-events-none absolute inset-0 bg-cover bg-center opacity-50"
+        style="background-image: url('/patterns/hero-pattern-bg-1.svg')"
+        aria-hidden="true"
+      >
+      </div>
+
+      <div
+        class="relative z-10 mx-auto w-full max-w-[1400px] px-6 sm:px-8 lg:px-12"
+      >
+        <nav aria-label="Breadcrumb">
+          <ol
+            class="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#787C85] sm:text-[12px]"
+          >
+            <li><a class="feature-page-breadcrumb" href="/">Shrike</a></li>
+            <li aria-hidden="true">/</li>
+            <li><span>Features</span></li>
+            <li aria-hidden="true">/</li>
+            <li aria-current="page" class="text-[#252525]">
+              {feature.label}
+            </li>
+          </ol>
+        </nav>
+
+        <div
+          class="mt-10 grid gap-10 sm:mt-12 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-end lg:gap-16"
+        >
+          <div class="min-w-0">
+            <h1
+              class="max-w-[900px] font-sans text-[2.25rem] leading-[1.08] font-normal tracking-[-0.045em] text-[#252525] sm:text-[2.75rem] md:text-[3.25rem] lg:text-[3.5rem] xl:text-[4rem]"
+            >
+              {content.headline}
+            </h1>
+            <p
+              class="mt-5 max-w-[720px] text-[16px] leading-[1.65] text-[#52525B] sm:mt-6 sm:text-[18px]"
+            >
+              {content.intro}
+            </p>
+            <div class="mt-8 flex flex-wrap items-center gap-3">
+              <a
+                class="inline-flex h-10 items-center justify-center border border-[#171717] bg-[#171717] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#262626] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717]"
+                href="/#install"
+              >
+                Install Shrike
+              </a>
+              <a
+                class="feature-page-outline inline-flex h-10 items-center justify-center gap-2 border border-[#D0D0D0] bg-white px-5 text-[14px] font-medium text-[#252525] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+                href={DOCS_URL}
+                {...external}
+              >
+                Read the docs
+                <ExternalArrow />
+              </a>
+            </div>
+          </div>
+
+          <ul class="border-t border-[#D0D0D0]">
+            {
+              content.facts.map((fact) => (
+                <li class="border-b border-[#D0D0D0] py-3.5 text-[14px] leading-[1.45] text-[#52525B]">
+                  {fact}
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+
+        <div class="mt-12 sm:mt-16 lg:mt-20">
+          <div
+            class="relative aspect-[2888/3808] w-full overflow-hidden rounded-lg border border-neutral-300/80 bg-[#c9c9c9] sm:aspect-[1304/680] sm:rounded-xl"
+            aria-hidden="true"
+          >
+            <Picture
+              src={terminalBackdrop}
+              alt=""
+              aria-hidden="true"
+              formats={["webp"]}
+              widths={[480, 720, 960, 1300, 1920, 2560]}
+              sizes="(min-width: 1536px) 1304px, (min-width: 1024px) calc(100vw - 96px), (min-width: 640px) calc(100vw - 64px), 480px"
+              quality={85}
+              priority
+              class="absolute inset-0 h-full w-full object-cover object-center"
+            />
+            <div class="absolute inset-0 bg-black/20"></div>
+            <FeatureSample feature={feature} layout="page" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section
+      class="w-full border-t border-[#D0D0D0] bg-[#FCFCFC] py-16 sm:py-20 lg:py-24"
+      aria-labelledby="feature-detail-heading"
+    >
+      <div
+        class="mx-auto w-full max-w-[1400px] px-6 sm:px-8 lg:px-12"
+      >
+        <div
+          class="grid gap-10 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-12"
+        >
+          <aside>
+            <div class="lg:sticky lg:top-[96px]">
+              <p class="feature-page-side-label">In this feature</p>
+              <nav aria-label="On this page" class="mt-4 flex flex-col gap-2">
+                {
+                  content.sections.map((section, index) => (
+                    <a
+                      class="feature-page-nav-link text-[15px] leading-[1.45] text-[#787C85] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+                      href={`#${sectionId(index)}`}
+                    >
+                      {section.title}
+                    </a>
+                  ))
+                }
+                <a
+                  class="feature-page-nav-link text-[15px] leading-[1.45] text-[#787C85] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+                  href="#how-it-works"
+                >
+                  How it works
+                </a>
+                <a
+                  class="feature-page-nav-link text-[15px] leading-[1.45] text-[#787C85] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+                  href="#commands"
+                >
+                  Commands
+                </a>
+              </nav>
+
+              <p class="feature-page-side-label mt-10">Related</p>
+              <ul class="mt-4 flex flex-col gap-2">
+                {
+                  related.map((item) => (
+                    <li>
+                      <a
+                        class="feature-page-nav-link text-[15px] leading-[1.45] text-[#787C85] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+                        href={featureHref(item.slug)}
+                      >
+                        {item.label}
+                      </a>
+                    </li>
+                  ))
+                }
+              </ul>
+            </div>
+          </aside>
+
+          <div
+            class="min-w-0 border-t border-[#D0D0D0] pt-10 lg:border-t-0 lg:border-l lg:border-[#D0D0D0] lg:pt-0 lg:pl-10"
+          >
+            <h2
+              id="feature-detail-heading"
+              class="font-sans text-[26px] leading-[1.375] tracking-[-0.03em] text-[#252525] sm:text-[28px] lg:text-[30px]"
+            >
+              {feature.label}
+            </h2>
+
+            <div class="mt-10">
+              {
+                content.sections.map((section, index) => (
+                  <section
+                    id={sectionId(index)}
+                    class={`scroll-mt-24 ${
+                      index > 0
+                        ? "mt-12 border-t border-[#D0D0D0] pt-12"
+                        : ""
+                    }`}
+                  >
+                    <div class="grid gap-4 md:grid-cols-[44px_minmax(0,1fr)] md:gap-6">
+                      <span
+                        class="font-mono text-[12px] leading-6 text-[#787C85]"
+                        aria-hidden="true"
+                      >
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <div>
+                        <h3 class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#252525] sm:text-[22px]">
+                          {section.title}
+                        </h3>
+                        <p class="mt-3 max-w-[680px] text-[16px] leading-[1.65] text-[#52525B]">
+                          {section.body}
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+                ))
+              }
+            </div>
+
+            <section id="how-it-works" class="mt-14 scroll-mt-24 border-t border-[#D0D0D0] pt-12">
+              <div class="grid gap-4 md:grid-cols-[44px_minmax(0,1fr)] md:gap-6">
+                <span
+                  class="font-mono text-[12px] leading-6 text-[#787C85]"
+                  aria-hidden="true">→</span
+                >
+                <div>
+                  <h3 class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#252525] sm:text-[22px]">
+                    How it works
+                  </h3>
+                  <ol class="mt-6 border-t border-[#D0D0D0]">
+                    {
+                      content.steps.map((step, index) => (
+                        <li class="grid gap-2 border-b border-[#D0D0D0] py-5 md:grid-cols-[44px_180px_minmax(0,1fr)] md:gap-6">
+                          <span
+                            class="font-mono text-[12px] leading-6 text-[#787C85]"
+                            aria-hidden="true"
+                          >
+                            {String(index + 1).padStart(2, "0")}
+                          </span>
+                          <h4 class="text-[16px] leading-[1.45] font-medium text-[#252525]">
+                            {step.title}
+                          </h4>
+                          <p class="max-w-[620px] text-[15px] leading-[1.6] text-[#52525B]">
+                            {step.body}
+                          </p>
+                        </li>
+                      ))
+                    }
+                  </ol>
+                </div>
+              </div>
+            </section>
+
+            <section id="commands" class="mt-14 scroll-mt-24 border-t border-[#D0D0D0] pt-12">
+              <div class="grid gap-4 md:grid-cols-[44px_minmax(0,1fr)] md:gap-6">
+                <span
+                  class="font-mono text-[12px] leading-6 text-[#787C85]"
+                  aria-hidden="true">$</span
+                >
+                <div>
+                  <h3 class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#252525] sm:text-[22px]">
+                    Commands
+                  </h3>
+                  <div class="mt-6 border-y border-[#D0D0D0]">
+                    {
+                      content.commands.map((item) => (
+                        <div class="grid gap-2 border-b border-[#D0D0D0] py-5 last:border-b-0 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:gap-8">
+                          <code class="break-words font-mono text-[13px] leading-5 text-[#252525]">
+                            {item.command}
+                          </code>
+                          <p class="text-[15px] leading-[1.6] text-[#52525B]">
+                            {item.body}
+                          </p>
+                        </div>
+                      ))
+                    }
+                  </div>
+
+                  <div class="mt-8 flex flex-wrap gap-x-6 gap-y-3">
+                    {
+                      content.docs.map((item) => (
+                        <a
+                          class="feature-page-docs-link inline-flex items-center gap-1.5 border-b border-[#252525] pb-0.5 text-[14px] leading-[1.45] text-[#252525] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+                          href={item.href}
+                          {...external}
+                        >
+                          {item.label}
+                          <ExternalArrow />
+                        </a>
+                      ))
+                    }
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section
+      class="w-full border-t border-[#D0D0D0] bg-[#FCFCFC] py-16 sm:py-20 lg:py-24"
+      aria-labelledby="related-heading"
+    >
+      <div class="mx-auto w-full max-w-[1400px] px-6 sm:px-8 lg:px-12">
+        <div class="grid gap-10 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-12">
+          <p class="feature-page-side-label">Keep looking</p>
+          <div class="min-w-0 border-t border-[#D0D0D0] pt-10 lg:border-t-0 lg:border-l lg:border-[#D0D0D0] lg:pt-0 lg:pl-10">
+            <h2
+              id="related-heading"
+              class="font-sans text-[26px] leading-[1.375] tracking-[-0.03em] text-[#252525] sm:text-[28px] lg:text-[30px]"
+            >
+              Related features
+            </h2>
+            <div
+              class="mt-8 grid gap-px overflow-hidden border border-[#D0D0D0] bg-[#D0D0D0] md:grid-cols-3"
+            >
+              {
+                related.map((item) => (
+                  <a
+                    class="feature-page-related group flex flex-col justify-between gap-8 bg-[#FCFCFC] p-6 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#252525]"
+                    href={featureHref(item.slug)}
+                  >
+                    <div>
+                      <h3 class="font-sans text-[18px] leading-[1.375] tracking-[-0.02em] text-[#252525]">
+                        {item.label}
+                      </h3>
+                      <p class="mt-2 text-[14px] leading-[1.5] text-[#787C85]">
+                        {item.description}
+                      </p>
+                    </div>
+                    <span class="inline-flex items-center gap-2 text-[13px] text-[#52525B]">
+                      Read feature
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M5 12h14"></path>
+                        <path d="m13 6 6 6-6 6"></path>
+                      </svg>
+                    </span>
+                  </a>
+                ))
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <CtaSection />
+  </main>
+  <SiteFooter />
+</BaseLayout>
+
+<style>
+  .feature-page-breadcrumb,
+  .feature-page-outline,
+  .feature-page-nav-link,
+  .feature-page-docs-link,
+  .feature-page-related {
+    text-decoration: none;
+  }
+
+  .feature-page-breadcrumb:hover,
+  .feature-page-nav-link:hover,
+  .feature-page-docs-link:hover {
+    color: #252525;
+  }
+
+  .feature-page-outline:hover {
+    border-color: #a3a3a3;
+  }
+
+  .feature-page-docs-link:hover {
+    color: #787c85;
+  }
+
+  .feature-page-side-label {
+    font-size: 20px;
+    line-height: 1.375;
+    letter-spacing: -0.02em;
+    color: #787c85;
+  }
+
+  .feature-page-related:hover {
+    background-color: #ffffff;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .feature-page-outline,
+    .feature-page-nav-link,
+    .feature-page-docs-link,
+    .feature-page-related {
+      transition: none;
+    }
+  }
+</style>

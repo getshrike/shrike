@@ -85,6 +85,7 @@ phase to send every `www.getshrike.dev` request to the same path and query on
 ```text
 src/
   pages/index.astro        landing page
+  pages/features/[slug].astro six feature pages linked from the header menu
   pages/privacy.astro      privacy policy
   pages/changelog.astro    release history from the root CHANGELOG.md
   pages/llms.txt.ts        AI-facing site summary
