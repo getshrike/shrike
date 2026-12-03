@@ -2,7 +2,7 @@
 import { booleanFlag, commandBooleanFlags, parseArgs } from "./args.ts";
 import { repoRoot } from "./config.ts";
 import { CliError, ExitCode, isCliError, UsageError } from "./errors.ts";
-import { writeJson, writeJsonError, writeStderr } from "./output.ts";
+import { writeJsonError, writeStderr } from "./output.ts";
 import { printCiHelp, printCleanupHelp, printHelp, printInstallHelp } from "./render.ts";
 import { commandRow } from "./commands/spec.ts";
 

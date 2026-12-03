@@ -2,29 +2,37 @@
 /**
  * npm launcher.
  *
- * The published package ships compiled JavaScript in `dist/`. This tiny
- * launcher keeps the command name stable and forwards stdio, signals, and the
- * exit code without re-implementing the CLI.
+ * Enables Node's on-disk compile cache, then runs the bundled CLI in this
+ * process. Running in-process keeps the published command to one Node start
+ * instead of spawning a second copy of the runtime. The cache is optional: a
+ * missing or read-only cache directory must never block a command.
  */
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import * as nodeModule from "node:module";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const entry = join(here, "..", "dist", "main.js");
-const child = spawn(process.execPath, [entry, ...process.argv.slice(2)], {
-  stdio: "inherit",
-  env: process.env,
-});
-
-child.on("error", (error) => {
-  process.stderr.write(`shrike: could not start the CLI: ${error.message}\n`);
-  process.exitCode = 4;
-});
-child.on("exit", (code, signal) => {
-  if (signal) {
-    process.kill(process.pid, signal);
-    return;
+function cacheDirectory() {
+  if (process.platform === "darwin") {
+    return join(homedir(), "Library", "Caches", "getshrike", "compile-cache");
   }
-  process.exitCode = code ?? 4;
-});
+  if (process.platform === "win32") {
+    return join(
+      process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"),
+      "getshrike",
+      "compile-cache",
+    );
+  }
+  return join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "getshrike", "compile-cache");
+}
+
+// `enableCompileCache` arrived in Node 22.1. Older Node 22 releases still run
+// the CLI; they just compile the bundle on every start.
+if (typeof nodeModule.enableCompileCache === "function") {
+  try {
+    nodeModule.enableCompileCache(process.env.NODE_COMPILE_CACHE || cacheDirectory());
+  } catch {
+    // The CLI still runs when the cache cannot be created or written.
+  }
+}
+
+await import("../dist/main.js");
