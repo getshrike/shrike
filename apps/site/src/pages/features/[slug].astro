@@ -55,23 +55,7 @@ const sectionId = (index: number) => `section-${index + 1}`;
       <div
         class="relative z-10 mx-auto w-full max-w-[1400px] px-6 sm:px-8 lg:px-12"
       >
-        <nav aria-label="Breadcrumb">
-          <ol
-            class="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#787C85] sm:text-[12px]"
-          >
-            <li><a class="feature-page-breadcrumb" href="/">Shrike</a></li>
-            <li aria-hidden="true">/</li>
-            <li><span>Features</span></li>
-            <li aria-hidden="true">/</li>
-            <li aria-current="page" class="text-[#252525]">
-              {feature.label}
-            </li>
-          </ol>
-        </nav>
-
-        <div
-          class="mt-10 grid gap-10 sm:mt-12 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-end lg:gap-16"
-        >
+        <div class="mt-10 sm:mt-12">
           <div class="min-w-0">
             <h1
               class="max-w-[900px] font-sans text-[2.25rem] leading-[1.08] font-normal tracking-[-0.045em] text-[#252525] sm:text-[2.75rem] md:text-[3.25rem] lg:text-[3.5rem] xl:text-[4rem]"
@@ -100,16 +84,6 @@ const sectionId = (index: number) => `section-${index + 1}`;
               </a>
             </div>
           </div>
-
-          <ul class="border-t border-[#D0D0D0]">
-            {
-              content.facts.map((fact) => (
-                <li class="border-b border-[#D0D0D0] py-3.5 text-[14px] leading-[1.45] text-[#52525B]">
-                  {fact}
-                </li>
-              ))
-            }
-          </ul>
         </div>
 
         <div class="mt-12 sm:mt-16 lg:mt-20">
@@ -212,21 +186,13 @@ const sectionId = (index: number) => `section-${index + 1}`;
                         : ""
                     }`}
                   >
-                    <div class="grid gap-4 md:grid-cols-[44px_minmax(0,1fr)] md:gap-6">
-                      <span
-                        class="font-mono text-[12px] leading-6 text-[#787C85]"
-                        aria-hidden="true"
-                      >
-                        {String(index + 1).padStart(2, "0")}
-                      </span>
-                      <div>
-                        <h3 class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#252525] sm:text-[22px]">
-                          {section.title}
-                        </h3>
-                        <p class="mt-3 max-w-[680px] text-[16px] leading-[1.65] text-[#52525B]">
-                          {section.body}
-                        </p>
-                      </div>
+                    <div>
+                      <h3 class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#252525] sm:text-[22px]">
+                        {section.title}
+                      </h3>
+                      <p class="mt-3 max-w-[680px] text-[16px] leading-[1.65] text-[#52525B]">
+                        {section.body}
+                      </p>
                     </div>
                   </section>
                 ))
@@ -234,78 +200,66 @@ const sectionId = (index: number) => `section-${index + 1}`;
             </div>
 
             <section id="how-it-works" class="mt-14 scroll-mt-24 border-t border-[#D0D0D0] pt-12">
-              <div class="grid gap-4 md:grid-cols-[44px_minmax(0,1fr)] md:gap-6">
-                <span
-                  class="font-mono text-[12px] leading-6 text-[#787C85]"
-                  aria-hidden="true">→</span
-                >
-                <div>
-                  <h3 class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#252525] sm:text-[22px]">
-                    How it works
-                  </h3>
-                  <ol class="mt-6 border-t border-[#D0D0D0]">
-                    {
-                      content.steps.map((step, index) => (
-                        <li class="grid gap-2 border-b border-[#D0D0D0] py-5 md:grid-cols-[44px_180px_minmax(0,1fr)] md:gap-6">
-                          <span
-                            class="font-mono text-[12px] leading-6 text-[#787C85]"
-                            aria-hidden="true"
-                          >
-                            {String(index + 1).padStart(2, "0")}
-                          </span>
-                          <h4 class="text-[16px] leading-[1.45] font-medium text-[#252525]">
-                            {step.title}
-                          </h4>
-                          <p class="max-w-[620px] text-[15px] leading-[1.6] text-[#52525B]">
-                            {step.body}
-                          </p>
-                        </li>
-                      ))
-                    }
-                  </ol>
-                </div>
+              <div>
+                <h3 class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#252525] sm:text-[22px]">
+                  How it works
+                </h3>
+                <ol class="mt-6 border-t border-[#D0D0D0]">
+                  {
+                    content.steps.map((step, index) => (
+                      <li class="grid gap-2 border-b border-[#D0D0D0] py-5 md:grid-cols-[44px_180px_minmax(0,1fr)] md:gap-6">
+                        <span
+                          class="font-mono text-[12px] leading-6 text-[#787C85]"
+                          aria-hidden="true"
+                        >
+                          {String(index + 1).padStart(2, "0")}
+                        </span>
+                        <h4 class="text-[16px] leading-[1.45] font-medium text-[#252525]">
+                          {step.title}
+                        </h4>
+                        <p class="max-w-[620px] text-[15px] leading-[1.6] text-[#52525B]">
+                          {step.body}
+                        </p>
+                      </li>
+                    ))
+                  }
+                </ol>
               </div>
             </section>
 
             <section id="commands" class="mt-14 scroll-mt-24 border-t border-[#D0D0D0] pt-12">
-              <div class="grid gap-4 md:grid-cols-[44px_minmax(0,1fr)] md:gap-6">
-                <span
-                  class="font-mono text-[12px] leading-6 text-[#787C85]"
-                  aria-hidden="true">$</span
-                >
-                <div>
-                  <h3 class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#252525] sm:text-[22px]">
-                    Commands
-                  </h3>
-                  <div class="mt-6 border-y border-[#D0D0D0]">
-                    {
-                      content.commands.map((item) => (
-                        <div class="grid gap-2 border-b border-[#D0D0D0] py-5 last:border-b-0 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:gap-8">
-                          <code class="break-words font-mono text-[13px] leading-5 text-[#252525]">
-                            {item.command}
-                          </code>
-                          <p class="text-[15px] leading-[1.6] text-[#52525B]">
-                            {item.body}
-                          </p>
-                        </div>
-                      ))
-                    }
-                  </div>
+              <div>
+                <h3 class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#252525] sm:text-[22px]">
+                  Commands
+                </h3>
+                <div class="mt-6 border-y border-[#D0D0D0]">
+                  {
+                    content.commands.map((item) => (
+                      <div class="grid gap-2 border-b border-[#D0D0D0] py-5 last:border-b-0 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:gap-8">
+                        <code class="break-words font-mono text-[13px] leading-5 text-[#252525]">
+                          {item.command}
+                        </code>
+                        <p class="text-[15px] leading-[1.6] text-[#52525B]">
+                          {item.body}
+                        </p>
+                      </div>
+                    ))
+                  }
+                </div>
 
-                  <div class="mt-8 flex flex-wrap gap-x-6 gap-y-3">
-                    {
-                      content.docs.map((item) => (
-                        <a
-                          class="feature-page-docs-link inline-flex items-center gap-1.5 border-b border-[#252525] pb-0.5 text-[14px] leading-[1.45] text-[#252525] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
-                          href={item.href}
-                          {...external}
-                        >
-                          {item.label}
-                          <ExternalArrow />
-                        </a>
-                      ))
-                    }
-                  </div>
+                <div class="mt-8 flex flex-wrap gap-x-6 gap-y-3">
+                  {
+                    content.docs.map((item) => (
+                      <a
+                        class="feature-page-docs-link inline-flex items-center gap-1.5 border-b border-[#252525] pb-0.5 text-[14px] leading-[1.45] text-[#252525] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+                        href={item.href}
+                        {...external}
+                      >
+                        {item.label}
+                        <ExternalArrow />
+                      </a>
+                    ))
+                  }
                 </div>
               </div>
             </section>
@@ -378,7 +332,6 @@ const sectionId = (index: number) => `section-${index + 1}`;
 </BaseLayout>
 
 <style>
-  .feature-page-breadcrumb,
   .feature-page-outline,
   .feature-page-nav-link,
   .feature-page-docs-link,
@@ -386,7 +339,6 @@ const sectionId = (index: number) => `section-${index + 1}`;
     text-decoration: none;
   }
 
-  .feature-page-breadcrumb:hover,
   .feature-page-nav-link:hover,
   .feature-page-docs-link:hover {
     color: #252525;

@@ -25,7 +25,6 @@ export interface FeaturePageContent {
   metaDescription: string;
   headline: string;
   intro: string;
-  facts: string[];
   sections: FeaturePageSection[];
   steps: FeaturePageStep[];
   commands: FeaturePageCommand[];
@@ -43,7 +42,6 @@ export const FEATURE_PAGES: Record<FeatureSlug, FeaturePageContent> = {
     headline: "Find the code this branch orphaned.",
     intro:
       "A change removes a caller, replaces a component, or retires a route. The code behind it stops being reachable even when the diff never touched the file. Shrike compares the merge base with your branch and reports only what became dead.",
-    facts: ["Whole-graph analysis", "Read-only", "Any file, not just the diff"],
     sections: [
       {
         title: "Start from reachability",
@@ -99,7 +97,6 @@ export const FEATURE_PAGES: Record<FeatureSlug, FeaturePageContent> = {
     headline: "See every candidate before you change anything.",
     intro:
       "shrike scan reports the current dead-code state with evidence: candidate symbols and files, unused members, diagnostics, and the reasons protected code stayed. It runs on the tree you have now and never edits source.",
-    facts: ["Current state", "Members and diagnostics", "Read-only"],
     sections: [
       {
         title: "A candidate needs proof",
@@ -155,11 +152,6 @@ export const FEATURE_PAGES: Record<FeatureSlug, FeaturePageContent> = {
     headline: "Delete it in batches that pass your checks.",
     intro:
       "Shrike deletes only code it proved unreachable, in batches small enough to verify. Each batch runs your checks against a baseline in a worktree. A regression is bisected, reverted, and retried; nothing unverified is committed.",
-    facts: [
-      "Worktree by default",
-      "Baseline-relative checks",
-      "No commits to base",
-    ],
     sections: [
       {
         title: "Batches stay independent",
@@ -222,7 +214,6 @@ export const FEATURE_PAGES: Record<FeatureSlug, FeaturePageContent> = {
     headline: "Leave proof you can re-check.",
     intro:
       "Every verified batch writes a content-addressed receipt. It records what was planned, what changed, which checks ran, and how the batch ended. The receipt is portable JSON, not a log line.",
-    facts: ["Per batch", "Content-addressed", "Re-checkable"],
     sections: [
       {
         title: "The record",
@@ -278,7 +269,6 @@ export const FEATURE_PAGES: Record<FeatureSlug, FeaturePageContent> = {
     headline: "Fail only on newly dead code.",
     intro:
       "A repository-wide dead-code total fails every pull request because of legacy debt. Shrike's CI gate reads the delta instead: code that was live at the merge base and is dead at the branch head. Keep it advisory or make only new findings blocking.",
-    facts: ["Pull-request scoped", "Read-only delta", "Advisory or blocking"],
     sections: [
       {
         title: "Gate the change, not the backlog",
@@ -334,7 +324,6 @@ export const FEATURE_PAGES: Record<FeatureSlug, FeaturePageContent> = {
     headline: "Give your coding agent a cleanup loop.",
     intro:
       "Shrike installs a portable skill, optional client hooks, and a read-only MCP server. The agent learns when to measure, diagnose, and plan cleanup; none of these paths gives it permission to delete code.",
-    facts: ["Portable skill", "Bounded hook", "Read-only MCP"],
     sections: [
       {
         title: "A skill, not a prompt dump",

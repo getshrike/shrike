@@ -417,10 +417,10 @@ animate layout properties.
   expand inside the menu and link to the same pages. Reduced motion removes the
   transitions. Source: `@src/components/FeaturesMenu.astro`.
 - **Feature pages** — six prerendered pages at `/features/<slug>` reuse the
-  header, announcement, CTA, and footer. Each opens with a breadcrumb, a
-  left-aligned headline, three quick facts, and a wave-backed terminal sample
-  from `FeatureSample.astro`. The body is a `220px` sticky "In this feature"
-  rail beside numbered sections, a step list, command rows, and docs links;
+  header, announcement, CTA, and footer. Each opens with a left-aligned headline
+  and intro, action buttons, and a wave-backed terminal sample from
+  `FeatureSample.astro`. The body is a `220px` sticky "In this feature" rail
+  beside unnumbered sections, a step list, command rows, and docs links;
   three related-feature cards close the content before the CTA. Edges stay flat
   and square except the shared terminal frame. Source:
   `@src/pages/features/[slug].astro`.
