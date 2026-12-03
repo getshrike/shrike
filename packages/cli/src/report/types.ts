@@ -156,6 +156,10 @@ export interface CleanupReport {
   actions?: { action: string; count: number }[];
   /** Host-side baseline filtering (schema 1.1). */
   baseline?: { path: string; hidden: number };
+  /** Growth relative to the baseline summary, when `--fail-on-baseline-growth` runs. */
+  baselineGrowth?: import("../cleanup-baseline.ts").BaselineGrowth;
+  /** Selected workspace directories when `--workspace` scoped the report. */
+  workspace?: string[];
   /** Host-side suppression state (schema 1.1). */
   suppressions?: { total: number; matched: number; stale: number; missingReason: number };
 }

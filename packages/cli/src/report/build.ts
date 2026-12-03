@@ -185,7 +185,6 @@ export function reportDiagnostics(summary: DiagnosticSummary): ReportDiagnostics
 }
 
 function buildGroups(
-  snapshot: Snapshot,
   byKey: ReadonlyMap<string, SymbolRecord>,
   items: CleanupItem[],
   symbolKeys: ReadonlySet<string>,
@@ -528,7 +527,7 @@ export function buildCurrentReport(input: CurrentReportInput): CleanupReport {
       graphHash: snapshot.graphHash,
     },
     summary: summaryFor(metric, dependencies, protectedItems, input.diagnostics),
-    groups: buildGroups(snapshot, byKey, items, symbolKeys, wholeFiles, fileLines),
+    groups: buildGroups(byKey, items, symbolKeys, wholeFiles, fileLines),
     protected: protectedItems,
     dependencies,
     diagnostics,
@@ -601,7 +600,7 @@ export function buildBranchReport(input: BranchReportInput): CleanupReport {
       graphHash: head.graphHash,
     },
     summary: summaryFor(metric, dependencies, protectedItems, input.diagnostics),
-    groups: buildGroups(head, byKey, items, symbolKeys, wholeFiles, fileLines),
+    groups: buildGroups(byKey, items, symbolKeys, wholeFiles, fileLines),
     preexisting: preexistingCounts(head, planSymbols, plannedFiles, maps),
     protected: protectedItems,
     dependencies,
