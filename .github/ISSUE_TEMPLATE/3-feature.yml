@@ -1,0 +1,65 @@
+name: Feature request
+description: Suggest an improvement to Shrike's analysis, cleanup, or reporting.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem first and the solution second — that makes it easier to find the right fix. Please [search existing issues](https://github.com/getshrike/shrike/issues?q=is%3Aissue) before opening a new request, and add your use case to an existing one if it is already there.
+
+        Shrike is deliberately conservative: deletion requires proof, dependencies are advisory, and output must stay deterministic. Requests that change those guarantees should explain how they preserve them.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which area does this concern?
+      options:
+        - Report and output
+        - Dead-code analysis
+        - Delta
+        - Cleanup and verification
+        - Dependencies
+        - CI or integrations
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the workflow or gap you are hitting today, without proposing a fix yet.
+      placeholder: After a PR removes a route, I still have to check by hand whether its components became dead.
+    validations:
+      required: true
+      min_length: 20
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Who is affected, and how often?
+      description: For example, every PR in a Next.js monorepo, or once per release.
+    validations:
+      required: false
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Shrike to do?
+      description: A concrete command, flag, report field, or analysis rule if you have one in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      description: Other tools, flags, or workarounds you tried, and why they fell short.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched for an existing request for this problem.
+          required: true
+        - label: I am willing to help with a test case or a pull request.
+          required: false

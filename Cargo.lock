@@ -1540,7 +1540,6 @@ dependencies = [
 name = "shrike-clones"
 version = "1.4.0"
 dependencies = [
- "blake3",
  "rayon",
  "serde",
  "serde_json",
@@ -1572,7 +1571,6 @@ name = "shrike-delta"
 version = "1.4.0"
 dependencies = [
  "serde",
- "serde_json",
  "shrike-core",
  "shrike-graph",
  "tempfile",
@@ -1613,7 +1611,6 @@ name = "shrike-evidence"
 version = "1.4.0"
 dependencies = [
  "serde",
- "serde_json",
  "shrike-core",
  "shrike-graph",
  "shrike-syntax",
@@ -1637,7 +1634,6 @@ dependencies = [
 name = "shrike-graph"
 version = "1.4.0"
 dependencies = [
- "blake3",
  "globset",
  "ignore",
  "oxc_allocator",
@@ -1688,7 +1684,6 @@ dependencies = [
  "serde",
  "serde_json",
  "shrike-core",
- "thiserror",
 ]
 
 [[package]]
@@ -1728,7 +1723,6 @@ dependencies = [
  "oxc_span",
  "oxc_syntax",
  "serde",
- "serde_json",
  "shrike-core",
  "tempfile",
 ]

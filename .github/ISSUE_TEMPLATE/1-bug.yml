@@ -1,0 +1,101 @@
+name: Bug report
+description: Shrike crashed, misbehaved, or returned an unusable result.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please [search existing issues](https://github.com/getshrike/shrike/issues?q=is%3Aissue) first — adding details to an existing report is faster than opening a duplicate.
+
+        If Shrike called **live code** dead, use the "Incorrect dead-code report" form instead so we can add a must-not-report case. If you need help using Shrike, start with the [docs](https://getshrike.dev).
+  - type: input
+    id: version
+    attributes:
+      label: Shrike version
+      description: Output of `npx getshrike --version`, or the version of `getshrike` installed.
+      placeholder: 1.3.0
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      description: Output of `node --version`. Shrike requires Node.js 22 or newer.
+      placeholder: v22.11.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: package-manager
+    attributes:
+      label: Package manager
+      description: Only needed for dependency or cleanup reports.
+      placeholder: "pnpm@9.15.0 (or: not relevant)"
+    validations:
+      required: false
+  - type: textarea
+    id: command
+    attributes:
+      label: Command you ran
+      description: Include the exact flags. Please redact any private paths or secrets.
+      render: shell
+      placeholder: npx getshrike report --base origin/main
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened, and what did you expect?
+      description: A clear description of the wrong or unexpected behavior, including any exit code.
+      placeholder: Shrike exited 4 with "could not run" instead of reporting findings.
+    validations:
+      required: true
+      min_length: 20
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: A public repository, a small set of files, or the exact steps that reproduce the problem. Reports without a reproduction are much harder to act on.
+      placeholder: |
+        1. Clone <public repo> at commit <sha>
+        2. Run ...
+        3. Observe ...
+    validations:
+      required: true
+      min_length: 20
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output
+      description: Paste CLI output or an excerpt of `--json` output. Redact secrets and private paths first.
+      render: shell
+    validations:
+      required: false
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant shrike.config.ts
+      description: Only include the parts that affect this report.
+      render: typescript
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched for an existing report of this problem.
+          required: true
+        - label: I redacted secrets and private paths from commands and output.
+          required: true

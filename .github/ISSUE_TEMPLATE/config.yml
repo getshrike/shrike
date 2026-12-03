@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation and troubleshooting
+    url: https://getshrike.dev
+    about: Guides, command reference, and troubleshooting before opening an issue.
+  - name: Development and local setup
+    url: https://github.com/getshrike/shrike/blob/main/docs/development.md
+    about: Setup, commands, and how to run the local checks.
