@@ -6,10 +6,10 @@
 //! is dead in the head, and still exists in the head under a newly introduced
 //! guard.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use shrike_core::Span;
+use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, Span};
 use shrike_graph::GraphSnapshot;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,8 +131,21 @@ pub fn detect_guard_and_go(
 ) -> GuardReport {
     let mut findings = Vec::new();
     let mut suppressed = 0_u32;
+    let base_live: HashSet<&str> = base.live.iter().map(String::as_str).collect();
+    let head_live: HashSet<&str> = head.live.iter().map(String::as_str).collect();
+    let head_dts_files: HashSet<&str> = head
+        .files
+        .iter()
+        .filter(|file| file.module_kind == "dts")
+        .map(|file| file.path.as_str())
+        .collect();
+    let base_witnesses: HashMap<&str, &[String]> = base
+        .witnesses
+        .iter()
+        .map(|witness| (witness.symbol.as_str(), witness.path.as_slice()))
+        .collect();
     for symbol in &head.symbols {
-        if !base.is_live(&symbol.key) || head.is_live(&symbol.key) {
+        if !base_live.contains(symbol.key.as_str()) || head_live.contains(symbol.key.as_str()) {
             continue;
         }
         // A public API, entry, generated, type-only, or module record is never
@@ -149,12 +162,7 @@ pub fn detect_guard_and_go(
         let Some(head_source) = head_sources.get(&symbol.file) else {
             continue;
         };
-        if head
-            .files
-            .iter()
-            .find(|file| file.path == symbol.file)
-            .is_some_and(|file| file.module_kind == "dts")
-        {
+        if head_dts_files.contains(symbol.file.as_str()) {
             continue;
         }
         if ignored(head_source) || deprecated(head_source, &symbol.span) {
@@ -176,11 +184,9 @@ pub fn detect_guard_and_go(
             suppressed += 1;
             continue;
         }
-        let witness = base
-            .witnesses
-            .iter()
-            .find(|witness| witness.symbol == symbol.key)
-            .map_or_else(Vec::new, |witness| witness.path.clone());
+        let witness = base_witnesses
+            .get(symbol.key.as_str())
+            .map_or_else(Vec::new, |path| path.to_vec());
         findings.push(GuardFinding {
             code: "guard_and_go".to_string(),
             severity: "warning".to_string(),
@@ -201,7 +207,7 @@ pub fn detect_guard_and_go(
             .then_with(|| left.details.symbol.cmp(&right.details.symbol))
     });
     GuardReport {
-        schema_version: "1.0".to_string(),
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
         summary: GuardSummary {
             findings: u32::try_from(findings.len()).unwrap_or(0),
             suppressed,
