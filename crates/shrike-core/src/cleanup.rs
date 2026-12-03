@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::CONTEXT_TOKENS_PER_LINE;
 use crate::hash::hash_bytes;
 
 /// What kind of unnecessary code a candidate describes.
@@ -90,19 +91,6 @@ impl CleanupKind {
             Self::DuplicateCode => "merge-duplicate",
             Self::PublicApiReduction => "reduce-public-api",
         }
-    }
-
-    /// Whether this kind is emitted by the base graph projection.
-    #[must_use]
-    pub const fn is_graph_kind(self) -> bool {
-        matches!(
-            self,
-            Self::UnusedExport
-                | Self::UnusedFile
-                | Self::UnusedMember
-                | Self::GuardAndGo
-                | Self::DuplicateCode
-        )
     }
 }
 
@@ -270,7 +258,7 @@ pub struct Impact {
     pub files: u32,
     pub dependencies: u32,
     /// Estimated context tokens recovered from deleting the code. This is a
-    /// deterministic estimate (`lines * 12`), never a model measurement.
+    /// deterministic estimate (`CONTEXT_TOKENS_PER_LINE`), never a model measurement.
     pub context_tokens: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bundle_bytes: Option<u64>,
@@ -282,7 +270,7 @@ impl Impact {
     pub fn from_lines(lines: u32) -> Self {
         Self {
             lines,
-            context_tokens: u64::from(lines) * 12,
+            context_tokens: u64::from(lines) * CONTEXT_TOKENS_PER_LINE,
             ..Self::default()
         }
     }
@@ -374,12 +362,6 @@ impl CleanupCandidate {
     #[must_use]
     pub fn is_actionable(&self) -> bool {
         self.confidence != Confidence::Blocked
-    }
-
-    /// Whether the candidate's evidence is contradicted or blocked.
-    #[must_use]
-    pub fn is_blocked(&self) -> bool {
-        self.confidence == Confidence::Blocked
     }
 }
 
@@ -480,6 +462,7 @@ pub struct EvidenceKindCount {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NO_WITNESS_REASON;
 
     fn plan() -> VerificationPlan {
         VerificationPlan {
@@ -492,12 +475,7 @@ mod tests {
     }
 
     fn reachability() -> Evidence {
-        Evidence::supporting(
-            "reachability",
-            "engine",
-            "complete",
-            "no witness from any entry",
-        )
+        Evidence::supporting("reachability", "engine", "complete", NO_WITNESS_REASON)
     }
 
     #[test]

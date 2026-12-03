@@ -41,13 +41,17 @@ pub struct Diagnostic {
     pub message: String,
     pub category: DiagnosticCategory,
     pub actionable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<Span>,
     /// Exact span a verified removal action may delete. Only diagnostics that
     /// are safe to promote carry it; advisory findings leave it unset.
-    #[serde(rename = "removalSpan", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "removalSpan",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub removal_span: Option<Span>,
 }
 
