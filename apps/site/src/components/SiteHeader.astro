@@ -1,11 +1,9 @@
 ---
+import FeaturesMenu from "./FeaturesMenu.astro";
 import { DOCS_URL, GITHUB_URL } from "../consts";
+import { SITE_FEATURES } from "../features";
 
 const links = [
-  {
-    label: "How It Works",
-    href: `${GITHUB_URL}#how-it-works`,
-  },
   {
     label: "Docs",
     href: DOCS_URL,
@@ -34,7 +32,7 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 >
   <nav
     aria-label="Main navigation"
-    class="mx-auto flex h-14 w-full max-w-[1400px] items-center justify-between px-6 sm:px-8 lg:px-12"
+    class="relative mx-auto flex h-14 w-full max-w-[1400px] items-center justify-between px-6 sm:px-8 lg:px-12"
   >
     <div class="flex shrink-0 items-center">
       <a class="flex items-center" href="/" aria-label="Shrike home">
@@ -63,6 +61,7 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
       <div
         class="flex h-full items-center gap-6 text-[14.5px] font-normal"
       >
+        <FeaturesMenu />
         {
           links.map((link) => (
             <a
@@ -165,14 +164,69 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 >
   <div class="mobile-nav-backdrop absolute inset-0 bg-black/50" data-mobile-nav-backdrop></div>
   <div class="mobile-nav-panel absolute inset-x-0 bottom-0 top-14 flex flex-col bg-[#FCFCFC]">
-    <div class="flex-1 px-6 sm:px-8">
+    <div class="flex-1 overflow-y-auto px-6 sm:px-8">
       <nav aria-label="Mobile navigation" class="mobile-nav-links space-y-7 pt-12 sm:pt-14">
+        <a
+          class="mobile-nav-link block text-xl font-normal text-[#252525] transition-colors hover:text-[#787C85] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+          href="/"
+          style="--link-index:0"
+          data-mobile-nav-link
+        >
+          Home
+        </a>
+        <div class="mobile-nav-feature-group">
+          <button
+            type="button"
+            class="mobile-nav-feature-toggle flex w-full items-center justify-between text-left text-xl font-normal text-[#252525] transition-colors hover:text-[#787C85] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+            style="--link-index:1"
+            aria-expanded="false"
+            aria-controls="mobile-features-menu"
+            data-mobile-features-toggle
+          >
+            <span>Features</span>
+            <svg
+              viewBox="0 0 12 12"
+              aria-hidden="true"
+              class="mobile-nav-feature-chevron h-3 w-3"
+            >
+              <path
+                d="M2.5 4.5 6 8l3.5-3.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"></path>
+            </svg>
+          </button>
+          <div
+            id="mobile-features-menu"
+            class="mobile-nav-features"
+            data-mobile-features-panel
+            hidden
+          >
+            {
+              SITE_FEATURES.map((feature) => (
+                <button
+                  type="button"
+                  class="mobile-nav-feature-link block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+                >
+                  <span class="block text-base font-normal">
+                    {feature.label}
+                  </span>
+                  <span class="mt-0.5 block text-[13px] leading-snug text-[#787C85]">
+                    {feature.description}
+                  </span>
+                </button>
+              ))
+            }
+          </div>
+        </div>
         {
-          mobileLinks.map((link, index) => (
+          mobileLinks.slice(1).map((link, index) => (
             <a
               class="mobile-nav-link block text-xl font-normal text-[#252525] transition-colors hover:text-[#787C85] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
               href={link.href}
-              style={`--link-index:${index}`}
+              style={`--link-index:${index + 2}`}
               data-mobile-nav-link
               {...(link.href.startsWith("http") ? external : {})}
             >
@@ -222,6 +276,19 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
     --header-start-border: #171717;
     --header-start-fg: #ffffff;
     --header-start-hover-bg: #262626;
+    --header-menu-bg: rgba(252, 252, 252, 0.98);
+    --header-menu-border: #d0d0d0;
+    --header-menu-highlight: rgba(37, 37, 37, 0.055);
+    --header-menu-stage: #f1efe9;
+    --header-menu-muted: #787c85;
+    --header-menu-fg-strong: #0a0a0a;
+    --header-menu-card: #fcfcfc;
+    --header-menu-card-border: #dedbd2;
+    --header-menu-card-fg: #252525;
+    --header-menu-card-muted: #787c85;
+    --header-menu-shadow:
+      0 24px 60px -30px rgba(15, 15, 15, 0.4),
+      0 2px 8px -4px rgba(15, 15, 15, 0.12);
     background-color: var(--header-bg);
     border-color: var(--header-border);
     color: var(--header-fg);
@@ -245,6 +312,19 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
     --header-start-border: #ffffff;
     --header-start-fg: #171717;
     --header-start-hover-bg: #e5e5e5;
+    --header-menu-bg: rgba(11, 11, 11, 0.98);
+    --header-menu-border: rgba(255, 255, 255, 0.14);
+    --header-menu-highlight: rgba(255, 255, 255, 0.075);
+    --header-menu-stage: #111111;
+    --header-menu-muted: #858585;
+    --header-menu-fg-strong: #f7f5ef;
+    --header-menu-card: #111111;
+    --header-menu-card-border: rgba(255, 255, 255, 0.14);
+    --header-menu-card-fg: #f5f5f5;
+    --header-menu-card-muted: #858585;
+    --header-menu-shadow:
+      0 28px 70px -24px rgba(0, 0, 0, 0.8),
+      0 0 0 1px rgba(255, 255, 255, 0.02);
   }
 
   .navbar-logo--paper {
@@ -266,6 +346,42 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 
   .site-header-link:hover {
     color: var(--header-link-hover);
+  }
+
+  .mobile-nav-feature-chevron {
+    transition: transform 150ms ease;
+  }
+
+  [data-mobile-features-toggle][aria-expanded="true"] .mobile-nav-feature-chevron {
+    transform: rotate(180deg);
+  }
+
+  .mobile-nav-features {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-top: 16px;
+    margin-left: 2px;
+    border-left: 1px solid #ddd9d0;
+    padding-left: 18px;
+  }
+
+  .mobile-nav-features[hidden] {
+    display: none;
+  }
+
+  .mobile-nav-feature-link {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: #252525;
+    font: inherit;
+    cursor: default;
+    transition: color 200ms ease-out;
+  }
+
+  .mobile-nav-feature-link:hover {
+    color: #787c85;
   }
 
   .site-header-github {
@@ -403,6 +519,24 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
     color: #cccccc;
   }
 
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-feature-toggle,
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-feature-link {
+    color: #f5f5f5;
+  }
+
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-feature-toggle:hover,
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-feature-link:hover {
+    color: #cccccc;
+  }
+
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-feature-link span:last-child {
+    color: #858585;
+  }
+
+  .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-features {
+    border-left-color: rgba(255, 255, 255, 0.15);
+  }
+
   .site-header[data-header-theme="dark"] ~ .mobile-nav .mobile-nav-action:nth-child(1) {
     background-color: transparent;
     border-color: rgba(255, 255, 255, 0.3);
@@ -416,6 +550,10 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .mobile-nav-feature-chevron {
+      transition: none;
+    }
+
     .mobile-nav[data-state="open"] .mobile-nav-backdrop,
     .mobile-nav[data-state="closing"] .mobile-nav-backdrop,
     .mobile-nav[data-state="open"] .mobile-nav-panel,

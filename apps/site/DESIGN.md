@@ -387,7 +387,7 @@ animate layout properties.
 - **Tone:** precise, calm, and proof-oriented. No exclamation marks, hype, or
   conversational filler.
 - **Capitalization:** sentence case everywhere. Navigation labels are title case
-  only because they are proper menu names ("How It Works", "Read the quick
+  only because they are proper menu names ("Features", "Read the quick
   start").
 - **Terminology:** "dead code", "verified batches", "receipt", "build
   evidence". Commands are written as `npx getshrike …`, never "run the tool".
@@ -404,6 +404,17 @@ animate layout properties.
   the bar with a dimmed backdrop, a `20px` link stack, and two full-width action
   buttons; the backdrop fades, the panel slides, and the links stagger in.
   Reduced motion removes the animation. Source: `@src/components/SiteHeader.astro`.
+- **Features menu** — the header's Features trigger opens a theme-aware
+  two-column plate on hover, pointer activation, or keyboard activation. The
+  `680px` panel follows the react.doctor list layout: a `264px` item column,
+  4px padding and gap, 59px items without indices, and a larger preview pane.
+  Edges are square to match the header action buttons. Each terminal preview
+  reuses the shared `TerminalFrame` chrome, tab row, and terminal-line styles;
+  the CI preview is a check card. The highlight slides over 220ms, the preview
+  cross-fades over 200ms, and the panel enters at 180ms opacity with a 500ms
+  transform. Item clicks are inert until feature pages exist. On mobile the
+  same features expand inside the menu. Reduced motion removes the transitions.
+  Source: `@src/components/FeaturesMenu.astro`.
 - **Agent setup button** — a square outlined button at the bottom-right of the
   hero install widget, opposite the package-manager tabs and matched to their
   height. It reads "Setup with agent", carries 14px ink-coloured icons for
