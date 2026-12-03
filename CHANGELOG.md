@@ -4,6 +4,59 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] — 2026-12-03
+
+The accuracy-and-speed release: resolution follows ancestor workspace tsconfigs and
+prefers runtime sources over declaration companions, dynamic unknowns are scoped to
+their owning package, and the engine ships a lean `scan` projection. Cold and warm
+runs are several times faster with a fraction of the peak memory, and the benchmark
+suite now scores precision, recall, determinism, and peak RSS against planted ground
+truth.
+
+### Added
+
+- Ancestor `tsconfig` `paths` fallback across workspace configs, with runtime source
+  resolution ahead of `.d.ts` companions and direct `package.json` exports targets.
+- Scoped dynamic unknowns: URL schemes and asset paths no longer widen the whole
+  repository, and a package-ownership regression test guards the two-package case.
+- A lean default `scan` projection; `--with-graph` opts back into edges, witnesses,
+  proofs, SCCs, live flags, and non-candidate symbols.
+- `--workspace` scoping for `scan`, `report`, `delta`, and dependency analysis.
+- Unused member diagnostics, `duplicate_export`, `--fail-on-parse-error`, and
+  `--fail-on-baseline-growth` in scan and CI output.
+- `.vitepress` and `.docusaurus` discovery, karma plugin autoloading, mixed-case
+  package names, and static HTML excluded from unused-file findings.
+- A rebuilt benchmark harness (`engine`, `run`, `report`, `verify`) with a
+  methodology, committed results, and a nightly engine lane.
+- An expanded agent setup skill and modular how-it-works site scripts.
+
+### Changed
+
+- Engine NDJSON is framed from `Buffer` chunks, entry symbols are indexed, member
+  alias maps and unknown widening are shared, and delta runs in linear time with
+  raw JSON payloads.
+- Summary shards are packed into one file and snapshots are cached as postcard
+  binaries; configs and manifests are discovered in the existing source walk.
+- Dependency analysis buckets inputs in one pass and caches the pnpm index.
+- Opt-in analyzer crates share AST key helpers and report constants.
+- Command dispatch is built from one registry, and agent, receipts, testkit, and
+  verifier helpers are flattened.
+
+### Fixed
+
+- False positives on `vite`, `fastify`, `preact`, and `zod`: repo-scoped unknowns
+  marked every symbol live, `.browser.js` exports were reported unused, and JS
+  modules resolved to sibling declaration files.
+- Parse-error and baseline-growth CI gates no longer allow unverified batches.
+
+### Performance
+
+- Measured on the same host with seed 42 and a 1,000-file corpus: `corpus` cold
+  `1.148s -> 0.425s`, warm `0.526s -> 0.238s`; `vite` cold `7.101s -> 1.282s`,
+  warm `4.571s -> 0.612s`, peak RSS `306 MB -> 91.6 MB`.
+- 10k-file `delta`: `10.323s -> 0.363s` median. Lean `scan --json` on `vite`:
+  `7.4 MB -> 397 KB`. Labeled corpus accuracy: `16/17 -> 17/17`.
+
 ## [1.4.0] — 2026-12-01
 
 The semantic-accuracy release: verification now fails closed on real TypeScript

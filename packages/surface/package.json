@@ -1,6 +1,6 @@
 {
   "name": "@shrike/surface",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "description": "Static reference search for env, i18n, config, and public-asset keys.",
