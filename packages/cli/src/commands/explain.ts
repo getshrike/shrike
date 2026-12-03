@@ -18,11 +18,6 @@ function findCandidate(
   return projection.candidates.find((candidate) => candidate.subject === query);
 }
 
-function percent(value: number, total: number): string {
-  if (total <= 0) return "0%";
-  return `${Math.round((value / total) * 100)}%`;
-}
-
 /**
  * `shrike explain` prints one candidate's evidence, gaps, and verification plan.
  *

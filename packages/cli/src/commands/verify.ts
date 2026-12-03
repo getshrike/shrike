@@ -7,8 +7,7 @@ import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts"
 import { formatCount, writeHuman, writeJson } from "../output.ts";
 import { commitAll, createWorktree, headCommit, isDirty, restoreAll } from "../git.ts";
 import {
-  classifyCheck, detectRepositoryChecks, runChecks,
-  type CheckResult, type ComparedCheck,
+  detectRepositoryChecks, runChecks, type ComparedCheck,
 } from "@shrike/verifier";
 import { readReceipt, writeReceipt, type ReceiptRejection } from "@shrike/receipts";
 import { analyzePair, toReceiptBuild } from "../session.ts";

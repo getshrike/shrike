@@ -14,7 +14,7 @@ import { writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
 import { plannedSpans, spanText, validByteSpan } from "../removal-plan.ts";
 import { detectRepositoryChecks } from "@shrike/verifier";
-import type { Snapshot, StyleItem, StyleReport } from "../cli-types.ts";
+import type { StyleItem, StyleReport } from "../cli-types.ts";
 
 export interface CssRemoval extends SpanRemoval {
   subject: string;

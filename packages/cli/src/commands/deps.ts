@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import {
   booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs,
 } from "../args.ts";
-import { loadConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { loadConfig, type VerificationTier } from "../config.ts";
 import {
   analyzeDependencies, loadPackageManifests, type DependencyReport, type UnusedDependency,
 } from "../dependencies.ts";
