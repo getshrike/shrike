@@ -113,7 +113,7 @@ test("corrupted cache is detected and rebuilt, never trusted", { skip: !hasEngin
     const first = run(directory, ["scan", "--json"]);
     assert.equal(first.status, 0, first.stderr);
     const snapshots = join(directory, ".shrike", "cache", "snapshots");
-    const cached = readdirSync(snapshots).filter((name) => name.endsWith(".json"));
+    const cached = readdirSync(snapshots).filter((name) => name.endsWith(".bin"));
     assert.equal(cached.length, 1, "expected one cached snapshot");
 
     writeFileSync(join(snapshots, cached[0]), "{ corrupted\n");
@@ -1218,6 +1218,66 @@ process.exit(result.status === null ? 1 : result.status);
   }
 });
 
+test("a --base delta sends snapshot cache handles instead of inline snapshots", { skip: !hasEngine }, () => {
+  const directory = makeRepo("delta-handles");
+  try {
+    write(
+      directory,
+      "package.json",
+      JSON.stringify({ name: "delta-handles", private: true, main: "src/page.ts" }),
+    );
+    write(directory, "src/a.ts", "export function kept() {\n  return 1;\n}\n");
+    write(
+      directory,
+      "src/page.ts",
+      "import { kept } from \"./a\";\nexport default function Page() {\n  return kept();\n}\n",
+    );
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    write(directory, "src/page.ts", "export default function Page() {\n  return null;\n}\n");
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "head"]);
+
+    const log = join(directory, "engine-requests.log");
+    const wrapper = join(directory, "engine-wrapper");
+    writeFileSync(wrapper, `#!/usr/bin/env node
+const { spawn } = require("node:child_process");
+const { appendFileSync } = require("node:fs");
+const child = spawn(process.env.SHRIKE_REAL_ENGINE, process.argv.slice(2), {
+  stdio: ["pipe", "pipe", "inherit"],
+});
+process.stdin.on("data", (chunk) => {
+  appendFileSync(${JSON.stringify(log)}, chunk);
+  child.stdin.write(chunk);
+});
+process.stdin.on("end", () => child.stdin.end());
+child.stdout.pipe(process.stdout);
+child.on("close", (code) => process.exit(code ?? 1));
+`);
+    chmodSync(wrapper, 0o755);
+
+    const delta = run(directory, ["delta", "--base", "HEAD~1", "--allow-dirty", "--json"], {
+      SHRIKE_ENGINE: wrapper,
+      SHRIKE_REAL_ENGINE: engine,
+    });
+    assert.equal(delta.status, 1, delta.stderr);
+    const requests = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const deltaRequests = requests.filter((request) => request.command === "delta");
+    assert.equal(deltaRequests.length, 1, `expected one delta request: ${delta.stderr}`);
+    const payload = deltaRequests[0].payload;
+    assert.match(payload.baseSnapshotKey?.key ?? "", /^blake3:[0-9a-f]{64}$/);
+    assert.match(payload.headSnapshotKey?.key ?? "", /^blake3:[0-9a-f]{64}$/);
+    assert.equal("baseSnapshot" in payload, false, "base snapshot was serialized inline");
+    assert.equal("headSnapshot" in payload, false, "head snapshot was serialized inline");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("a report --base guard candidate is explainable with the base", { skip: !hasEngine }, () => {
   const directory = makeRepo("guard-explain");
   try {
@@ -1238,6 +1298,205 @@ test("a report --base guard candidate is explainable with the base", { skip: !ha
     const explained = run(directory, ["explain", guard.id, "--base", "HEAD~1", "--json"]);
     assert.equal(explained.status, 0, explained.stderr);
     assert.equal(JSON.parse(explained.stdout).id, guard.id);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("scan --workspace limits findings to the selected package", { skip: !hasEngine }, () => {
+  const directory = makeRepo("workspace-scope");
+  try {
+    write(directory, "package.json", '{"name":"mono","private":true}\n');
+    for (const [name, dead] of [["a", "deadA"], ["b", "deadB"]]) {
+      write(directory, `packages/${name}/package.json`, JSON.stringify({
+        name: `@scope/${name}`,
+        private: true,
+        main: "src/index.ts",
+      }));
+      write(
+        directory,
+        `packages/${name}/src/index.ts`,
+        'import { used } from "./util";\nexport const live = used();\n',
+      );
+      write(
+        directory,
+        `packages/${name}/src/util.ts`,
+        `export function used() { return 1; }\nexport function ${dead}() { return 2; }\n`,
+      );
+      write(directory, `packages/${name}/src/orphan.ts`, `export const orphan${name} = 1;\n`);
+    }
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    const full = run(directory, ["scan", "--json"]);
+    assert.equal(full.status, 1, full.stderr);
+    const all = JSON.parse(full.stdout);
+    assert.deepEqual(
+      all.candidates.map((candidate) => candidate.symbol).sort(),
+      [
+        "packages/a/src/orphan.ts#orphana",
+        "packages/a/src/util.ts#deadA",
+        "packages/b/src/orphan.ts#orphanb",
+        "packages/b/src/util.ts#deadB",
+      ],
+    );
+    assert.deepEqual(
+      all.snapshot.unusedFiles.sort(),
+      ["packages/a/src/orphan.ts", "packages/b/src/orphan.ts"],
+    );
+
+    const scoped = run(directory, ["scan", "--workspace", "packages/a", "--json"]);
+    assert.equal(scoped.status, 1, scoped.stderr);
+    const result = JSON.parse(scoped.stdout);
+    assert.deepEqual(result.workspace, ["packages/a"]);
+    assert.deepEqual(
+      result.candidates.map((candidate) => candidate.symbol),
+      ["packages/a/src/orphan.ts#orphana", "packages/a/src/util.ts#deadA"],
+    );
+    assert.deepEqual(result.snapshot.unusedFiles, ["packages/a/src/orphan.ts"]);
+
+    const report = run(directory, ["report", "--workspace", "packages/a", "--json"]);
+    assert.equal(report.status, 1, report.stderr);
+    const scopedReport = JSON.parse(report.stdout);
+    assert.deepEqual(scopedReport.workspace, ["packages/a"]);
+    const reportedPaths = scopedReport.groups.flatMap((group) =>
+      group.items.map((item) => item.path));
+    assert.ok(reportedPaths.length > 0);
+    assert.ok(reportedPaths.every((path) => path.startsWith("packages/a/")), reportedPaths.join(","));
+
+    const missing = run(directory, ["scan", "--workspace", "packages/missing"]);
+    assert.equal(missing.status, 2, missing.stderr);
+    assert.match(missing.stderr, /no workspace matched packages\/missing/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("scan surfaces unused member diagnostics in human and JSON output", { skip: !hasEngine }, () => {
+  const directory = makeRepo("member-diagnostics");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "members",
+      private: true,
+      main: "src/index.ts",
+    }));
+    write(
+      directory,
+      "src/status.ts",
+      'export enum Status { Active = "active", Inactive = "inactive" }\n',
+    );
+    write(
+      directory,
+      "src/index.ts",
+      'import { Status } from "./status";\nexport const current = Status.Active;\n',
+    );
+    const human = run(directory, ["scan"]);
+    assert.equal(human.status, 0, human.stderr);
+    assert.match(human.stdout, /Unused members: 1 member/);
+    assert.match(human.stdout, /src\/status\.ts:1\s+Inactive\s+\[unused_enum_member\]/);
+
+    const json = run(directory, ["scan", "--json"]);
+    assert.equal(json.status, 0, json.stderr);
+    const result = JSON.parse(json.stdout);
+    assert.deepEqual(result.memberDiagnostics, [{
+      code: "unused_enum_member",
+      file: "src/status.ts",
+      line: 1,
+      name: "Inactive",
+      message: "`Status` declares enum member `Inactive` but no project reference reads it",
+      removable: true,
+    }]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("scan --fail-on-parse-error fails only when the flag is set", { skip: !hasEngine }, () => {
+  const directory = makeRepo("parse-gate");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "parse-gate",
+      private: true,
+      main: "src/index.ts",
+    }));
+    write(directory, "src/index.ts", "export const broken = ;\n");
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    const open = run(directory, ["scan", "--json"]);
+    assert.equal(open.status, 0, open.stderr);
+    assert.equal(JSON.parse(open.stdout).diagnosticsSummary.byCode.unparsed_file, 1);
+    const gated = run(directory, ["scan", "--json", "--fail-on-parse-error"]);
+    assert.equal(gated.status, 1, gated.stderr);
+    assert.equal(JSON.parse(gated.stdout).diagnosticsSummary.byCode.unparsed_file, 1);
+
+    const report = run(directory, ["report", "--json"]);
+    assert.equal(report.status, 0, report.stderr);
+    const reportGated = run(directory, ["report", "--json", "--fail-on-parse-error"]);
+    assert.equal(reportGated.status, 1, reportGated.stderr);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("report --fail-on-baseline-growth fails when dead weight grows", { skip: !hasEngine }, () => {
+  const directory = makeRepo("baseline-growth");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "baseline-growth",
+      private: true,
+      main: "src/index.ts",
+    }));
+    write(
+      directory,
+      "src/index.ts",
+      'import { used } from "./util";\nexport const live = used();\n',
+    );
+    write(
+      directory,
+      "src/util.ts",
+      "export function used() { return 1; }\nexport function deadOne() { return 2; }\n",
+    );
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    const saved = run(directory, ["baseline", "save", "--json"]);
+    assert.equal(saved.status, 0, saved.stderr);
+    const baseline = join(directory, ".shrike", "baseline.json");
+    const contents = JSON.parse(readFileSync(baseline, "utf8"));
+    assert.equal(contents.summary.candidates, 1);
+
+    const stable = run(directory, [
+      "report", "--baseline", ".shrike/baseline.json",
+      "--fail-on-baseline-growth", "--json",
+    ]);
+    assert.equal(stable.status, 0, stable.stderr);
+    assert.equal(JSON.parse(stable.stdout).baselineGrowth.growth, false);
+
+    write(
+      directory,
+      "src/util.ts",
+      "export function used() { return 1; }\n" +
+        "export function deadOne() { return 2; }\n" +
+        "export function deadTwo() { return 3; }\n",
+    );
+    const grown = run(directory, [
+      "report", "--baseline", ".shrike/baseline.json",
+      "--fail-on-baseline-growth", "--json",
+    ]);
+    assert.equal(grown.status, 1, grown.stderr);
+    const report = JSON.parse(grown.stdout);
+    assert.equal(report.baselineGrowth.growth, true);
+    assert.equal(report.baselineGrowth.reason, "summary");
+
+    const pruned = run(directory, ["baseline", "prune", "--json"]);
+    assert.equal(pruned.status, 0, pruned.stderr);
+    assert.equal(JSON.parse(readFileSync(baseline, "utf8")).summary, undefined);
+    const afterPrune = run(directory, [
+      "report", "--baseline", ".shrike/baseline.json",
+      "--fail-on-baseline-growth", "--json",
+    ]);
+    assert.equal(afterPrune.status, 1, afterPrune.stderr);
+    const afterPruneReport = JSON.parse(afterPrune.stdout);
+    assert.equal(afterPruneReport.baselineGrowth.growth, true);
+    assert.equal(afterPruneReport.baselineGrowth.reason, "new-candidates");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

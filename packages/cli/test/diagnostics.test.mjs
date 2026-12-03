@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { summarizeDiagnostics } from "../src/diagnostics.ts";
+import {
+  memberDiagnostics,
+  parseErrorCount,
+  summarizeDiagnostics,
+} from "../src/diagnostics.ts";
 
 const diagnostic = (category, actionable, code, severity, message, file) => ({
   category, actionable, code, severity, message, file,
@@ -73,4 +77,40 @@ test("empty input produces an empty summary", () => {
   assert.equal(summary.actionable, 0);
   assert.equal(summary.informational, 0);
   assert.deepEqual(summary.groups, []);
+});
+
+test("member diagnostics expose file, line, and name for scan output", () => {
+  const members = memberDiagnostics([
+    diagnostic(
+      "types", false, "unused_enum_member", "warning",
+      "`Status` declares enum member `Inactive` but no project reference reads it",
+      "src/status.ts",
+    ),
+    diagnostic("types", false, "unused_class_member", "warning",
+      "`Cache` declares member `drop` but no project reference reads it", "src/cache.ts"),
+    diagnostic("types", false, "unused_symbol", "warning", "unrelated", "src/x.ts"),
+    {
+      ...diagnostic("types", false, "unused_namespace_member", "warning",
+        "`Legacy` declares member `helper` but no project reference reads it", "src/legacy.ts"),
+      span: { start: 10, end: 20, line: 4, column: 3 },
+      removalSpan: { start: 10, end: 20, line: 4, column: 3 },
+    },
+  ]);
+  assert.deepEqual(
+    members.map((member) => [member.file, member.line, member.name, member.removable]),
+    [
+      ["src/cache.ts", 0, "drop", false],
+      ["src/legacy.ts", 4, "helper", true],
+      ["src/status.ts", 0, "Inactive", false],
+    ],
+  );
+});
+
+test("parse errors count only the parse category", () => {
+  const summary = summarizeDiagnostics([
+    diagnostic("parse", true, "parse_error", "error", "cannot parse", "a.ts"),
+    diagnostic("parse", true, "unparsed_file", "warning", "cannot parse", "b.ts"),
+    diagnostic("unresolved-import", true, "unresolved_import", "warning", "cannot resolve", "c.ts"),
+  ]);
+  assert.equal(parseErrorCount(summary), 2);
 });

@@ -11,6 +11,7 @@ import {
   symbolLineMap,
 } from "../src/suppressions.ts";
 import {
+  applyBaselineToReport,
   filterBaseline,
   loadCleanupBaseline,
   writeBaselineEntries,
@@ -241,4 +242,109 @@ test("addedSuppressionWarnings matches a file-scope suppression for a newly dead
   );
   assert.equal(warnings.length, 1);
   assert.match(warnings[0].message, /src\/dead\.ts/);
+});
+
+function reportWith(candidates, summary = {}) {
+  return {
+    schemaVersion: "1.1",
+    mode: "current",
+    base: null,
+    head: { commit: "head", dirty: false },
+    candidates,
+    groups: [{
+      directory: "src",
+      removableLines: summary.removableLines ?? 4,
+      removableSymbols: 1,
+      removableFiles: 0,
+      items: candidates.map((entry) => ({
+        id: entry.id,
+        kind: "symbol",
+        classification: "never-used",
+        path: entry.subject.split("#")[0],
+        symbol: entry.subject,
+        lines: 4,
+        reason: "no-witness",
+        confidence: "certain",
+      })),
+    }],
+    summary: {
+      analyzedFiles: 1,
+      analyzedLines: 100,
+      removableFiles: summary.removableFiles ?? 0,
+      removableSymbols: summary.removableSymbols ?? 1,
+      removableExports: 1,
+      removableLines: summary.removableLines ?? 4,
+      deadWeightBasisPoints: summary.deadWeightBasisPoints ?? 400,
+      unusedDependencies: 0,
+      protectedItems: 0,
+      uncountedRemovableSymbols: 0,
+      diagnostics: { total: 0, actionable: 0, informational: 0 },
+    },
+    protected: [],
+    dependencies: [],
+    diagnostics: { total: 0, actionable: 0, informational: 0, groups: [] },
+  };
+}
+
+test("baseline summary records growth and round-trips", () => {
+  const directory = mkdtempSync(join(tmpdir(), "shrike-baseline-"));
+  try {
+    const path = join(directory, "baseline.json");
+    const entry = candidate("cand:1", "unused-export", "src/a.ts#dead");
+    const summary = {
+      candidates: 1,
+      removableFiles: 0,
+      removableSymbols: 1,
+      removableLines: 4,
+      deadWeightBasisPoints: 400,
+    };
+    writeCleanupBaseline(path, [entry], summary);
+    const baseline = loadCleanupBaseline(path);
+    assert.deepEqual(baseline.summary, summary);
+
+    const same = applyBaselineToReport(reportWith([entry]), baseline, path);
+    assert.equal(same.baselineGrowth.growth, false);
+    assert.equal(same.baselineGrowth.reason, "summary");
+    assert.equal(same.candidates.length, 0);
+
+    const grown = applyBaselineToReport(
+      reportWith([
+        entry,
+        candidate("cand:2", "unused-export", "src/a.ts#new"),
+      ], { removableLines: 8, deadWeightBasisPoints: 800 }),
+      baseline,
+      path,
+    );
+    assert.equal(grown.baselineGrowth.growth, true);
+    assert.deepEqual(grown.baselineGrowth.current, {
+      candidates: 2,
+      removableFiles: 0,
+      removableSymbols: 1,
+      removableLines: 8,
+      deadWeightBasisPoints: 800,
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a legacy baseline without a summary treats any new candidate as growth", () => {
+  const directory = mkdtempSync(join(tmpdir(), "shrike-baseline-"));
+  try {
+    const path = join(directory, "baseline.json");
+    const entry = candidate("cand:1", "unused-export", "src/a.ts#dead");
+    writeCleanupBaseline(path, [entry]);
+    const baseline = loadCleanupBaseline(path);
+    const result = applyBaselineToReport(
+      reportWith([entry, candidate("cand:2", "unused-export", "src/a.ts#new")]),
+      baseline,
+      path,
+    );
+    assert.equal(result.baselineGrowth.growth, true);
+    assert.equal(result.baselineGrowth.reason, "new-candidates");
+    assert.equal(result.baselineGrowth.baseline, null);
+    assert.deepEqual(result.candidates.map((item) => item.id), ["cand:2"]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
