@@ -6,7 +6,7 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use shrike_core::is_included;
-use shrike_core::{EngineConfig, SourceTree, content_hash};
+use shrike_core::{EngineConfig, SourceTree};
 use shrike_syntax::{FileSummary, parse_source};
 
 use crate::build_snapshot;
@@ -60,6 +60,12 @@ pub fn analyze_paths(root: &Path, config: &EngineConfig, paths: &[String]) -> Gr
 pub struct Discovery {
     pub files: Vec<String>,
     pub cache_inputs: Vec<String>,
+    /// `tsconfig*.json` and `jsconfig.json` paths for the resolver hash.
+    /// Collected in the same walk so the resolver does not traverse again.
+    pub tsconfigs: Vec<String>,
+    /// Every `package.json` path. The resolver and host dependency analysis
+    /// need the workspace set without a second repository walk.
+    pub manifests: Vec<String>,
 }
 
 /// Precompiled include/ignore matcher for the repository walk.
@@ -184,7 +190,13 @@ const OUTPUT_DIRECTORIES: &[&str] = &[
 ];
 
 /// Hidden directories that hold executable project configuration.
-const ALLOWED_HIDDEN: &[&str] = &[".well-known", ".storybook", ".rnstorybook", ".ladle"];
+const ALLOWED_HIDDEN: &[&str] = &[
+    ".well-known",
+    ".storybook",
+    ".rnstorybook",
+    ".ladle",
+    ".vitepress",
+];
 
 #[derive(Default)]
 struct Candidates {
@@ -192,10 +204,27 @@ struct Candidates {
     cache_inputs: Vec<String>,
     next_configs: Vec<String>,
     markdown: Vec<String>,
+    tsconfigs: Vec<String>,
+    manifests: Vec<String>,
+}
+
+/// Names the resolver treats as TypeScript configuration. Kept in sync with
+/// `shrike_resolve::config::discover_tsconfigs`.
+fn is_tsconfig_name(name: &str) -> bool {
+    name == "tsconfig.json"
+        || name == "jsconfig.json"
+        || (name.starts_with("tsconfig.") && name.ends_with(".json"))
 }
 
 /// Classify one file that already passed the walk filters.
 fn classify(relative: &str, filter: &PathFilter<'_>, candidates: &mut Candidates) {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    if is_tsconfig_name(name) {
+        candidates.tsconfigs.push(relative.to_string());
+    }
+    if name == "package.json" {
+        candidates.manifests.push(relative.to_string());
+    }
     if filter.ignored(relative) {
         return;
     }
@@ -252,13 +281,21 @@ fn finish(mut candidates: Candidates, read_config: impl Fn(&str) -> Option<Strin
     }
     let mut files = candidates.files;
     let mut cache_inputs = candidates.cache_inputs;
+    let mut tsconfigs = candidates.tsconfigs;
+    let mut manifests = candidates.manifests;
     files.sort();
     files.dedup();
     cache_inputs.sort();
     cache_inputs.dedup();
+    tsconfigs.sort();
+    tsconfigs.dedup();
+    manifests.sort();
+    manifests.dedup();
     Discovery {
         files,
         cache_inputs,
+        tsconfigs,
+        manifests,
     }
 }
 
@@ -447,17 +484,6 @@ fn is_next_markdown_route(extensions: &BTreeSet<String>, prefix: &str, path: &st
         }
     }
     false
-}
-
-/// Compute a content hash over all file hashes (cache key).
-#[must_use]
-pub fn input_hash(summaries: &[FileSummary]) -> String {
-    let mut parts: Vec<String> = summaries
-        .iter()
-        .map(|summary| format!("{}:{}", summary.path, summary.content_hash))
-        .collect();
-    parts.sort();
-    content_hash(&parts.join("\n"))
 }
 
 #[cfg(test)]
@@ -922,5 +948,40 @@ mod tests {
         let expected = discover(root, &EngineConfig::default());
         let actual = discover_tree(&tree_from(root), &EngineConfig::default());
         assert_eq!(actual.files, expected.files);
+    }
+
+    #[test]
+    fn collects_tsconfigs_and_manifests_in_the_source_walk() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        write(root, "package.json", r#"{"name":"app"}"#);
+        write(root, "tsconfig.json", r#"{"include":["src"]}"#);
+        write(root, "src/a.ts", "export const a = 1;\n");
+        write(root, "packages/web/package.json", r#"{"name":"web"}"#);
+        write(
+            root,
+            "packages/web/tsconfig.build.json",
+            r#"{"extends":"../../tsconfig.json"}"#,
+        );
+        write(root, "packages/web/src/b.ts", "export const b = 1;\n");
+        write(root, "node_modules/pkg/package.json", r#"{"name":"pkg"}"#);
+        write(
+            root,
+            "node_modules/pkg/tsconfig.json",
+            r#"{"include":["."]}"#,
+        );
+
+        let discovery = discover(root, &EngineConfig::default());
+        assert_eq!(
+            discovery.tsconfigs,
+            vec!["packages/web/tsconfig.build.json", "tsconfig.json"]
+        );
+        assert_eq!(
+            discovery.manifests,
+            vec!["package.json", "packages/web/package.json"]
+        );
+        let tree = discover_tree(&tree_from(root), &EngineConfig::default());
+        assert_eq!(tree.tsconfigs, discovery.tsconfigs);
+        assert_eq!(tree.manifests, discovery.manifests);
     }
 }

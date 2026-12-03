@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use shrike_core::{Diagnostic, Span};
@@ -177,11 +177,16 @@ pub fn deletion_groups(
     snapshot: &GraphSnapshot,
     selected: &BTreeSet<String>,
 ) -> Vec<BTreeSet<String>> {
+    let symbol_by_key: HashMap<&str, &SymbolRecord> = snapshot
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.key.as_str(), symbol))
+        .collect();
     let selected: BTreeSet<&str> = selected.iter().map(String::as_str).collect();
     let mut links: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    let mut first_in_file: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut first_in_file: HashMap<&str, &str> = HashMap::new();
     for &key in &selected {
-        let Some(symbol) = snapshot.symbol(key) else {
+        let Some(&symbol) = symbol_by_key.get(key) else {
             continue;
         };
         if symbol.kind == "re-export" {
@@ -208,7 +213,7 @@ pub fn deletion_groups(
         links.entry(source).or_default().insert(target);
         links.entry(target).or_default().insert(source);
     }
-    let mut assigned: BTreeSet<&str> = BTreeSet::new();
+    let mut assigned: HashSet<&str> = HashSet::with_capacity(selected.len());
     let mut groups = Vec::new();
     for &key in &selected {
         if !assigned.insert(key) {
@@ -257,6 +262,7 @@ pub fn unused_files(snapshot: &GraphSnapshot) -> Vec<String> {
         .files
         .iter()
         .filter(|file| file.parse_status == ParseStatus::Ok)
+        .filter(|file| file.module_kind != "html")
         .filter(|file| !file.public_api && !file.generated)
         .filter(|file| !entry_files.contains(file.path.as_str()))
         .filter(|file| !incoming_files.contains(file.path.as_str()))
