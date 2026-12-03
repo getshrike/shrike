@@ -72,6 +72,11 @@ Other guidelines that apply directly here:
 - Mark pure accessors and infallible helpers `#[must_use]`; use `&[T]`/`&str`
   slices at boundaries instead of accepting collections by value when no
   ownership is needed.
+- Constants that several crates must agree on (default report schema version,
+  context token multiplier, timing environment variable, stable reason text)
+  live in `shrike-core/src/lib.rs`. Static AST path helpers shared by analyzers
+  live in `shrike-syntax/src/path_refs.rs`. Import them instead of redefining
+  the literal or the helper in an analyzer crate.
 - Iteration order is explicit and stable: sort or use a `BTreeMap`/`BTreeSet`
   when the output reaches JSON. No unordered sets in artifacts.
 - Use a private supertrait to seal a public trait when downstream

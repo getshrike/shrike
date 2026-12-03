@@ -43,9 +43,9 @@ data model, and a worked example are in [how-it-works.md](how-it-works.md).
 
 | Crate | Responsibility |
 | --- | --- |
-| `shrike-core` | IDs, spans, diagnostics, hashing, config, unified cleanup candidates and evidence; no other Shrike dependency |
+| `shrike-core` | IDs, spans, diagnostics, hashing, config, unified cleanup candidates and evidence, shared engine constants; no other Shrike dependency |
 | `shrike-protocol` | Request/response types and JSON codec |
-| `shrike-syntax` | Parsing and file summaries (oxc); framework/dynamic import collection |
+| `shrike-syntax` | Parsing and file summaries (oxc); framework/dynamic import collection; shared static AST path helpers |
 | `shrike-resolve` | Path, tsconfig, workspace, and barrel resolution |
 | `shrike-graph` | Graph build, framework entries, reachability, liveness, diagnostics |
 | `shrike-delta` | Base/head comparison, changed-edge attribution, cascade closure, Guard-and-Go |

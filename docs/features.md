@@ -65,7 +65,7 @@ Categories used by the CLI:
 | `boundary` | `invalid_client_exports`, `invalid_server_exports`, `misplaced_directives`, `mixed_client_server_barrels`, `client_server_leaks` |
 | `routing` | `route_conflicts`, `pages_router_conflicts`, `pages_router_exports`, `segment_conflicts` |
 | `react` / `next` | `unused_component_props`, `absent_component_props`, `unused_page_data_keys` |
-| `types` | `unused_enum_members`, `unused_class_members`, `unused_namespace_members` |
+| `types` | `unused_enum_member`, `unused_class_member`, `unused_namespace_member`, `duplicate_export` |
 | `build-evidence` | evidence completeness and status problems |
 | `parse` / `unresolved-import` / `asset-import` | parse failures and unresolved or non-code imports |
 
@@ -84,11 +84,30 @@ All read-only commands support `--json`. Exit codes: `0` clean, `1` findings,
 (fail closed), `5` revert failed (manual recovery required). `delta --fail-on
 never` exits `0` even when it reports findings.
 
+`scan --json` emits the lean report projection by default: candidate symbols
+and their files, unused files, internal-only exports, diagnostics, hashes, the
+file count, and the dependency report. Edges, witnesses, proofs, SCCs, the live
+set, and non-candidate symbols are opt-in with `--with-graph`; `--cleanup`
+implies the full graph because cleanup planning walks it.
+
+`scan` prints unused class, enum, and namespace members as their own section
+with `file:line` and member name, and emits the same detail in JSON as
+`memberDiagnostics`. The generic diagnostics summary still carries every
+diagnostic; the member section is the deletion-oriented view and matches what
+`clean --members` can remove.
+
+`--workspace <glob>` scopes `scan` and `report` to packages whose name or
+repository-relative directory matches the glob. The engine still analyzes the
+whole repository so an import from another workspace keeps its target live;
+the flag filters reported candidates, unused files, diagnostics, dependencies,
+and branch-delta findings. Repeat the flag to select several workspaces. A
+pattern that matches no package is a usage error.
+
 | Command | Purpose | Mutates |
 | --- | --- | --- |
-| `shrike report [--base <ref>] [--cleanup] [--with coverage|runtime|type-aware|dupes|dead-tests|routes|surface|env|i18n|config-keys|assets] [--build <path>] [--baseline <file>]` | Dead-weight report, plain or interactive, with optional unified candidates | no |
+| `shrike report [--base <ref>] [--cleanup] [--with coverage|runtime|type-aware|dupes|dead-tests|routes|surface|env|i18n|config-keys|assets] [--build <path>] [--baseline <file>] [--workspace <glob>] [--fail-on-parse-error] [--fail-on-baseline-growth]` | Dead-weight report, plain or interactive, with optional unified candidates and CI gates | no |
 | `shrike report --format sarif|codeclimate|gitlab|github` | Machine-readable findings for CI, code scanning, and review annotations | no |
-| `shrike scan [--cleanup] [--watch]` | Current-state evidence report and candidates; `--watch` re-runs after edits | no |
+| `shrike scan [--cleanup] [--watch] [--with-graph] [--workspace <glob>] [--fail-on-parse-error]` | Current-state evidence report and candidates; `--watch` re-runs after edits; `--with-graph` includes the full graph in JSON | no |
 | `shrike viz [--output <path>] [--lens <lenses>]` | Self-contained HTML report with dead, duplication, health, architecture, and coverage lenses | file |
 | `shrike badge [--output <path>]` | SVG dead-weight badge for a README | file |
 | `shrike dashboard [--output <path>]` | Static HTML summary of candidates, dependencies, and diagnostics | file |
@@ -320,8 +339,17 @@ evidence change reports the candidate again instead of hiding it:
 ```bash
 shrike baseline save --output .shrike/baseline.json
 shrike report --cleanup --baseline .shrike/baseline.json
+shrike report --baseline .shrike/baseline.json --fail-on-baseline-growth
+shrike scan --fail-on-parse-error
 shrike baseline prune --output .shrike/baseline.json
 ```
+
+A saved baseline records the candidate IDs plus the dead-weight summary that
+produced them. `--fail-on-baseline-growth` fails when the candidate count or
+dead-weight percentage exceeds that summary; a legacy baseline without a
+summary treats any candidate outside the recorded IDs as growth.
+`--fail-on-parse-error` makes an unparsed source file a failing gate instead of
+an advisory diagnostic. Both flags use the normal findings exit code `1`.
 
 Source comments hide a single candidate the engine already proved. A
 suppression without a reason is reported, and `--check` fails on it:
