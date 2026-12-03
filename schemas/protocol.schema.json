@@ -29,6 +29,27 @@
       "pattern": "^(sha256|blake3):[0-9a-f]{64}$",
       "description": "Content hash in algorithm:hex form."
     },
+    "snapshotHandle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cacheDir",
+        "key"
+      ],
+      "properties": {
+        "cacheDir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Cache directory the engine used for the analyze response."
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^blake3:[0-9a-f]{64}$",
+          "description": "Opaque snapshot key returned by analyze."
+        }
+      },
+      "description": "Cache-backed snapshot reference. Delta may use this instead of retransmitting a repository-sized snapshot."
+    },
     "errorDetails": {
       "type": "array",
       "description": "Zero or more structured details. Strings are accepted for compatibility with engines that emit a flat detail list.",
@@ -241,6 +262,14 @@
           "$ref": "graph-snapshot.schema.json",
           "description": "Head snapshot for delta."
         },
+        "baseSnapshotKey": {
+          "$ref": "#/$defs/snapshotHandle",
+          "description": "Cache handle for the merge-base snapshot, returned by analyze."
+        },
+        "headSnapshotKey": {
+          "$ref": "#/$defs/snapshotHandle",
+          "description": "Cache handle for the head snapshot, returned by analyze."
+        },
         "baseCommit": {
           "type": "string",
           "minLength": 1
@@ -277,6 +306,10 @@
           "type": "string",
           "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
           "description": "Analyze the tree of this Git commit instead of the working tree. The host resolves the revision to an object id."
+        },
+        "includeGraph": {
+          "type": "boolean",
+          "description": "Scan only: include the complete graph. The lean default omits edges, witnesses, proofs, SCCs, the live set, and non-candidate symbols; `unusedFiles`, `candidates`, `diagnostics`, `graphHash`, and the dependency projection are unchanged."
         },
         "config": {
           "$ref": "config.schema.json"
@@ -462,10 +495,38 @@
             "properties": {
               "payload": {
                 "required": [
-                  "baseSnapshot",
-                  "headSnapshot",
                   "baseCommit",
                   "headCommit"
+                ],
+                "allOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "baseSnapshot"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "baseSnapshotKey"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "headSnapshot"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "headSnapshotKey"
+                        ]
+                      }
+                    ]
+                  }
                 ]
               }
             }
@@ -694,6 +755,16 @@
                 },
                 "dependencyInputBytes": {
                   "$ref": "#/$defs/dependencyInputBytes"
+                },
+                "fileCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Total analyzed files. The lean scan projection omits non-candidate file records, so this is the authoritative count."
+                },
+                "snapshotKey": {
+                  "type": "string",
+                  "pattern": "^blake3:[0-9a-f]{64}$",
+                  "description": "Opaque cache key for the snapshot persisted or read by analyze. A later delta may send it as a snapshot handle."
                 }
               }
             },

@@ -149,6 +149,26 @@ export interface GraphSnapshot {
   graphHash: string;
 }
 
+/**
+ * Cache-backed reference to a snapshot persisted by `analyze`.
+ *
+ * A host can send this to `delta` instead of retransmitting the snapshot.
+ * The engine verifies the cache file and falls back to the inline snapshot
+ * when the host still has one.
+ */
+export interface SnapshotHandle {
+  cacheDir: string;
+  key: string;
+}
+
+/** The `analyze` result body. The snapshot is always the complete graph. */
+export interface AnalyzeResult {
+  snapshot: GraphSnapshot;
+  diagnostics?: Diagnostic[];
+  /** Present when the engine persisted or read the binary snapshot cache. */
+  snapshotKey?: string;
+}
+
 export interface DeltaReport {
   schemaVersion: "1.0";
   base: { ref: string | null; commit: string };
@@ -239,6 +259,10 @@ export interface ScanResult {
   snapshot: GraphSnapshot;
   candidates: ScanCandidate[];
   diagnostics?: Diagnostic[];
+  /** Total analyzed files when the lean projection omits `snapshot.files`. */
+  fileCount?: number;
+  /** Dependency projection, present on a full-graph scan response. */
+  dependencyInput?: DependencyInput;
   /** Hex byte length of `dependencyInput`, fixed to 16 digits. */
   dependencyInputBytes?: string;
 }
@@ -448,11 +472,6 @@ export interface EngineError {
 export type EngineResponse<T = unknown> =
   | { protocolVersion: "1.0"; id: string; ok: true; result: T; error?: null }
   | { protocolVersion: "1.0"; id: string; ok: false; result?: null; error: EngineError };
-
-/** Named extension slot for forward-compatible fields, not an index signature. */
-export interface Extensible {
-  extensions?: Record<string, unknown>;
-}
 
 // Typed views of the opt-in engine analysis artifacts. Each mirrors the
 // matching JSON Schema in `schemas/`; command modules import these instead of
