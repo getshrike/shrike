@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <strong>Code intelligence for TypeScript and JavaScript. Shrike finds dead code, deletes it, and verifies your app still builds.</strong><br>
+  <strong>Code intelligence for TypeScript and JavaScript.</strong><br>
   The cleanup layer for code written by AI agents.
 </p>
 
