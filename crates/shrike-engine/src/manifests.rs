@@ -44,6 +44,49 @@ pub(crate) fn discover(root: &Path) -> ShrikeResult<Vec<PackageManifest>> {
     Ok(manifests)
 }
 
+/// Build the same bounded manifest set from paths the source walk already
+/// collected. Dependency analysis runs after analysis, so a second directory
+/// traversal would only repeat work.
+pub(crate) fn discover_from_paths(root: &Path, paths: &[String]) -> Vec<PackageManifest> {
+    let mut manifests: Vec<PackageManifest> = paths
+        .iter()
+        .filter_map(|path| {
+            let directory = if path == "package.json" {
+                ""
+            } else {
+                path.strip_suffix("/package.json")?
+            };
+            if !is_manifest_directory(directory) {
+                return None;
+            }
+            let json = read_manifest(&root.join(path))?;
+            Some(PackageManifest {
+                directory: directory.to_string(),
+                json,
+            })
+        })
+        .collect();
+    manifests.sort_by(|left, right| left.directory.cmp(&right.directory));
+    manifests
+}
+
+/// The walk's bounded package scope: root plus directories up to `MAX_DEPTH`,
+/// skipping hidden and output directories. The caller has already applied the
+/// walk's ignore rules; this only restores the manifest limit.
+fn is_manifest_directory(directory: &str) -> bool {
+    if directory.is_empty() {
+        return true;
+    }
+    let mut depth = 0;
+    for segment in directory.split('/') {
+        depth += 1;
+        if segment.starts_with('.') || IGNORED_DIRECTORIES.contains(&segment) {
+            return false;
+        }
+    }
+    depth <= MAX_DEPTH
+}
+
 fn collect(
     root: &Path,
     directory: &str,
@@ -133,5 +176,36 @@ mod tests {
             .map(|manifest| manifest.directory.as_str())
             .collect();
         assert_eq!(directories, ["", "apps/web", "packages/ui"]);
+    }
+
+    #[test]
+    fn path_based_discovery_matches_the_bounded_walk() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path();
+        write(root, "package.json", r#"{"name":"root"}"#);
+        write(root, "packages/ui/package.json", r#"{"name":"ui"}"#);
+        write(root, "apps/web/package.json", r#"{"name":"web"}"#);
+        // Deeper than the host's manifest scope.
+        write(
+            root,
+            "packages/ui/src/fixtures/x/package.json",
+            r#"{"name":"x"}"#,
+        );
+        // Hidden and output directories are not package scopes.
+        write(root, ".storybook/package.json", r#"{"name":"story"}"#);
+        write(root, "vendor/dep/package.json", r#"{"name":"vendor"}"#);
+        write(root, "node_modules/dep/package.json", r#"{"name":"dep"}"#);
+
+        let discovery = shrike_graph::discover(root, &shrike_core::EngineConfig::default());
+        let walked = discover(root).expect("discover");
+        let from_paths = super::discover_from_paths(root, &discovery.manifests);
+        let dirs = |manifests: &[super::PackageManifest]| -> Vec<String> {
+            manifests
+                .iter()
+                .map(|manifest| manifest.directory.clone())
+                .collect()
+        };
+        assert_eq!(dirs(&walked), ["", "apps/web", "packages/ui"]);
+        assert_eq!(dirs(&from_paths), dirs(&walked));
     }
 }

@@ -12,6 +12,9 @@ use rayon::prelude::*;
 use shrike_graph::GraphSnapshot;
 use shrike_syntax::ParseStatus;
 
+/// Extensions treated as analyzable JavaScript or TypeScript source.
+pub(crate) const SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs", "cjs"];
+
 /// One source file with the metadata the analyzers need.
 pub(crate) struct SourceInput {
     pub(crate) path: String,

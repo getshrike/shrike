@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use shrike_core::{EngineConfig, ShrikeResult, hash_bytes};
 
 use crate::analyze::{Analyzed, analyze_payload};
-use crate::inputs;
+use crate::inputs::{self, SOURCE_EXTENSIONS};
 use crate::payloads::AnalyzePayload;
 
 /// Bumped when the analysis-cache layout or key derivation changes. It is
@@ -21,7 +21,6 @@ use crate::payloads::AnalyzePayload;
 /// `*_ANALYSIS_VERSION` for that.
 const ANALYSIS_CACHE_VERSION: &str = "1";
 
-const SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs", "cjs"];
 const STYLE_EXTENSIONS: &[&str] = &[
     "css", "scss", "sass", "less", "ts", "tsx", "js", "jsx", "mjs", "cjs", "vue", "svelte", "astro",
 ];
@@ -33,12 +32,13 @@ fn analyzed(root: &str, config: EngineConfig, cache_dir: Option<String>) -> Shri
         config,
         cache_dir,
         git_commit: None,
+        include_graph: true,
     })
 }
 
 fn cache_root(root: &str, cache_dir: Option<&str>) -> PathBuf {
     cache_dir.map_or_else(
-        || Path::new(root).join(".shrike").join("cache"),
+        || crate::cache::default_cache_dir(Path::new(root)),
         PathBuf::from,
     )
 }
