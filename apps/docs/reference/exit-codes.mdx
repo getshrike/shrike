@@ -22,8 +22,8 @@ A rejection (`3`) means Shrike ran and made a decision. A `4` means Shrike could
 
 | Command | `0` | `1` | Notes |
 | --- | --- | --- | --- |
-| `report` | No removable files or symbols. | Removable files or symbols found. | `--json` and `--format` keep the same exit code. |
-| `scan` | No candidates, unused files, unused dependencies, or unlisted dependencies. | Any of those findings exist. | |
+| `report` | No removable files or symbols. | Removable files or symbols found. | `--json` and `--format` keep the same exit code. `--fail-on-parse-error` also sets `1` on any parse error; `--fail-on-baseline-growth` also sets `1` when dead code grew past the baseline. |
+| `scan` | No candidates, unused files, unused dependencies, or unlisted dependencies. | Any of those findings exist. | `--fail-on-parse-error` also sets `1` on any parse error. |
 | `deps` | No unused or unlisted dependencies. | Unused or unlisted dependencies found. | Transitive findings alone do not set `1`. |
 | `delta` | No newly dead items, or `--fail-on never`. | Newly dead symbols or files found. | The default is `--fail-on newly-dead`; dependencies are not part of the delta. |
 | `plan` | The plan contains no symbols. | The plan contains symbols. | Blocked items alone do not set `1`. |

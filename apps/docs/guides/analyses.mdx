@@ -112,6 +112,16 @@ npx shrike baseline prune --output .shrike/baseline.json
 
 Without `--output`, `baseline` uses `suppressions.baseline` from the config, then `.shrike/baseline.json`.
 
+`baseline save` also records the totals at save time: candidate count, removable files, symbols, and lines, and `deadWeightBasisPoints`. `baseline prune` drops those totals because they describe candidates that no longer exist.
+
+To fail CI when dead code grows past the baseline, add `--fail-on-baseline-growth`:
+
+```bash
+npx shrike report --baseline .shrike/baseline.json --fail-on-baseline-growth
+```
+
+When the baseline has recorded totals, growth means more candidates or a higher dead-weight percentage than at save time. When it has none (a pruned baseline or one saved by an older version), any candidate not in the baseline counts as growth. The report's `baselineGrowth` field shows the comparison. A run scoped with `--workspace` never reports growth, because the baseline totals cover the whole repository.
+
 ## Suppression comments
 
 Source comments hide a single candidate the engine already proved:

@@ -18,7 +18,7 @@ npx getshrike report --base origin/main # what this branch orphaned
 
 - With no `--base`, the report covers the whole current tree. The engine analyzes the tree once.
 - With `--base`, it compares the merge base with `HEAD` and labels items as **branch-orphan**. The ref must resolve locally; `report` does not guess a default base (unlike `delta`, `plan`, and `clean`).
-- Exit `1` means the report contains removable files or symbols; exit `0` means it found none. `--json` is the stable machine form.
+- Exit `1` means the report contains removable files or symbols; exit `0` means it found none. `--fail-on-parse-error` and `--fail-on-baseline-growth` add further reasons to exit `1` (see [Exit codes](/reference/exit-codes)). `--json` is the stable machine form.
 
 `report` accepts `--json`, `--verbose`, `--quiet`, `--width <n>`, `--no-tui`, and `--allow-dirty` in addition to `--base`.
 
