@@ -75,7 +75,7 @@ Shrike protects framework-invoked code so it is not mistaken for dead code. Fram
 
 ## Performance
 
-The Rust engine emits deterministic JSON: identical input produces byte-identical output. The budgets below come from the repository's deterministic generator and harness, which run one cold analysis followed by warmups and five measured runs, and report wall time and peak RSS. Absolute times are machine-specific; every reported run includes the machine and commit. See the [benchmark method](https://github.com/getshrike/shrike/blob/main/benchmarks/README.md).
+The Rust engine emits deterministic JSON: identical input produces byte-identical output. The budgets below come from the repository's deterministic generator and engine benchmark, which run one cold analysis followed by warmups and five measured runs, and report wall time and peak RSS. The same generator produces independent labels for a paired accuracy and speed comparison against Fallow, Knip, ts-prune, ts-unused-exports, and depcheck. Absolute times are machine-specific; every reported run includes the machine, tool versions, and commit. See the [benchmark method](https://github.com/getshrike/shrike/blob/main/benchmarks/METHODOLOGY.md).
 
 | Scenario | Budget |
 | --- | ---: |
