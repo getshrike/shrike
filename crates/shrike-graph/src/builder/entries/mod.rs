@@ -31,14 +31,10 @@ pub(super) fn add(
     route: Option<String>,
     runtime: &str,
 ) {
-    if let Some(record) = builder
-        .symbols
-        .iter_mut()
-        .find(|record| record.key == symbol)
-    {
-        record.entry = true;
+    if let Some(&index) = builder.symbol_index.get(&symbol) {
+        builder.symbols[index].entry = true;
         builder.entries.push(EntryRecord {
-            symbol: symbol.clone(),
+            symbol,
             framework: framework.to_string(),
             kind: kind.to_string(),
             route,
