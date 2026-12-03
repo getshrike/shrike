@@ -5,9 +5,10 @@
  * file only re-exports them under the names the CLI has always used and adds
  * the one shape that is CLI-local (the build-evidence path).
  */
-import type { BuildEvidence, BuildJoin, DeletionPlan, Diagnostic, GraphSnapshot, ScanResult as ProtocolScanResult } from "@shrike/protocol";
+import type { BuildEvidence, BuildJoin, DeletionPlan, GraphSnapshot, ScanResult as ProtocolScanResult } from "@shrike/protocol";
 
 export type {
+  AnalyzeResult,
   ArchitectureReport,
   BuildJoin,
   DeletionPlan,
@@ -27,6 +28,7 @@ export type {
   ProofRecord,
   ScanCandidate,
   SecurityReport,
+  SnapshotHandle,
   StyleItem,
   StyleReport,
   SymbolRecord,
