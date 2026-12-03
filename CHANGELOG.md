@@ -4,6 +4,18 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] — 2026-12-03
+
+A documentation and CI fix release. No analysis behavior changed.
+
+### Changed
+
+- Simplified the README tagline.
+- Clarified the documented batch id, VitePress coverage, `--workspace`, and the
+  report and scan gates.
+- Removed Python from the repository's Code Quality language configuration after
+  the benchmark harness migration left no Python sources.
+
 ## [1.5.0] — 2026-12-03
 
 The accuracy-and-speed release: resolution follows ancestor workspace tsconfigs and
