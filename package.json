@@ -35,8 +35,9 @@
     "corpus": "node scripts/corpus-runner.mjs",
     "fixtures:delta": "node scripts/delta-fixtures.mjs",
     "fixtures:verify": "node scripts/verify-fixtures.mjs",
-    "bench": "node benchmarks/harness.mjs",
-    "bench:report": "node benchmarks/report-build.mjs"
+    "bench": "node benchmarks/run.mjs",
+    "bench:report": "node benchmarks/report.mjs",
+    "bench:verify": "node benchmarks/verify.mjs"
   },
   "devDependencies": {
     "ajv": "^8.20.0",
