@@ -280,3 +280,51 @@ fn package_alias_does_not_leak_to_the_repository_root() {
         "{ui:?}"
     );
 }
+
+/// The resolver's second walk and the discovery-collected config paths must
+/// produce the same resolver hash. The fast path is only safe while they do.
+#[test]
+fn discovery_config_paths_match_the_resolver_walk() {
+    let temp = tempdir().expect("tempdir");
+    let root = temp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"app","workspaces":["packages/*"]}"#,
+    );
+    write(
+        root,
+        "tsconfig.base.json",
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}"#,
+    );
+    write(
+        root,
+        "tsconfig.json",
+        r#"{"extends":"./tsconfig.base.json","include":["src","packages"]}"#,
+    );
+    write(root, "src/a.ts", "export const a = 1;\n");
+    write(root, "packages/ui/package.json", r#"{"name":"@acme/ui"}"#);
+    write(
+        root,
+        "packages/ui/tsconfig.json",
+        r##"{"compilerOptions":{"baseUrl":".","paths":{"#ui/*":["src/*"]}}}"##,
+    );
+    write(
+        root,
+        "packages/ui/src/button.ts",
+        "export const button = 1;\n",
+    );
+
+    let config = EngineConfig::default();
+    let discovery = shrike_graph::discover(root, &config);
+    let walked = shrike_resolve::Resolver::new(root, &discovery.files, &config);
+    let fast = shrike_resolve::Resolver::new_discovered(
+        root,
+        &discovery.files,
+        &config,
+        &discovery.tsconfigs,
+        &discovery.manifests,
+    );
+    assert_eq!(fast.resolver_hash, walked.resolver_hash);
+    assert_eq!(fast.packages_list, walked.packages_list);
+}

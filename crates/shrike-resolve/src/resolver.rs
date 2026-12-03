@@ -13,20 +13,21 @@ use crate::config::{discover_tsconfigs, load_workspaces};
 use crate::path::{normalize_path, parent_dir, split_package};
 use crate::types::{PackageInfo, ResolvedSpecifier, Resolver};
 
-/// Module extensions in probe order. TypeScript sources win over the
-/// JavaScript files they compile to, matching `tsc` and bundler defaults.
+/// Module extensions in probe order. TypeScript sources win over JavaScript,
+/// and runtime JavaScript wins over ambient `.d.ts` declaration files so a
+/// JS module sitting beside a `.d.ts` file stays reachable.
 const EXTENSIONS: &[&str] = &[
-    ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts", ".js", ".jsx", ".mjs", ".cjs",
+    ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".d.ts", ".d.mts", ".d.cts",
     ".json",
 ];
 
-/// TypeScript ESM style: `./x.js` may refer to `./x.ts`. The original
-/// extension stays last so an actual `.js` file still resolves.
+/// TypeScript ESM style: `./x.js` may refer to `./x.ts`. Real `.js` modules
+/// still win over declaration-only `.d.ts` files.
 const EXTENSION_ALIAS: &[(&str, &[&str])] = &[
-    (".js", &[".ts", ".tsx", ".d.ts", ".js"]),
-    (".jsx", &[".tsx", ".d.ts", ".jsx"]),
-    (".mjs", &[".mts", ".d.mts", ".mjs"]),
-    (".cjs", &[".cts", ".d.cts", ".cjs"]),
+    (".js", &[".ts", ".tsx", ".js", ".d.ts"]),
+    (".jsx", &[".tsx", ".jsx", ".d.ts"]),
+    (".mjs", &[".mts", ".mjs", ".d.mts"]),
+    (".cjs", &[".cts", ".cjs", ".d.cts"]),
 ];
 
 /// Export conditions Shrike selects. Implementation conditions come first;
@@ -233,7 +234,20 @@ impl Resolver {
     /// Resolver over the current working tree.
     #[must_use]
     pub fn new(root: &Path, files: &[String], config: &EngineConfig) -> Self {
-        Self::build(root, files, config, None)
+        Self::build(root, files, config, None, None)
+    }
+
+    /// Resolver over the current working tree using the configuration paths
+    /// already collected by repository discovery.
+    #[must_use]
+    pub fn new_discovered(
+        root: &Path,
+        files: &[String],
+        config: &EngineConfig,
+        tsconfigs: &[String],
+        manifests: &[String],
+    ) -> Self {
+        Self::build(root, files, config, None, Some((tsconfigs, manifests)))
     }
 
     /// Resolver over a commit tree. Configuration, manifests, and every
@@ -245,7 +259,27 @@ impl Resolver {
         config: &EngineConfig,
         tree: Arc<SourceTree>,
     ) -> Self {
-        Self::build(root, files, config, Some(tree))
+        Self::build(root, files, config, Some(tree), None)
+    }
+
+    /// Resolver over a commit tree using the paths already collected by tree
+    /// discovery.
+    #[must_use]
+    pub fn new_in_tree_discovered(
+        root: &Path,
+        files: &[String],
+        config: &EngineConfig,
+        tree: Arc<SourceTree>,
+        tsconfigs: &[String],
+        manifests: &[String],
+    ) -> Self {
+        Self::build(
+            root,
+            files,
+            config,
+            Some(tree),
+            Some((tsconfigs, manifests)),
+        )
     }
 
     fn build(
@@ -253,6 +287,7 @@ impl Resolver {
         files: &[String],
         config: &EngineConfig,
         tree: Option<Arc<SourceTree>>,
+        discovered: Option<(&[String], &[String])>,
     ) -> Self {
         // Canonicalize once so oxc_resolver's symlink-resolved paths line up
         // with the repository-relative analysis set. Fall back to the given
@@ -263,11 +298,22 @@ impl Resolver {
         sorted.dedup();
         let files_set: BTreeSet<String> = sorted.into_iter().collect();
 
-        let packages = load_workspaces(&root, &files_set, config, tree.as_deref());
+        let packages = load_workspaces(
+            &root,
+            &files_set,
+            config,
+            tree.as_deref(),
+            discovered.map(|(_, manifests)| manifests),
+        );
         let packages_list: Vec<PackageInfo> = packages.values().cloned().collect();
         let root_text = root.to_string_lossy().to_string();
-        let tsconfigs: Vec<serde_json::Value> = discover_tsconfigs(&root, tree.as_deref())
-            .into_iter()
+        let raw_tsconfigs = discover_tsconfigs(
+            &root,
+            tree.as_deref(),
+            discovered.map(|(tsconfigs, _)| tsconfigs),
+        );
+        let tsconfigs: Vec<serde_json::Value> = raw_tsconfigs
+            .iter()
             .map(|(path, text)| {
                 // Hash contents without host-specific absolute roots or line
                 // endings so two checkouts of the same repository share a
@@ -292,6 +338,38 @@ impl Resolver {
             OverlayFs::new(root.clone(), tree.clone()),
             resolve_options(&root, config),
         );
+        let configured_tsconfig = config
+            .tsconfig
+            .as_deref()
+            .map(normalize_relative)
+            .unwrap_or_default();
+        let mut path_tsconfigs: Vec<(String, Arc<TsConfig>)> = raw_tsconfigs
+            .iter()
+            .filter_map(|(path, _)| {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                let eligible = name == "tsconfig.json"
+                    || name == "jsconfig.json"
+                    || path == "tsconfig.base.json"
+                    || (!configured_tsconfig.is_empty() && path == &configured_tsconfig);
+                if !eligible {
+                    return None;
+                }
+                let resolved = oxc.resolve_tsconfig(root.join(path)).ok()?;
+                resolved
+                    .compiler_options
+                    .paths
+                    .as_ref()
+                    .filter(|paths| !paths.is_empty())?;
+                Some((parent_dir(path), resolved))
+            })
+            .collect();
+        path_tsconfigs.sort_by(|left, right| {
+            right
+                .0
+                .len()
+                .cmp(&left.0.len())
+                .then_with(|| left.0.cmp(&right.0))
+        });
         Self {
             root,
             files: files_set,
@@ -300,6 +378,7 @@ impl Resolver {
             packages_list,
             tree,
             oxc,
+            path_tsconfigs,
         }
     }
 
@@ -332,11 +411,7 @@ impl Resolver {
     pub fn package_for(&self, file: &str) -> Option<&PackageInfo> {
         self.packages
             .values()
-            .filter(|package| {
-                package.directory.is_empty()
-                    || file == package.directory
-                    || file.starts_with(&format!("{}/", package.directory))
-            })
+            .filter(|package| dir_contains(&package.directory, file))
             .max_by_key(|package| package.directory.len())
     }
 
@@ -463,9 +538,19 @@ impl Resolver {
         // from the analysis set. Map the specifier back to the conventional
         // source path instead of reporting a false unresolved edge.
         if let Some(subpath) = subpath {
-            for directory in ["src", "source"] {
-                let base =
-                    normalize_relative(&format!("{}/{directory}/{subpath}", package.directory));
+            let candidates = [
+                format!("src/{subpath}"),
+                format!("source/{subpath}"),
+                format!("{subpath}/src/index"),
+                format!("{subpath}/source/index"),
+                format!("{subpath}/index"),
+            ];
+            for candidate in candidates {
+                let base = if package.directory.is_empty() {
+                    normalize_relative(&candidate)
+                } else {
+                    normalize_relative(&format!("{}/{candidate}", package.directory))
+                };
                 if let Some(resolved) = self.resolve_lexical(
                     importer,
                     specifier,
@@ -520,10 +605,8 @@ impl Resolver {
         Some(self.resolved(importer, specifier, target, reason, false))
     }
 
-    /// Fallback for tsconfig `paths` targets written with Windows separators.
-    /// `oxc_resolver` keeps the backslash as a literal character on Unix, so a
-    /// config that works on Windows would otherwise fail there. Normalizing
-    /// the already-resolved absolute targets keeps both platforms identical.
+    /// Fallback for tsconfig `paths` targets across the nearest owning config
+    /// and ancestor workspace configs (and normalizing Windows separators).
     fn resolve_tsconfig_alias(
         &self,
         importer: &str,
@@ -533,7 +616,32 @@ impl Resolver {
         if specifier.starts_with('.') || specifier.starts_with('/') {
             return None;
         }
-        let tsconfig = self.tsconfig_for(importer)?;
+        if let Some(tsconfig) = self.tsconfig_for(importer)
+            && let Some(resolved) =
+                self.resolve_paths_in_tsconfig(importer, specifier, reason, &tsconfig)
+        {
+            return Some(resolved);
+        }
+        for (directory, tsconfig) in &self.path_tsconfigs {
+            if !dir_contains(directory, importer) {
+                continue;
+            }
+            if let Some(resolved) =
+                self.resolve_paths_in_tsconfig(importer, specifier, reason, tsconfig)
+            {
+                return Some(resolved);
+            }
+        }
+        None
+    }
+
+    fn resolve_paths_in_tsconfig(
+        &self,
+        importer: &str,
+        specifier: &str,
+        reason: &str,
+        tsconfig: &TsConfig,
+    ) -> Option<ResolvedSpecifier> {
         let paths = tsconfig.compiler_options.paths.as_ref()?;
         let mut best: Option<(usize, &str, &Vec<std::path::PathBuf>)> = None;
         for (pattern, targets) in paths {
@@ -707,16 +815,11 @@ impl Resolver {
             if self.files.contains(&path) {
                 return Some(path);
             }
-            let declaration = match extension {
-                "ts" => Some(format!("{candidate}.d.ts")),
-                "mts" => Some(format!("{candidate}.d.mts")),
-                "cts" => Some(format!("{candidate}.d.cts")),
-                _ => None,
-            };
-            if let Some(declaration) = declaration
-                && self.files.contains(&declaration)
-            {
-                return Some(declaration);
+        }
+        for declaration in ["d.ts", "d.mts", "d.cts"] {
+            let path = format!("{candidate}.{declaration}");
+            if self.files.contains(&path) {
+                return Some(path);
             }
         }
         // TypeScript ESM style: `./x.js` refers to `./x.ts`.
@@ -741,16 +844,11 @@ impl Resolver {
             if self.files.contains(&path) {
                 return Some(path);
             }
-            let declaration = match extension {
-                "ts" => Some(format!("{candidate}/index.d.ts")),
-                "mts" => Some(format!("{candidate}/index.d.mts")),
-                "cts" => Some(format!("{candidate}/index.d.cts")),
-                _ => None,
-            };
-            if let Some(declaration) = declaration
-                && self.files.contains(&declaration)
-            {
-                return Some(declaration);
+        }
+        for declaration in ["d.ts", "d.mts", "d.cts"] {
+            let path = format!("{candidate}/index.{declaration}");
+            if self.files.contains(&path) {
+                return Some(path);
             }
         }
         None
@@ -786,16 +884,17 @@ impl Resolver {
         if pattern.starts_with("**") {
             return Some(normalize_relative(pattern));
         }
-        let tsconfig = self.tsconfig_for(importer);
-        if let Some(tsconfig) = tsconfig {
-            for candidate in tsconfig.resolve_path_alias_or_base_url(pattern) {
-                let Ok(relative) = candidate.strip_prefix(&self.root) else {
-                    continue;
-                };
-                let normalized = normalize_path(relative);
-                if !normalized.is_empty() {
-                    return Some(normalized);
-                }
+        if let Some(tsconfig) = self.tsconfig_for(importer)
+            && let Some(resolved) = self.glob_from_tsconfig(pattern, &tsconfig)
+        {
+            return Some(resolved);
+        }
+        for (directory, tsconfig) in &self.path_tsconfigs {
+            if !dir_contains(directory, importer) {
+                continue;
+            }
+            if let Some(resolved) = self.glob_from_tsconfig(pattern, tsconfig) {
+                return Some(resolved);
             }
         }
         for prefix in ["@/", "~/"] {
@@ -806,10 +905,29 @@ impl Resolver {
         None
     }
 
+    fn glob_from_tsconfig(&self, pattern: &str, tsconfig: &TsConfig) -> Option<String> {
+        for candidate in tsconfig.resolve_path_alias_or_base_url(pattern) {
+            let Ok(relative) = candidate.strip_prefix(&self.root) else {
+                continue;
+            };
+            let normalized = normalize_path(relative);
+            if !normalized.is_empty() {
+                return Some(normalized);
+            }
+        }
+        None
+    }
+
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
+}
+
+fn dir_contains(directory: &str, path: &str) -> bool {
+    directory.is_empty()
+        || path == directory
+        || (path.starts_with(directory) && path.as_bytes().get(directory.len()) == Some(&b'/'))
 }
 
 fn is_inside_node_modules(path: &str) -> bool {
