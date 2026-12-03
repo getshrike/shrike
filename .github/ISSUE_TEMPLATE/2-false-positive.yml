@@ -1,0 +1,88 @@
+name: Incorrect dead-code report
+description: Shrike reported live code as dead, or missed a protected use such as a route or dynamic access.
+title: "[False positive]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form when a **false positive** blocks adoption: a symbol or file Shrike reports as removable is actually live. These reports become cases in the must-not-report corpus, so the exact finding and the reason it is live matter more than a general description.
+
+        Please [search existing issues](https://github.com/getshrike/shrike/issues?q=is%3Aissue) first. If Shrike crashed or returned unusable output, use the "Bug report" form instead.
+  - type: input
+    id: version
+    attributes:
+      label: Shrike version
+      description: Output of `npx getshrike --version`, or the version of `getshrike` installed.
+      placeholder: 1.3.0
+    validations:
+      required: true
+  - type: dropdown
+    id: analysis
+    attributes:
+      label: Which analysis produced the finding?
+      options:
+        - report / scan
+        - delta
+        - cleanup or deps
+        - Opt-in analysis (coverage, routes, surface, dupes, ...)
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: What did Shrike report as dead?
+      description: Paste the exact file path and symbol name from `report` or `scan --json`.
+      render: text
+      placeholder: src/features/billing/useInvoice.ts — export useInvoice
+    validations:
+      required: true
+  - type: textarea
+    id: why-live
+    attributes:
+      label: Why is it actually live?
+      description: Point to the import, call, JSX use, route, re-export, dynamic access, or public API that keeps it alive. Include file:line where you can.
+      placeholder: Imported dynamically in src/routes/invoices.tsx:24 via import(...).
+    validations:
+      required: true
+      min_length: 20
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: The exact command and the smallest repo or snippet that shows the wrong result. Redact private paths and secrets.
+      placeholder: |
+        1. Check out <public repo> at <sha>
+        2. Run npx getshrike report --json
+        3. See useInvoice listed as removable
+    validations:
+      required: true
+      min_length: 20
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant report output
+      description: An excerpt of `--json` output showing the candidate and its witnesses, redacted as needed.
+      render: json
+    validations:
+      required: false
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant shrike.config.ts
+      description: Include entry points, includes, and exclusions that might affect reachability.
+      render: typescript
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I confirmed the code is reachable in the current tree.
+          required: true
+        - label: I searched for an existing report of this exact case.
+          required: true
+        - label: I redacted secrets and private paths from output.
+          required: true
