@@ -29,6 +29,15 @@ pub(crate) struct AnalyzePayload {
     /// Analyze the commit tree instead of the working tree.
     #[serde(default)]
     pub(crate) git_commit: Option<String>,
+    /// `scan` only: include the complete graph. Hosts that only print the
+    /// current-state report request the lean projection to avoid serializing
+    /// and piping a repository-sized edge/witness list.
+    #[serde(default = "default_include_graph")]
+    pub(crate) include_graph: bool,
+}
+
+fn default_include_graph() -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -56,14 +65,32 @@ mod tests {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DeltaPayload {
-    pub(crate) base_snapshot: shrike_graph::GraphSnapshot,
-    pub(crate) head_snapshot: shrike_graph::GraphSnapshot,
+    /// Inline snapshots are still accepted so older hosts and one-off callers
+    /// keep working. The shipped host sends cache handles instead.
+    #[serde(default)]
+    pub(crate) base_snapshot: Option<shrike_graph::GraphSnapshot>,
+    #[serde(default)]
+    pub(crate) head_snapshot: Option<shrike_graph::GraphSnapshot>,
+    /// Cache-backed references to the same snapshots. A readable handle wins;
+    /// otherwise the engine falls back to the inline snapshot when present.
+    #[serde(default)]
+    pub(crate) base_snapshot_key: Option<SnapshotHandle>,
+    #[serde(default)]
+    pub(crate) head_snapshot_key: Option<SnapshotHandle>,
     #[serde(default)]
     pub(crate) base_ref: Option<String>,
     pub(crate) base_commit: String,
     pub(crate) head_commit: String,
     #[serde(default)]
     pub(crate) dirty: bool,
+}
+
+/// A cache location the engine wrote during `analyze`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SnapshotHandle {
+    pub(crate) cache_dir: String,
+    pub(crate) key: String,
 }
 
 #[derive(Deserialize)]

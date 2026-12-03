@@ -9,7 +9,7 @@ use shrike_core::{
 };
 use shrike_syntax::FileSummary;
 
-use crate::payloads::{CacheManifest, ManifestEntry};
+use crate::payloads::CacheManifest;
 
 // Cache-layout / analysis version. Bump it in the same change that alters any
 // of: graph construction, entry detection (new/changed framework rules),
@@ -20,12 +20,20 @@ use crate::payloads::{CacheManifest, ManifestEntry};
 // by older logic. After a bump, clear `.shrike/cache/` locally. Reviewers:
 // a changed graph-hash fixture without a version bump in the same PR is a
 // blocker (a manual checklist item, deliberately not a git-diff gate).
-const ANALYSIS_VERSION: &str = "101";
+const ANALYSIS_VERSION: &str = "105";
 
 // Wire layout of one cached `FileSummary`. Change it when a `FileSummary`
 // field changes shape without an analysis change (for example a pure serde
 // attribute edit). Analysis changes bump `ANALYSIS_VERSION` instead.
 const SUMMARY_FORMAT_VERSION: &str = "2";
+
+/// Version of the on disk cache manifest.
+pub(crate) const CACHE_MANIFEST_VERSION: u32 = 1;
+
+/// Default cache directory for a repository root.
+pub(crate) fn default_cache_dir(root: &Path) -> PathBuf {
+    root.join(".shrike").join("cache")
+}
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -77,16 +85,32 @@ fn memory_store(directory: &Path, shard: &str, summary: &FileSummary) {
 /// part of the key, so a rename or a second file with identical bytes hits the
 /// same shard. `FileSummary` embeds its path in the file and its diagnostics,
 /// so the cached copy is canonicalized to an empty path and relocated on load.
+///
+/// Shards are packed into one file per analysis version. Writing one file per
+/// source file cost hundreds of milliseconds of temp-file and rename syscalls
+/// on a cold run; a single pack is a few milliseconds and decodes once into an
+/// in-memory index for the hydration pass.
+const SUMMARY_PACK_MAGIC: &[u8] = b"shrike-summary-pack\0";
+const SUMMARY_PACK_VERSION: u32 = 1;
+
 pub(crate) struct SummaryCache {
     directory: PathBuf,
+    pack_path: PathBuf,
+    /// Decoded pack, loaded lazily so a whole-snapshot cache hit never reads it.
+    pack: OnceLock<BTreeMap<String, Vec<u8>>>,
+    /// Shards written during this run, flushed once after hydration.
+    pending: Mutex<BTreeMap<String, Vec<u8>>>,
 }
 
 impl SummaryCache {
     pub(crate) fn new(cache_dir: &Path) -> Self {
+        let directory = cache_dir.join(format!("v{ANALYSIS_VERSION}"));
+        let pack_path = directory.join("summaries.pack");
         Self {
-            directory: cache_dir
-                .join(format!("v{ANALYSIS_VERSION}"))
-                .join("summaries"),
+            directory,
+            pack_path,
+            pack: OnceLock::new(),
+            pending: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -96,18 +120,13 @@ impl SummaryCache {
             relocate_summary(&mut summary, path);
             return Some(summary);
         }
-        let target = self.shard_path(&key);
-        let Ok(bytes) = fs::read(&target) else {
-            return None;
-        };
-        let Ok(mut summary) = postcard::from_bytes::<FileSummary>(&bytes) else {
-            // A truncated or old shard must never poison a run. Removing it
-            // lets the miss path rewrite a current encoding.
-            let _ = fs::remove_file(&target);
+        let bytes = self.pack().get(&key)?;
+        let Ok(mut summary) = postcard::from_bytes::<FileSummary>(bytes) else {
+            // A truncated or old shard must never poison a run. The miss path
+            // rewrites the entry on the next flush.
             return None;
         };
         if summary.content_hash != content_hash {
-            let _ = fs::remove_file(&target);
             return None;
         }
         memory_store(&self.directory, &key, &summary);
@@ -119,22 +138,61 @@ impl SummaryCache {
         let key = summary_cache_key(path, &summary.content_hash);
         let canonical = canonical_summary(summary);
         memory_store(&self.directory, &key, &canonical);
-        let target = self.shard_path(&key);
-        if target.exists() {
-            return;
-        }
         let Ok(bytes) = postcard::to_stdvec(&canonical) else {
             return;
         };
-        // Cache writes are an optimization. A read-only checkout or a
-        // concurrent writer must not fail the analysis.
-        let _ = atomic_write(&target, &bytes);
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.insert(key, bytes);
+        }
     }
 
-    fn shard_path(&self, key: &str) -> PathBuf {
-        let shard = key.get(..2).unwrap_or("00");
-        self.directory.join(shard).join(format!("{key}.pc"))
+    /// Merge this run's misses into the pack once. A read-only checkout or a
+    /// concurrent writer must not fail the analysis; cache writes are an
+    /// optimization.
+    pub(crate) fn flush(&self) {
+        let Ok(mut pending) = self.pending.lock() else {
+            return;
+        };
+        if pending.is_empty() {
+            return;
+        }
+        let mut merged = self.pack().clone();
+        merged.append(&mut pending);
+        let Some(bytes) = encode_pack(&merged) else {
+            return;
+        };
+        let _ = atomic_write(&self.pack_path, &bytes);
     }
+
+    fn pack(&self) -> &BTreeMap<String, Vec<u8>> {
+        self.pack.get_or_init(|| {
+            let Ok(bytes) = fs::read(&self.pack_path) else {
+                return BTreeMap::new();
+            };
+            decode_pack(&bytes).unwrap_or_default()
+        })
+    }
+}
+
+fn encode_pack(shards: &BTreeMap<String, Vec<u8>>) -> Option<Vec<u8>> {
+    let body = postcard::to_stdvec(shards).ok()?;
+    let mut output = Vec::with_capacity(SUMMARY_PACK_MAGIC.len() + 4 + body.len());
+    output.extend_from_slice(SUMMARY_PACK_MAGIC);
+    output.extend_from_slice(&SUMMARY_PACK_VERSION.to_le_bytes());
+    output.extend_from_slice(&body);
+    Some(output)
+}
+
+fn decode_pack(bytes: &[u8]) -> Option<BTreeMap<String, Vec<u8>>> {
+    let header = SUMMARY_PACK_MAGIC.len() + 4;
+    if bytes.len() < header || !bytes.starts_with(SUMMARY_PACK_MAGIC) {
+        return None;
+    }
+    let version = u32::from_le_bytes(bytes[SUMMARY_PACK_MAGIC.len()..header].try_into().ok()?);
+    if version != SUMMARY_PACK_VERSION {
+        return None;
+    }
+    postcard::from_bytes(&bytes[header..]).ok()
 }
 
 fn summary_cache_key(path: &str, content_hash: &str) -> String {
@@ -206,17 +264,17 @@ pub(crate) fn load_manifest(path: &Path) -> CacheManifest {
     fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<CacheManifest>(&bytes).ok())
-        .filter(|manifest| manifest.version == 1)
+        .filter(|manifest| manifest.version == CACHE_MANIFEST_VERSION)
         .unwrap_or(CacheManifest {
-            version: 1,
+            version: CACHE_MANIFEST_VERSION,
             entries: BTreeMap::new(),
         })
 }
 
-pub(crate) fn snapshot_cache_key(
+pub(crate) fn snapshot_cache_key<'a>(
     config: &EngineConfig,
     resolver_hash: &str,
-    entries: &BTreeMap<String, ManifestEntry>,
+    entries: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(ANALYSIS_VERSION.as_bytes());
@@ -231,17 +289,17 @@ pub(crate) fn snapshot_cache_key(
     hasher.update(b"\0");
     hasher.update(resolver_hash.as_bytes());
     hasher.update(b"\0");
-    for (path, entry) in entries {
+    for (path, hash) in entries {
         hasher.update(path.as_bytes());
         hasher.update(b"\0");
-        hasher.update(entry.hash.as_bytes());
+        hasher.update(hash.as_bytes());
         hasher.update(b"\0");
     }
     format!("blake3:{}", hasher.finalize().to_hex())
 }
 
-/// Write already-serialized snapshot JSON. The caller reuses the same bytes
-/// for the protocol response, so a cold run serializes the snapshot once.
+/// Write already-serialized snapshot cache bytes. The binary codec is the only
+/// producer; protocol JSON is serialized lazily only when a response needs it.
 pub(crate) fn write_cache_bytes(path: &Path, bytes: &[u8]) -> ShrikeResult<()> {
     atomic_write(path, bytes)
 }
