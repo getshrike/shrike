@@ -4,9 +4,10 @@
 // #858585; links are 16px/24px #fff with 4px gaps. The dark footer stays
 // flush with the CTA.
 
-import { SITE_ORIGIN, TAGLINE } from "../consts";
+import { DOCS_URL, GITHUB_URL, SITE_ORIGIN, TAGLINE } from "../consts";
 
-const github = "https://github.com/getshrike/shrike";
+const github = GITHUB_URL;
+const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 
 const features = [
   { label: "Measure", href: "/#measure" },
@@ -23,7 +24,7 @@ const features = [
 
 const resources = [
   { label: "Dead code guide", href: "/#dead-code" },
-  { label: "Docs", href: "https://docs.getshrike.dev" },
+  { label: "Docs", href: DOCS_URL },
   { label: "Privacy", href: "/privacy" },
   { label: "Quick start", href: `${github}#quick-start` },
   { label: "Benchmarks", href: `${github}#performance` },
@@ -64,6 +65,7 @@ const shares = [
         <img
           src="/brand/shrike-logo-paper.svg"
           alt=""
+          aria-hidden="true"
           width="880"
           height="300"
           class="site-footer-logo h-[34px] w-auto origin-left"
@@ -74,8 +76,7 @@ const shares = [
         <a
           class="site-footer-cta"
           href={`${github}#quick-start`}
-          target="_blank"
-          rel="noopener noreferrer"
+          {...external}
         >
           <span>Read the quick start</span>
           <svg
@@ -99,7 +100,11 @@ const shares = [
         <div class="flex flex-col gap-1">
           {
             features.map((feature) => (
-              <a class="site-footer-link" href={feature.href}>
+              <a
+                class="site-footer-link"
+                href={feature.href}
+                {...(feature.href.startsWith("http") ? external : {})}
+              >
                 {feature.label}
               </a>
             ))
@@ -112,7 +117,11 @@ const shares = [
         <div class="flex flex-col gap-1">
           {
             resources.map((resource) => (
-              <a class="site-footer-link" href={resource.href}>
+              <a
+                class="site-footer-link"
+                href={resource.href}
+                {...(resource.href.startsWith("http") ? external : {})}
+              >
                 {resource.label}
               </a>
             ))
@@ -125,12 +134,7 @@ const shares = [
         <div class="flex flex-col gap-1">
           {
             shares.map((share) => (
-              <a
-                class="site-footer-link"
-                href={share.href}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
+              <a class="site-footer-link" href={share.href} {...external}>
                 {share.label}
               </a>
             ))

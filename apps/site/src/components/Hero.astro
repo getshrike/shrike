@@ -3,6 +3,7 @@ import { Picture } from "astro:assets";
 import terminalBackdrop from "../assets/images/terminal-backdrop.jpg";
 import TerminalFrame from "./TerminalFrame.astro";
 import InstallWidget from "./InstallWidget.astro";
+import { REPORT } from "../scripts/terminal-commands";
 ---
 
 <section
@@ -78,6 +79,7 @@ import InstallWidget from "./InstallWidget.astro";
         <Picture
           src={terminalBackdrop}
           alt=""
+          aria-hidden="true"
           formats={["webp"]}
           widths={[480, 720, 960, 1300, 1920, 2560]}
           sizes="(min-width: 1536px) 1304px, (min-width: 1024px) calc(100vw - 96px), (min-width: 640px) calc(100vw - 64px), 480px"
@@ -90,61 +92,12 @@ import InstallWidget from "./InstallWidget.astro";
         <TerminalFrame
           variant="hero"
           label="Terminal - 1206x522"
-          command="npx getshrike report"
+          command={REPORT}
         />
       </div>
     </div>
   </div>
 </section>
-
-<script>
-  const widget = document.querySelector<HTMLElement>("[data-install-widget]");
-
-  if (widget) {
-    const commandText = widget.querySelector<HTMLElement>("[data-command-text]");
-    const copyButton =
-      widget.querySelector<HTMLButtonElement>("[data-copy-command]");
-    const copyIcon = widget.querySelector<HTMLElement>("[data-copy-icon]");
-    const checkIcon = widget.querySelector<HTMLElement>("[data-check-icon]");
-    const tabs = Array.from(
-      widget.querySelectorAll<HTMLButtonElement>("[data-tab]"),
-    );
-
-    let command = commandText?.textContent?.trim() ?? "";
-
-    const selectTab = (tab: HTMLButtonElement) => {
-      for (const candidate of tabs) {
-        const selected = candidate === tab;
-        candidate.setAttribute("aria-selected", String(selected));
-        candidate.classList.toggle("bg-neutral-900", selected);
-        candidate.classList.toggle("text-white", selected);
-        candidate.classList.toggle("text-neutral-500", !selected);
-        candidate.classList.toggle("hover:text-neutral-800", !selected);
-      }
-
-      command = tab.dataset.command ?? command;
-      if (commandText) commandText.textContent = command;
-    };
-
-    for (const tab of tabs) {
-      tab.addEventListener("click", () => selectTab(tab));
-    }
-
-    copyButton?.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(command);
-        copyIcon?.classList.add("hidden");
-        checkIcon?.classList.remove("hidden");
-        window.setTimeout(() => {
-          copyIcon?.classList.remove("hidden");
-          checkIcon?.classList.add("hidden");
-        }, 1500);
-      } catch {
-        // Clipboard access can be blocked; leave the command visible to copy.
-      }
-    });
-  }
-</script>
 
 <script>
   import { initHeroTerminal } from "../scripts/hero-terminal";
