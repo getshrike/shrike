@@ -1,5 +1,5 @@
 import type { Receipt } from "../types.ts";
-import { GRAPH_HASH, HASH, OUTCOMES, RECEIPT_ID, type ReceiptValidation } from "./constants.ts";
+import { HASH, OUTCOMES, RECEIPT_ID, type ReceiptValidation } from "./constants.ts";
 import { exactKeys, isRecord } from "./primitives.ts";
 import {
   validateBase, validateBatch, validateBuild, validateChecks, validateEnvironment, validateHead,
