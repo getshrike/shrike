@@ -136,8 +136,11 @@ interface PackageContext {
   directory: string;
   json: PackageJson;
   files: string[];
+  configFiles: string[];
   modules: SnapshotModule[];
+  directModules: Set<string>;
   frameworks: Set<string>;
+  hasUnknown: boolean;
 }
 
 const DEPENDENCY_KINDS: DependencyKind[] = [
@@ -212,7 +215,7 @@ function isDevelopmentModule(path: string): boolean {
     || STANDALONE_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
-const CONFIG_FILE = /(^|\/)(?:[^/]*\.config\.(?:[cm]?[jt]sx?|json)|gatsby-(?:config|node|browser|ssr|shared)\.[cm]?[jt]s|\.(?:eslintrc|prettierrc|babelrc|commitlintrc|lintstagedrc|stylelintrc|swcrc|npmrc)(?:\.[cm]?[jt]sx?|\.json)?|eslint\.config\.[cm]?[jt]s|tsconfig(?:\.[^/]*)?\.json|jsconfig\.json|pnpm-workspace\.yaml|turbo\.json|biome\.jsonc?|renovate\.json|nx\.json|lerna\.json)$/;
+const CONFIG_FILE = /(^|\/)(?:[^/]*\.conf(?:ig)?\.(?:[cm]?[jt]sx?|json)|gatsby-(?:config|node|browser|ssr|shared)\.[cm]?[jt]s|\.(?:eslintrc|prettierrc|babelrc|commitlintrc|lintstagedrc|stylelintrc|swcrc|npmrc)(?:\.[cm]?[jt]sx?|\.json)?|eslint\.config\.[cm]?[jt]s|tsconfig(?:\.[^/]*)?\.json|jsconfig\.json|pnpm-workspace\.yaml|turbo\.json|biome\.jsonc?|renovate\.json|nx\.json|lerna\.json)$/;
 
 const ASSET_EXTENSION = /\.(?:css|scss|sass|less|styl|svg|png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|pdf|wasm)$/i;
 
@@ -258,15 +261,33 @@ const FRAMEWORK_PACKAGES: Record<string, string[]> = {
 };
 
 function readPackageJson(directory: string): PackageJson | null {
-  const path = join(directory, "package.json");
-  if (!existsSync(path)) return null;
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-    return parsed as PackageJson;
-  } catch {
-    return null;
+  return readPackageJsonFile(join(directory, "package.json"), null);
+}
+
+/**
+ * Read and cache a manifest by absolute path. Workspace packages share the
+ * hoisted root tree, so a per-path cache parses each installed manifest once
+ * instead of once per importing package.
+ */
+function readPackageJsonFile(
+  path: string,
+  cache: ScanCache | null,
+): PackageJson | null {
+  const cached = cache?.packageFiles.get(path);
+  if (cached !== undefined) return cached;
+  let result: PackageJson | null = null;
+  if (existsSync(path)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        result = parsed as PackageJson;
+      }
+    } catch {
+      // A missing or malformed manifest cannot prove a requirement.
+    }
   }
+  cache?.packageFiles.set(path, result);
+  return result;
 }
 
 function discoverPackageDirectories(root: string, cache: ScanCache): string[] {
@@ -297,11 +318,15 @@ function discoverPackageDirectories(root: string, cache: ScanCache): string[] {
   return [...directories].sort((a, b) => a.length - b.length || compareText(a, b));
 }
 
-function packageNameOf(specifier: string): string | null {
+const EXTERNAL_URL_SCHEME = /^(?:https?:|data:|virtual:|node:|jsr:|npm:|bun:|file:)/;
+
+function packageNameOf(
+  specifier: string,
+  declaredNames?: { has(name: string): boolean },
+): string | null {
   if (specifier.startsWith(".") || specifier.startsWith("/")) return null;
-  if (specifier.startsWith("node:")) return null;
   if (specifier.startsWith("@/") || specifier.startsWith("~/") || specifier.startsWith("#")) return null;
-  if (specifier.startsWith("virtual:") || specifier.startsWith("data:") || specifier.startsWith("http:")) return null;
+  if (EXTERNAL_URL_SCHEME.test(specifier)) return null;
   if (ASSET_EXTENSION.test(specifier)) return null;
   const parts = specifier.split("/");
   const name = parts[0]?.startsWith("@")
@@ -309,9 +334,11 @@ function packageNameOf(specifier: string): string | null {
       ? `${parts[0]}/${parts[1]}`
       : null
     : parts[0] || null;
-  // npm package names are lowercase. Bare aliases from Deno import maps and
-  // similar tool maps (`YAML`, `Files`) are capitalized and are not packages.
-  if (!name || name !== name.toLowerCase()) return null;
+  // npm package names are normally lowercase. Legacy packages with mixed case
+  // (`JSONStream`) still count when declared in package.json, while
+  // undeclared capitalized aliases (`YAML`, `Files`) are ignored.
+  if (!name) return null;
+  if (name !== name.toLowerCase() && !declaredNames?.has(name)) return null;
   return name;
 }
 
@@ -334,22 +361,130 @@ function shellTokens(command: string): string[] {
 /** Per-scan caches for filesystem evidence. Dependency analysis reads the same
  * manifests and config files once per declared package, so memoizing them is
  * the difference between a few hundred file reads and a few thousand. */
+interface PackageSurfaces {
+  shell: string[];
+  css: string[];
+  configs: string[];
+  markup: string[];
+}
+
 interface ScanCache {
   texts: Map<string, string | null>;
   manifests: Map<string, PackageJson | null>;
+  packageFiles: Map<string, PackageJson | null>;
   bins: Map<string, string[]>;
   binLinks: Map<string, Map<string, string>>;
+  binPackages: Map<string, Map<string, string[]>>;
+  nodeModuleIndexes: Map<string, Set<string>>;
   dirents: Map<string, Dirent[]>;
+  pnpmIndexes: Map<string, Map<string, string[]>>;
+  surfaces: Map<string, PackageSurfaces>;
+  extraToolFiles: Map<string, string[]>;
+  primed: PrimedEvidence | null;
+}
+
+/**
+ * A repository walk that the host can run while the engine analyzes the same
+ * tree. Dependency evidence (directory listings and per-path flags) does not
+ * depend on the engine response, so paying for the walk here hides it behind
+ * the engine roundtrip instead of adding it afterwards.
+ */
+interface PrimedEvidence {
+  /** Every file the walk visited, including hidden tool and hook files. */
+  files: string[];
+  known: Set<string>;
+  configs: Set<string>;
+  development: Set<string>;
 }
 
 function newScanCache(): ScanCache {
   return {
     texts: new Map(),
     manifests: new Map(),
+    packageFiles: new Map(),
     bins: new Map(),
     binLinks: new Map(),
+    binPackages: new Map(),
+    nodeModuleIndexes: new Map(),
     dirents: new Map(),
+    pnpmIndexes: new Map(),
+    surfaces: new Map(),
+    extraToolFiles: new Map(),
+    primed: null,
   };
+}
+
+const PRIMED_HIDDEN_DIRS = new Set([".storybook", ".vitepress", ".husky"]);
+const PRIMED_TOOL_DIRS = new Set(["jest", ".storybook", ".vitepress"]);
+
+/**
+ * Walk the repository once for dependency evidence while the engine analyzes
+ * the same tree. Directory listings are cached for the package-surface,
+ * hidden-tool, and config walks; per-path config and development flags are
+ * computed once instead of once per package.
+ *
+ * The cached listings are a superset of what the later walks visit, so each
+ * walker still makes its own decisions and filters; missing directories fall
+ * back to a normal read. An unreadable directory is treated as empty, just
+ * like the later walks.
+ */
+export function primeDependencyEvidence(root: string): ScanCache {
+  const cache = newScanCache();
+  const files: string[] = [];
+  const walk = (relative: string, mode: "normal" | "tool" | "hooks"): void => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(join(root, relative), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    cache.dirents.set(relative, entries);
+    for (const entry of entries) {
+      const path = relative === "" ? entry.name : `${relative}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (mode === "hooks") {
+          if (entry.name === "_") continue;
+        } else if (mode === "tool") {
+          if (IGNORED_TOOL_CACHE_DIRS.has(entry.name)) continue;
+        } else {
+          if (IGNORED_DIRECTORIES.has(entry.name)) continue;
+          if (entry.name.startsWith(".") && !PRIMED_HIDDEN_DIRS.has(entry.name)) continue;
+        }
+        walk(path, PRIMED_TOOL_DIRS.has(entry.name) ? "tool" : mode === "hooks" ? "hooks" : "normal");
+      } else if (entry.isFile()) {
+        files.push(path);
+      }
+    }
+  };
+  walk("", "normal");
+  files.sort();
+
+  const configs = new Set<string>();
+  const development = new Set<string>();
+  for (const path of files) {
+    if (CONFIG_FILE.test(path)) configs.add(path);
+    if (isDevelopmentModule(path)) development.add(path);
+  }
+  cache.primed = { files, known: new Set(files), configs, development };
+  return cache;
+}
+
+/**
+ * Whether a directory exists, answered from prefetched listings when possible.
+ * A missing parent listing falls back to a stat so pruned trees stay correct.
+ */
+function directoryExists(root: string, relative: string, cache: ScanCache): boolean {
+  if (cache.primed !== null) {
+    if (cache.dirents.has(relative)) return true;
+    const slash = relative.lastIndexOf("/");
+    const parent = slash < 0 ? "" : relative.slice(0, slash);
+    const name = slash < 0 ? relative : relative.slice(slash + 1);
+    const entries = cache.dirents.get(parent);
+    if (entries !== undefined) {
+      return entries.some((entry) => entry.name === name && entry.isDirectory());
+    }
+  }
+  return existsSync(join(root, relative));
 }
 
 /** Directory listings shared by the package, config, and source walks. */
@@ -379,25 +514,20 @@ function readTextCached(root: string, file: string, cache: ScanCache): string | 
   return text;
 }
 
-/** Executable name -> link target for both node_modules/.bin directories. */
-function binLinks(
-  root: string,
-  directory: string,
-  cache: ScanCache,
-): Map<string, string> {
-  const key = directory;
-  const cached = cache.binLinks.get(key);
+/**
+ * Executable name -> link target for one `node_modules/.bin` directory.
+ *
+ * The cache is keyed by the bin directory itself, not the package directory.
+ * Every workspace package falls back to the hoisted root bin directory, so a
+ * per-package key rereads and relinks the same root entries once per package.
+ */
+function binLinks(binDir: string, cache: ScanCache): Map<string, string> {
+  const cached = cache.binLinks.get(binDir);
   if (cached) return cached;
   const links = new Map<string, string>();
-  for (const nodeModules of [
-    join(root, directory, "node_modules"),
-    join(root, "node_modules"),
-  ]) {
-    const binDir = join(nodeModules, ".bin");
-    if (!existsSync(binDir)) continue;
+  if (existsSync(binDir)) {
     try {
       for (const entry of readdirSync(binDir)) {
-        if (links.has(entry)) continue;
         try {
           links.set(entry, readlinkSync(join(binDir, entry)).replace(/\\/g, "/"));
         } catch {
@@ -408,8 +538,45 @@ function binLinks(
       // An unreadable bin directory cannot prove a binary name.
     }
   }
-  cache.binLinks.set(key, links);
+  cache.binLinks.set(binDir, links);
   return links;
+}
+
+/** Resolve the package a `node_modules/.bin` link points at. */
+function binTargetPackage(target: string): string | null {
+  const marker = target.lastIndexOf("/node_modules/");
+  const rest = marker >= 0
+    ? target.slice(marker + "/node_modules/".length)
+    : target.replace(/^(?:\.\.?\/)+/, "");
+  if (rest.startsWith(".bin/") || rest.startsWith(".pnpm/")) return null;
+  const parts = rest.split("/");
+  const first = parts[0];
+  if (!first) return null;
+  if (first.startsWith("@")) return parts[1] ? `${first}/${parts[1]}` : null;
+  return first;
+}
+
+/**
+ * Binary names per package for one `node_modules/.bin` directory.
+ *
+ * The dependency pass asks for the binaries of every declared package in every
+ * workspace context. Re-scanning every link for each question is quadratic;
+ * grouping the links once by the package their target belongs to makes it a
+ * lookup. Link order is preserved.
+ */
+function binPackages(binDir: string, cache: ScanCache): Map<string, string[]> {
+  const cached = cache.binPackages.get(binDir);
+  if (cached) return cached;
+  const packages = new Map<string, string[]>();
+  for (const [entry, target] of binLinks(binDir, cache)) {
+    const name = binTargetPackage(target);
+    if (!name) continue;
+    const list = packages.get(name);
+    if (list) list.push(entry);
+    else packages.set(name, [entry]);
+  }
+  cache.binPackages.set(binDir, packages);
+  return packages;
 }
 
 function binNames(
@@ -433,14 +600,17 @@ function binNames(
   // pnpm exposes executables through `.bin` even when the package manifest is
   // not reachable from a direct `node_modules/<name>` path. Read the link
   // target to attribute the binary to the package that provides it.
-  for (const [entry, target] of binLinks(root, directory, cache)) {
-    if (output.includes(entry)) continue;
-    if (
-      target.includes(`/${packageName}/`) ||
-      target.startsWith(`${packageName}/`) ||
-      target.includes(`node_modules/${packageName}/`)
-    ) {
-      output.push(entry);
+  const seen = new Set<string>();
+  for (const nodeModules of [
+    join(root, directory, "node_modules"),
+    join(root, "node_modules"),
+  ]) {
+    const binDir = join(nodeModules, ".bin");
+    // The root package's local and hoisted paths are the same directory.
+    if (seen.has(binDir)) continue;
+    seen.add(binDir);
+    for (const entry of binPackages(binDir, cache).get(packageName) ?? []) {
+      if (!output.includes(entry)) output.push(entry);
     }
   }
   cache.bins.set(key, output);
@@ -453,37 +623,68 @@ function isDeclared(name: string, declarations: Map<string, DependencyKind[]>): 
 
 const REQUIREMENT_KINDS = ["dependencies", "peerDependencies", "optionalDependencies"] as const;
 
-const pnpmEntriesCache = new Map<string, string[]>();
-
-function pnpmEntries(nodeModules: string): string[] {
-  const cached = pnpmEntriesCache.get(nodeModules);
+function pnpmIndex(nodeModules: string, cache: ScanCache): Map<string, string[]> {
+  const cached = cache.pnpmIndexes.get(nodeModules);
   if (cached) return cached;
-  let entries: string[] = [];
+  const index = new Map<string, string[]>();
   try {
-    entries = readdirSync(join(nodeModules, ".pnpm"));
+    for (const entry of readdirSync(join(nodeModules, ".pnpm"))) {
+      const separator = entry.indexOf("@", 1);
+      if (separator <= 0) continue;
+      const pkgKey = entry.slice(0, separator);
+      const list = index.get(pkgKey);
+      if (list) list.push(entry);
+      else index.set(pkgKey, [entry]);
+    }
   } catch {
     // No pnpm store.
   }
-  pnpmEntriesCache.set(nodeModules, entries);
-  return entries;
+  cache.pnpmIndexes.set(nodeModules, index);
+  return index;
 }
 
-function pnpmManifest(nodeModules: string, name: string): PackageJson | null {
-  const prefix = name.replaceAll("/", "+");
-  for (const entry of pnpmEntries(nodeModules)) {
-    if (!entry.startsWith(`${prefix}@`)) continue;
+function pnpmManifest(nodeModules: string, name: string, cache: ScanCache): PackageJson | null {
+  const entries = pnpmIndex(nodeModules, cache).get(name.replaceAll("/", "+"));
+  if (!entries) return null;
+  for (const entry of entries) {
     const path = join(nodeModules, ".pnpm", entry, "node_modules", name, "package.json");
-    if (!existsSync(path)) continue;
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        return parsed as PackageJson;
-      }
-    } catch {
-      // A malformed store manifest cannot prove a requirement.
-    }
+    const parsed = readPackageJsonFile(path, cache);
+    if (parsed) return parsed;
   }
   return null;
+}
+
+/**
+ * Directory names directly linked in one `node_modules` root.
+ *
+ * Dependency analysis asks for every declared name in every workspace
+ * context. Probing `<root>/<name>/package.json` with `existsSync` for names
+ * that are not installed is the dominant cost on a monorepo. One `readdir`
+ * per root turns those probes into in-memory lookups; scoped packages are
+ * expanded once when their scope directory is first seen.
+ */
+function nodeModuleIndex(nodeModules: string, cache: ScanCache): Set<string> {
+  const cached = cache.nodeModuleIndexes.get(nodeModules);
+  if (cached) return cached;
+  const names = new Set<string>();
+  try {
+    for (const entry of readdirSync(nodeModules)) {
+      if (entry.startsWith(".")) continue;
+      if (entry.startsWith("@")) {
+        try {
+          for (const child of readdirSync(join(nodeModules, entry))) names.add(`${entry}/${child}`);
+        } catch {
+          // An unreadable scope has no linked packages.
+        }
+      } else {
+        names.add(entry);
+      }
+    }
+  } catch {
+    // A missing node_modules directory has no linked packages.
+  }
+  cache.nodeModuleIndexes.set(nodeModules, names);
+  return names;
 }
 
 /**
@@ -502,26 +703,31 @@ function installedPackageJson(
   if (cached !== undefined) return cached;
   const localModules = join(root, directory, "node_modules");
   const rootModules = join(root, "node_modules");
-  const candidates = [
-    join(localModules, name, "package.json"),
-    join(rootModules, name, "package.json"),
-  ];
   let result: PackageJson | null = null;
-  for (const path of candidates) {
-    if (!existsSync(path)) continue;
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        result = parsed as PackageJson;
-        break;
-      }
-    } catch {
-      // A malformed installed manifest cannot prove a requirement.
-    }
+  for (const modules of [localModules, rootModules]) {
+    if (!nodeModuleIndex(modules, cache).has(name)) continue;
+    result = readPackageJsonFile(join(modules, name, "package.json"), cache);
+    if (result) break;
   }
-  result ??= pnpmManifest(localModules, name) ?? pnpmManifest(rootModules, name);
+  result ??= pnpmManifest(localModules, name, cache) ?? pnpmManifest(rootModules, name, cache);
   cache.manifests.set(key, result);
   return result;
+}
+
+const boundaryPatternCache = new Map<string, RegExp>();
+
+function boundaryPatternFor(name: string): RegExp {
+  const cached = boundaryPatternCache.get(name);
+  if (cached) {
+    cached.lastIndex = 0;
+    return cached;
+  }
+  const pattern = new RegExp(
+    `(^|[^A-Za-z0-9_-])${escapeRegExp(name)}($|[^A-Za-z0-9_-])`,
+    "g",
+  );
+  boundaryPatternCache.set(name, pattern);
+  return pattern;
 }
 
 function relevantConfigFiles(
@@ -530,10 +736,7 @@ function relevantConfigFiles(
   directories: string[],
   cache: ScanCache,
 ): string[] {
-  const files = new Set<string>();
-  for (const file of context.files) {
-    if (CONFIG_FILE.test(file)) files.add(file);
-  }
+  const files = new Set<string>(context.configFiles);
   const scope = context.directory === "" ? directories : [context.directory];
   for (const directory of scope) {
     for (const entry of readdirCached(root, directory, cache)) {
@@ -563,14 +766,11 @@ function configMentions(
   const text = readTextCached(root, file, cache);
   if (text === null) return false;
   // Most dependencies never appear in a given config. The literal check is
-  // much cheaper than compiling and running the boundary regex below.
+  // much cheaper than running the boundary regex below.
   if (!text.includes(name)) return false;
   // `/` is a boundary: a scoped package is often referenced inside a path
   // (`node_modules/@biomejs/biome/schema.json`).
-  const pattern = new RegExp(
-    `(^|[^A-Za-z0-9_-])${escapeRegExp(name)}($|[^A-Za-z0-9_-])`,
-    "g",
-  );
+  const pattern = boundaryPatternFor(name);
   for (const match of text.matchAll(pattern)) {
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
     const before = text[start - 1] ?? "";
@@ -692,131 +892,176 @@ interface WalkOptions {
   includeHidden?: boolean;
 }
 
-/** Bounded walk used for source/config surfaces the parser does not cover. */
-function walkFiles(
+const SHELL_EXTENSION = /\.(?:sh|bash|zsh)$/i;
+const CSS_EXTENSION = /\.(?:css|scss|sass|less|styl|pcss)$/i;
+const MARKUP_EXTENSION = /\.(?:vue|svelte|astro)$/i;
+const EXTRA_TOOL_EXTENSION = /\.(?:[cm]?[jt]sx?|json)$/i;
+
+/** Walk `directory` once for all surface classes (`shell`, `css`, `configs`, `markup`). */
+function collectPackageSurfaces(
   root: string,
   directory: string,
-  options: WalkOptions,
   cache: ScanCache,
-): string[] {
-  const output: string[] = [];
-  const maxDepth = options.maxDepth ?? 5;
+): PackageSurfaces {
+  const cached = cache.surfaces.get(directory);
+  if (cached) return cached;
+  const surfaces: PackageSurfaces = { shell: [], css: [], configs: [], markup: [] };
   const walk = (relative: string, depth: number): void => {
-    if (depth > maxDepth) return;
     for (const entry of readdirCached(root, relative, cache)) {
       const path = relative === "" ? entry.name : `${relative}/${entry.name}`;
       if (entry.isDirectory()) {
-        if (IGNORED_DIRECTORIES.has(entry.name)) continue;
-        if (!options.includeHidden && entry.name.startsWith(".")) continue;
-        walk(path, depth + 1);
-      } else if (entry.isFile() && options.extensions.test(entry.name)) {
-        output.push(path);
+        if (IGNORED_DIRECTORIES.has(entry.name) || entry.name.startsWith(".")) continue;
+        if (depth < 5) walk(path, depth + 1);
+      } else if (entry.isFile()) {
+        if (depth <= 4) {
+          if (SHELL_EXTENSION.test(entry.name)) surfaces.shell.push(path);
+          if (CONFIG_FILE.test(entry.name)) surfaces.configs.push(path);
+        }
+        if (CSS_EXTENSION.test(entry.name)) surfaces.css.push(path);
+        if (MARKUP_EXTENSION.test(entry.name)) surfaces.markup.push(path);
       }
     }
   };
   walk(directory, 0);
-  return output.sort();
+  surfaces.shell.sort();
+  surfaces.css.sort();
+  surfaces.configs.sort();
+  surfaces.markup.sort();
+  cache.surfaces.set(directory, surfaces);
+  return surfaces;
+}
+
+const IGNORED_TOOL_CACHE_DIRS = new Set([...IGNORED_DIRECTORIES, "cache", ".cache"]);
+
+/** Bounded walk including hidden dirs (for `jest/`, `.storybook/`, and `.vitepress/` helpers). */
+function walkHiddenToolDir(root: string, start: string, cache: ScanCache): string[] {
+  const cached = cache.extraToolFiles.get(start);
+  if (cached) return cached;
+  const output: string[] = [];
+  if (directoryExists(root, start, cache)) {
+    const walk = (relative: string, depth: number): void => {
+      if (depth > 4) return;
+      for (const entry of readdirCached(root, relative, cache)) {
+        const path = relative === "" ? entry.name : `${relative}/${entry.name}`;
+        if (entry.isDirectory()) {
+          if (IGNORED_TOOL_CACHE_DIRS.has(entry.name)) continue;
+          walk(path, depth + 1);
+        } else if (entry.isFile() && EXTRA_TOOL_EXTENSION.test(entry.name)) {
+          output.push(path);
+        }
+      }
+    };
+    walk(start, 0);
+    output.sort();
+  }
+  cache.extraToolFiles.set(start, output);
+  return output;
 }
 
 /**
- * Shared test and tool infrastructure: Jest helpers, Storybook configuration,
- * and config files in subdirectories. These files execute tools but are not
- * part of a package's module graph, so they are scanned by content instead.
+ * Shared test and tool infrastructure: Jest helpers, Storybook/VitePress
+ * configuration, and config files in subdirectories. These files execute tools
+ * but are not part of a package's module graph, so they are scanned by content
+ * instead.
  */
-function toolConfigFiles(root: string, directory: string, cache: ScanCache): string[] {
+function toolConfigFiles(
+  root: string,
+  directory: string,
+  surfaces: PackageSurfaces,
+  cache: ScanCache,
+): string[] {
   const prefix = directory === "" ? "" : `${directory}/`;
   const starts = new Set<string>();
-  for (const name of ["jest", ".storybook"]) {
+  for (const name of ["jest", ".storybook", ".vitepress"]) {
     starts.add(`${prefix}${name}`);
     // Shared root tooling applies to every workspace package.
-    if (directory !== "") starts.add(name);
+    if (directory !== "" && name !== ".vitepress") starts.add(name);
   }
-  const files = new Set<string>();
+  const files = new Set<string>(surfaces.configs);
   for (const start of starts) {
-    if (!existsSync(join(root, start))) continue;
-    for (const file of walkFiles(root, start, {
-      extensions: /\.(?:[cm]?[jt]sx?|json)$/i,
-      maxDepth: 4,
-      includeHidden: true,
-    }, cache)) {
-      files.add(file);
-    }
-  }
-  for (const file of walkFiles(root, directory, {
-    extensions: CONFIG_FILE,
-    maxDepth: 4,
-  }, cache)) {
-    files.add(file);
+    for (const file of walkHiddenToolDir(root, start, cache)) files.add(file);
   }
   return [...files].sort();
 }
 
 /** Files executed by git hooks or shell tooling, not by the module graph. */
-function shellFiles(root: string, directory: string, cache: ScanCache): string[] {
-  const files = new Set(
-    walkFiles(root, directory, { extensions: /\.(?:sh|bash|zsh)$/i, maxDepth: 4 }, cache),
-  );
-  const hooks = join(root, directory, ".husky");
-  const walkHooks = (relative: string): void => {
-    let entries: Array<{ isDirectory(): boolean; isFile(): boolean; name: string }>;
-    try {
-      entries = readdirSync(join(hooks, relative), { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (entry.name === "_") continue;
-        walkHooks(relative === "" ? entry.name : `${relative}/${entry.name}`);
-      } else if (entry.isFile()) {
-        const path = relative === "" ? entry.name : `${relative}/${entry.name}`;
-        files.add(`${directory === "" ? "" : `${directory}/`}.husky/${path}`);
+function shellFiles(
+  root: string,
+  directory: string,
+  surfaces: PackageSurfaces,
+  cache: ScanCache,
+): string[] {
+  const files = new Set<string>(surfaces.shell);
+  const hooks = `${directory === "" ? "" : `${directory}/`}.husky`;
+  // Most packages have no hooks directory. A failed recursive read throws on
+  // every package context; one stat avoids the exceptions.
+  if (directoryExists(root, hooks, cache)) {
+    const walkHooks = (relative: string): void => {
+      for (const entry of readdirCached(root, relative, cache)) {
+        if (entry.isDirectory()) {
+          if (entry.name === "_") continue;
+          walkHooks(`${relative}/${entry.name}`);
+        } else if (entry.isFile()) {
+          files.add(`${relative}/${entry.name}`);
+        }
       }
-    }
-  };
-  walkHooks("");
+    };
+    walkHooks(hooks);
+  }
   return [...files].sort();
 }
 
 /** Package scripts across the package scope (workspace children for a root). */
 function scriptTokensFor(
-  root: string,
   context: PackageContext,
   directories: string[],
+  scriptTokensByDir: Map<string, Set<string>>,
 ): Set<string> {
-  const directoriesInScope =
-    context.directory === ""
-      ? directories
-      : directories.filter(
-          (directory) =>
-            directory === context.directory || directory.startsWith(`${context.directory}/`),
-        );
   const tokens = new Set<string>();
-  for (const directory of directoriesInScope) {
-    const json = directory === context.directory ? context.json : readPackageJson(join(root, directory));
-    for (const script of Object.values(json?.scripts ?? {})) {
-      for (const token of shellTokens(script)) tokens.add(token);
+  if (context.directory === "") {
+    for (const directory of directories) {
+      for (const token of scriptTokensByDir.get(directory) ?? []) tokens.add(token);
+    }
+    return tokens;
+  }
+  const prefix = `${context.directory}/`;
+  for (const directory of directories) {
+    if (directory === context.directory || directory.startsWith(prefix)) {
+      for (const token of scriptTokensByDir.get(directory) ?? []) tokens.add(token);
     }
   }
   return tokens;
 }
 
-function moduleFilesFor(context: PackageContext, allDirectories: string[]): Set<string> {
-  const prefix = context.directory === "" ? "" : `${context.directory}/`;
-  const nested = allDirectories.filter(
-    (directory) =>
-      directory !== context.directory &&
-      (context.directory === "" ? directory !== "" : directory.startsWith(prefix)),
-  );
+function moduleFilesFor(context: PackageContext): Set<string> {
+  if (context.directory === "") return context.directModules;
   const files = new Set<string>();
-  for (const module of context.modules) {
-    if (prefix !== "" && !module.path.startsWith(prefix)) continue;
-    if (context.directory === "" && nested.some((directory) => module.path.startsWith(`${directory}/`))) {
-      continue;
-    }
-    files.add(module.path);
-  }
+  for (const module of context.modules) files.add(module.path);
   return files;
+}
+
+/** Collect every matching package directory (including root `""`) along `path`'s prefixes. */
+function visitMatchingPackageDirs(
+  path: string,
+  dirSet: Set<string>,
+  hasRoot: boolean,
+  visit: (directory: string) => void,
+): string | null {
+  let longest: string | null = null;
+  if (hasRoot) {
+    visit("");
+    longest = "";
+  }
+  let slash = path.indexOf("/");
+  while (slash > 0) {
+    const candidate = path.slice(0, slash);
+    if (dirSet.has(candidate)) {
+      visit(candidate);
+      longest = candidate;
+    }
+    slash = path.indexOf("/", slash + 1);
+  }
+  return longest;
 }
 
 /**
@@ -830,9 +1075,9 @@ export function analyzeDependencies(
   snapshot: SnapshotLike,
   ignore: string[] = [],
   manifests?: readonly PackageManifest[],
+  cache: ScanCache = newScanCache(),
 ): DependencyReport {
   const ignored = new Set(ignore);
-  const cache = newScanCache();
   const discovered: PackageManifest[] = manifests
     ? [...manifests]
     : discoverPackageDirectories(root, cache).flatMap((directory) => {
@@ -841,28 +1086,103 @@ export function analyzeDependencies(
       });
   discovered.sort((left, right) =>
     left.directory.length - right.directory.length || compareText(left.directory, right.directory));
-  const directories = discovered.map((entry) => entry.directory);
-  const allNames = new Set<string>();
-  const contexts: PackageContext[] = [];
+  const validDiscovered = discovered.filter(
+    ({ json }) => Boolean(json && typeof json === "object"),
+  );
+  const directories = validDiscovered.map((entry) => entry.directory);
+  const dirSet = new Set(directories);
+  const hasRoot = dirSet.has("");
+  // Files, modules, unknowns, and entries name the same paths repeatedly.
+  // Resolve each path's package owners once instead of walking its prefixes
+  // again for every snapshot section.
+  const ownersByPath = new Map<string, string[]>();
+  const ownersOf = (path: string): string[] => {
+    const cached = ownersByPath.get(path);
+    if (cached !== undefined) return cached;
+    const owners: string[] = [];
+    visitMatchingPackageDirs(path, dirSet, hasRoot, (directory) => {
+      owners.push(directory);
+    });
+    ownersByPath.set(path, owners);
+    return owners;
+  };
+  const scriptTokensByDir = new Map<string, Set<string>>();
+  const buckets = new Map<string, {
+    files: string[];
+    configFiles: string[];
+    modules: SnapshotModule[];
+    directModules: Set<string>;
+    frameworks: Set<string>;
+    hasUnknown: boolean;
+  }>();
+  for (const { directory, json } of validDiscovered) {
+    const tokens = new Set<string>();
+    for (const script of Object.values(json.scripts ?? {})) {
+      for (const token of shellTokens(script)) tokens.add(token);
+    }
+    scriptTokensByDir.set(directory, tokens);
+    buckets.set(directory, {
+      files: [],
+      configFiles: [],
+      modules: [],
+      directModules: new Set(),
+      frameworks: new Set(),
+      hasUnknown: false,
+    });
+  }
+
   const modules = snapshot.modules ?? [];
-  const files = (snapshot.files ?? []).map((file) => file.path);
-  const generatedFiles = new Set(
-    (snapshot.files ?? []).filter((file) => file.generated === true).map((file) => file.path),
-  );
-  const unparsedFiles = new Set(
-    (snapshot.files ?? []).filter((file) => file.parseStatus === "error").map((file) => file.path),
-  );
+  const generatedFiles = new Set<string>();
+  const unparsedFiles = new Set<string>();
+  for (const file of snapshot.files ?? []) {
+    if (file.generated === true) generatedFiles.add(file.path);
+    if (file.parseStatus === "error") unparsedFiles.add(file.path);
+    const isConfig = cache.primed !== null && cache.primed.known.has(file.path)
+      ? cache.primed.configs.has(file.path)
+      : CONFIG_FILE.test(file.path);
+    for (const directory of ownersOf(file.path)) {
+      const bucket = buckets.get(directory);
+      if (!bucket) continue;
+      bucket.files.push(file.path);
+      if (isConfig) bucket.configFiles.push(file.path);
+    }
+  }
+
   const unknowns = snapshot.unknowns ?? [];
-  const entries = snapshot.entries ?? [];
+  const unknownPackages = new Set<string>();
+  for (const unknown of unknowns) {
+    if (unknown.package) unknownPackages.add(unknown.package);
+    if (unknown.file !== undefined) {
+      for (const directory of ownersOf(unknown.file)) {
+        const bucket = buckets.get(directory);
+        if (bucket) bucket.hasUnknown = true;
+      }
+    }
+  }
+
+  for (const module of modules) {
+    const owners = ownersOf(module.path);
+    for (const directory of owners) buckets.get(directory)?.modules.push(module);
+    if (owners.length > 0 && owners[owners.length - 1] === "") {
+      buckets.get("")?.directModules.add(module.path);
+    }
+  }
+
+  for (const entry of snapshot.entries ?? []) {
+    const file = entry.symbol.split("#")[0] ?? entry.symbol;
+    for (const directory of ownersOf(file)) {
+      buckets.get(directory)?.frameworks.add(entry.framework);
+    }
+  }
+
   // A module is live when its `__module__` symbol is reachable. Without
   // liveness data, or when the module symbol is missing (a parse failure), the
   // module stays live: dependency findings must fail closed.
   const liveSymbols = snapshot.live ? new Set(snapshot.live) : null;
-  const moduleKeys = new Set(
-    (snapshot.symbols ?? [])
-      .filter((symbol) => symbol.kind === "module")
-      .map((symbol) => symbol.key),
-  );
+  const moduleKeys = new Set<string>();
+  for (const symbol of snapshot.symbols ?? []) {
+    if (symbol.kind === "module") moduleKeys.add(symbol.key);
+  }
   const moduleIsLive = (path: string): boolean => {
     if (!liveSymbols) return true;
     const key = `${path}#__module__`;
@@ -870,32 +1190,26 @@ export function analyzeDependencies(
     return liveSymbols.has(key);
   };
 
-  for (const { directory, json } of discovered) {
-    if (!json || typeof json !== "object") continue;
+  const allNames = new Set<string>();
+  const contexts: PackageContext[] = [];
+  const contextByDir = new Map<string, PackageContext>();
+  for (const { directory, json } of validDiscovered) {
     const name = json.name ?? (directory === "" ? "root" : directory);
     allNames.add(name);
-    const prefix = directory === "" ? "" : `${directory}/`;
-    const packageModules = modules.filter((module) => {
-      if (prefix === "" || module.path.startsWith(prefix)) return true;
-      return false;
-    });
-    const packageFiles = files.filter((file) => prefix === "" || file.startsWith(prefix));
-    const frameworks = new Set(
-      entries
-        .filter((entry) => {
-          const file = entry.symbol.split("#")[0] ?? entry.symbol;
-          return prefix === "" || file.startsWith(prefix);
-        })
-        .map((entry) => entry.framework),
-    );
-    contexts.push({
+    const bucket = buckets.get(directory)!;
+    const context: PackageContext = {
       name,
       directory,
       json,
-      files: packageFiles,
-      modules: packageModules,
-      frameworks,
-    });
+      files: bucket.files,
+      configFiles: bucket.configFiles,
+      modules: bucket.modules,
+      directModules: bucket.directModules,
+      frameworks: bucket.frameworks,
+      hasUnknown: bucket.hasUnknown || unknownPackages.has(name),
+    };
+    contexts.push(context);
+    contextByDir.set(directory, context);
   }
 
   const reports: PackageDependencyReport[] = [];
@@ -958,12 +1272,7 @@ export function analyzeDependencies(
     // A dynamic access, generated file, or parse failure in the package scope
     // can hide a production import. Misplacement is opt-in evidence, so any
     // such gap keeps the whole package's declarations where they are.
-    const packageUnknown = unknowns.some((unknown) => {
-      if (unknown.package && unknown.package === context.name) return true;
-      return unknown.file !== undefined
-        && (context.directory === "" || unknown.file.startsWith(`${context.directory}/`));
-    });
-    const placementUnsafe = packageUnknown
+    const placementUnsafe = context.hasUnknown
       || context.modules.some((module) =>
         generatedFiles.has(module.path) || unparsedFiles.has(module.path));
 
@@ -975,11 +1284,13 @@ export function analyzeDependencies(
     };
     for (const module of context.modules) {
       const live = moduleIsLive(module.path);
-      const development = isDevelopmentModule(module.path);
+      const development = cache.primed !== null && cache.primed.known.has(module.path)
+        ? cache.primed.development.has(module.path)
+        : isDevelopmentModule(module.path);
       // Mark declared dependencies from every specifier, including workspace
       // siblings that resolve to source instead of being external packages.
       for (const specifier of module.specifiers) {
-        const name = packageNameOf(specifier);
+        const name = packageNameOf(specifier, declarations);
         if (!name) continue;
         if (live) {
           mark(name, module.path, development ? "dev" : "prod");
@@ -992,7 +1303,7 @@ export function analyzeDependencies(
       // dependency evidence even when no runtime module imports the package.
       // They never make a package a production runtime dependency.
       for (const specifier of module.typeRefs ?? []) {
-        const name = packageNameOf(specifier);
+        const name = packageNameOf(specifier, declarations);
         if (!name) continue;
         if (live) mark(name, module.path, "dev");
         else noteDeadImport(name, module.path);
@@ -1007,7 +1318,8 @@ export function analyzeDependencies(
       }
     }
 
-    const scriptTokens = scriptTokensFor(root, context, directories);
+    const surfaces = collectPackageSurfaces(root, context.directory, cache);
+    const scriptTokens = scriptTokensFor(context, directories, scriptTokensByDir);
     for (const name of declarations.keys()) {
       const aliases = aliasesOf(name);
       if (aliases.some((alias) => scriptTokens.has(alias))) {
@@ -1021,7 +1333,7 @@ export function analyzeDependencies(
 
     // Shell scripts and git hooks execute tools outside the module graph.
     const hookTokens = new Set<string>();
-    for (const file of shellFiles(root, context.directory, cache)) {
+    for (const file of shellFiles(root, context.directory, surfaces, cache)) {
       try {
         for (const token of shellTokens(readFileSync(join(root, file), "utf8"))) {
           hookTokens.add(token);
@@ -1038,14 +1350,12 @@ export function analyzeDependencies(
         mark(name, "shell script (bin)");
       }
     }
-    if (existsSync(join(root, context.directory, ".husky")) && declarations.has("husky")) {
+    if (declarations.has("husky") && existsSync(join(root, context.directory, ".husky"))) {
       mark("husky", ".husky hooks");
     }
 
     // CSS tool directives (`@plugin`, `@import`, `@apply`) are tool config.
-    for (const file of walkFiles(root, context.directory, {
-      extensions: /\.(?:css|scss|sass|less|styl|pcss)$/i,
-    }, cache)) {
+    for (const file of surfaces.css) {
       for (const name of declarations.keys()) {
         if (used.has(name)) continue;
         if (mentionsAny(root, file, aliasesOf(name), cache)) mark(name, file);
@@ -1054,9 +1364,10 @@ export function analyzeDependencies(
 
     // Config files: content, filename, and package.json tool fields. Shared
     // Jest/Storybook helpers and nested config files execute tools too.
+    const relevantConfigs = relevantConfigFiles(root, context, directories, cache);
     const configFiles = new Set([
-      ...relevantConfigFiles(root, context, directories, cache),
-      ...toolConfigFiles(root, context.directory, cache),
+      ...relevantConfigs,
+      ...toolConfigFiles(root, context.directory, surfaces, cache),
     ]);
     for (const file of [...configFiles].sort()) {
       for (const name of declarations.keys()) {
@@ -1083,9 +1394,7 @@ export function analyzeDependencies(
     // Surfaces the parser does not read (Vue, Svelte, Astro) can still import
     // packages; a mention is enough to avoid a false finding. MDX is parsed
     // for its ESM boundary, so prose is not dependency evidence.
-    for (const file of walkFiles(root, context.directory, {
-      extensions: /\.(?:vue|svelte|astro)$/i,
-    }, cache)) {
+    for (const file of surfaces.markup) {
       for (const name of declarations.keys()) {
         if (used.has(name)) continue;
         if (mentionsAny(root, file, aliasesOf(name), cache)) mark(name, file);
@@ -1097,7 +1406,7 @@ export function analyzeDependencies(
 
     // `importHelpers` emits imports of tslib from the compiler.
     if (declarations.has("tslib")) {
-      for (const file of relevantConfigFiles(root, context, directories, cache)) {
+      for (const file of relevantConfigs) {
         if (!/tsconfig/.test(file)) continue;
         const text = readTextCached(root, file, cache);
         if (text !== null && /"importHelpers"\s*:\s*true/.test(text)) {
@@ -1111,6 +1420,14 @@ export function analyzeDependencies(
     // dependency lists but are required when the framework is used.
     if (used.has("next") && declarations.has("sharp")) {
       mark("sharp", "required by next", "prod");
+    }
+    if (
+      used.has("karma") &&
+      [...configFiles].some((file) => /(?:^|\/)karma\.conf\./.test(file))
+    ) {
+      for (const name of declarations.keys()) {
+        if (name.startsWith("karma-")) mark(name, "karma plugin");
+      }
     }
 
     // Requirements can be read from installed manifests or, when the
@@ -1262,18 +1579,18 @@ export function analyzeDependencies(
       }
     }
 
-    const moduleFiles = moduleFilesFor(context, directories);
+    const moduleFiles = moduleFilesFor(context);
     // A nested workspace package can import a dependency hoisted to an
     // ancestor package. That is not an unlisted dependency.
     const ancestorDeclarations = new Set<string>();
-    for (const other of contexts) {
-      if (other.directory === context.directory) continue;
-      const ancestor =
-        other.directory === "" || context.directory.startsWith(`${other.directory}/`);
-      if (!ancestor) continue;
-      for (const kind of DEPENDENCY_KINDS) {
-        for (const name of Object.keys(other.json[kind] ?? {})) ancestorDeclarations.add(name);
-      }
+    if (context.directory !== "") {
+      visitMatchingPackageDirs(context.directory, dirSet, hasRoot, (ancestorDir) => {
+        const other = contextByDir.get(ancestorDir);
+        if (!other) return;
+        for (const kind of DEPENDENCY_KINDS) {
+          for (const name of Object.keys(other.json[kind] ?? {})) ancestorDeclarations.add(name);
+        }
+      });
     }
     const byName = new Map<string, { importedBy: string[]; specifiers: string[] }>();
     const transitiveByName = new Map<string, { importedBy: string[]; specifiers: string[] }>();
