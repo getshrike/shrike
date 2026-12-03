@@ -21,6 +21,7 @@ use shrike_core::symbol_key;
 use shrike_syntax::{DynamicSpecifier, FileSummary, NamespaceMemberUseRecord, ParseStatus};
 
 use super::Builder;
+use super::support::resolve_alias;
 
 #[derive(Default)]
 struct NamespaceUsage {
@@ -42,15 +43,18 @@ impl Builder<'_> {
     /// Warn about exported members of live exported namespaces that no project
     /// reference reads. A dead namespace is already one deletion candidate, so
     /// its members are not reported separately.
-    pub(super) fn detect_unused_namespace_members(&mut self, live: &BTreeSet<String>) {
+    pub(super) fn detect_unused_namespace_members(
+        &mut self,
+        live: &BTreeSet<String>,
+        aliases: &BTreeMap<String, String>,
+        export_all_aliases: &BTreeMap<String, Vec<String>>,
+    ) {
         let summaries = self.summaries.clone();
         let namespaces = self.namespace_records_by_key();
         if namespaces.is_empty() {
             return;
         }
-        let aliases = self.namespace_symbol_aliases();
-        let export_all_aliases = self.namespace_export_all_aliases();
-        let public_keys = self.public_namespace_keys(&aliases, &namespaces);
+        let public_keys = self.public_namespace_keys(aliases, &namespaces);
         let opaque_files = self.file_scope_opaque_files();
         let mut usage: BTreeMap<String, NamespaceUsage> = BTreeMap::new();
 
@@ -63,12 +67,12 @@ impl Builder<'_> {
                     summary,
                     use_,
                     &namespaces,
-                    &aliases,
-                    &export_all_aliases,
+                    aliases,
+                    export_all_aliases,
                     &mut usage,
                 );
             }
-            self.credit_dynamic_namespace_uses(summary, &namespaces, &aliases, &mut usage);
+            self.credit_dynamic_namespace_uses(summary, &namespaces, aliases, &mut usage);
         }
 
         for (key, namespace) in &namespaces {
@@ -89,9 +93,10 @@ impl Builder<'_> {
             if symbol.entry && !namespace.ambient {
                 continue;
             }
-            let Some(summary) = summaries
-                .iter()
-                .find(|summary| summary.path == namespace.file)
+            let Some(summary) = self
+                .summary_index
+                .get(&namespace.file)
+                .and_then(|&index| summaries.get(index))
             else {
                 continue;
             };
@@ -228,11 +233,11 @@ impl Builder<'_> {
             return;
         };
         let key = resolve_alias(aliases, &key);
-        if namespaces.contains_key(&key) {
-            credit_path(&key, &use_.path, namespaces, usage);
+        if namespaces.contains_key(key.as_ref()) {
+            credit_path(key.as_ref(), &use_.path, namespaces, usage);
             return;
         }
-        if let Some(targets) = export_all_aliases.get(&key) {
+        if let Some(targets) = export_all_aliases.get(key.as_ref()) {
             for target in targets {
                 self.credit_namespace_from_file(target, &use_.path, namespaces, aliases, usage);
             }
@@ -259,14 +264,14 @@ impl Builder<'_> {
             return;
         };
         let key = resolve_alias(aliases, &key);
-        if !namespaces.contains_key(&key) {
+        if !namespaces.contains_key(key.as_ref()) {
             return;
         }
         let rest: Vec<&str> = segments.collect();
         if rest.is_empty() {
-            usage.entry(key).or_default().all = true;
+            usage.entry(key.into_owned()).or_default().all = true;
         } else {
-            credit_path(&key, &rest.join("."), namespaces, usage);
+            credit_path(key.as_ref(), &rest.join("."), namespaces, usage);
         }
     }
 
@@ -290,8 +295,8 @@ impl Builder<'_> {
                         if let Some(key) = self.resolve_export(&target, name, &mut BTreeSet::new())
                         {
                             let key = resolve_alias(aliases, &key);
-                            if namespaces.contains_key(&key) {
-                                usage.entry(key).or_default().all = true;
+                            if namespaces.contains_key(key.as_ref()) {
+                                usage.entry(key.into_owned()).or_default().all = true;
                             }
                         }
                     }
@@ -313,63 +318,6 @@ impl Builder<'_> {
             .cloned()
     }
 
-    /// Local export aliases and re-exports are separate symbols from the
-    /// namespace declaration. Map each alias back to the namespace so a member
-    /// read through the alias credits the declaration.
-    fn namespace_symbol_aliases(&self) -> BTreeMap<String, String> {
-        let mut direct = BTreeMap::new();
-        for summary in self.summaries.iter() {
-            for local_export in &summary.local_exports {
-                let alias = symbol_key(&summary.path, &local_export.exported);
-                if let Some(target) = self.local_or_imported(&summary.path, &local_export.local) {
-                    direct.insert(alias, target);
-                }
-            }
-            for re_export in &summary.re_exports {
-                let alias = symbol_key(&summary.path, &re_export.exported);
-                let resolution = self.resolver.resolve(&summary.path, &re_export.source);
-                for target_file in resolution.targets() {
-                    if let Some(target) =
-                        self.resolve_export(target_file, &re_export.imported, &mut BTreeSet::new())
-                    {
-                        direct.insert(alias.clone(), target);
-                    }
-                }
-            }
-        }
-        let mut resolved = BTreeMap::new();
-        for alias in direct.keys() {
-            let target = resolve_alias(&direct, alias);
-            if target != *alias {
-                resolved.insert(alias.clone(), target);
-            }
-        }
-        resolved
-    }
-
-    /// `export * as ns from "./module"` creates a namespace-like alias symbol.
-    fn namespace_export_all_aliases(&self) -> BTreeMap<String, Vec<String>> {
-        let mut aliases = BTreeMap::new();
-        for summary in self.summaries.iter() {
-            for export_all in &summary.export_alls {
-                let Some(exported) = &export_all.exported else {
-                    continue;
-                };
-                let key = symbol_key(&summary.path, exported);
-                let targets: Vec<String> = self
-                    .resolver
-                    .resolve(&summary.path, &export_all.source)
-                    .targets()
-                    .cloned()
-                    .collect();
-                if !targets.is_empty() {
-                    aliases.insert(key, targets);
-                }
-            }
-        }
-        aliases
-    }
-
     /// Namespace keys exposed from a public entry. Re-exporting a namespace
     /// from a package entry makes every member part of the public surface, so
     /// member removal is never a review finding there.
@@ -389,8 +337,8 @@ impl Builder<'_> {
                         self.resolve_export(&summary.path, name, &mut BTreeSet::new())
                     {
                         let key = resolve_alias(aliases, &key);
-                        if namespaces.contains_key(&key) {
-                            keys.insert(key);
+                        if namespaces.contains_key(key.as_ref()) {
+                            keys.insert(key.into_owned());
                         }
                     }
                 }
@@ -458,18 +406,6 @@ fn credit_all_in_file(
             usage.entry(key.clone()).or_default().all = true;
         }
     }
-}
-
-fn resolve_alias(aliases: &BTreeMap<String, String>, key: &str) -> String {
-    let mut current = key.to_string();
-    let mut seen = BTreeSet::new();
-    while let Some(next) = aliases.get(&current) {
-        if !seen.insert(current.clone()) {
-            break;
-        }
-        current = next.clone();
-    }
-    current
 }
 
 fn depth(name: &str) -> usize {

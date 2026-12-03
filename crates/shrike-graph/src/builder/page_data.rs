@@ -19,6 +19,9 @@ impl Builder<'_> {
     /// Pages Router routes are checked; an ordinary module that happens to
     /// export `getStaticProps` is not a page.
     pub(super) fn detect_unused_page_data_keys(&mut self) {
+        if !self.project_uses_next() {
+            return;
+        }
         let page_extensions = self.configured_page_extensions();
         let pages: BTreeSet<&str> = self
             .entries
