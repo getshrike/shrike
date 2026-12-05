@@ -10,15 +10,13 @@ here.
 - `manifest.json` is the authored source. Each entry names the case directory,
   the protected symbols and reasons, and optional two-sided expectations
   (`mustReport`, `internalOnly`, `unusedFiles`, `usedFiles`).
-- `expected.json` is the deterministic expected-output contract. It projects
-  the manifest's expectation fields, sorted by case id.
 - `cases/<id>/` contains the package input (`package.json`, `tsconfig.json`,
   source, framework files). The directory name matches the manifest `id`.
 
-`node scripts/check-corpus.mjs` fails when `expected.json` is missing or out of
-sync. After editing the manifest, regenerate it with
-`node scripts/check-corpus.mjs --write`. The two files are checked together so
-a two-sided rule (protected on one side, reportable on the other) cannot drift.
+`node scripts/check-corpus.mjs` validates the manifest and every case
+directory. There is no second projection to keep in sync: the manifest is the
+contract the runner reads, so a two-sided rule (protected on one side,
+reportable on the other) cannot drift from a stale generated copy.
 
 ## Adding a case
 

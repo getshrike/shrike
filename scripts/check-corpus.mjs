@@ -6,7 +6,7 @@
  * in `candidates`. This script checks the manifest's shape and completeness;
  * `run-fixtures.mjs` runs the engine against it when a binary is available.
  */
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(new URL("..", import.meta.url).pathname);
@@ -78,34 +78,6 @@ for (const entry of entries) {
     }
   }
   if (readdirSync(directory).length === 0) failures.push(`case ${entry.id} is empty`);
-}
-
-// `expected.json` is the corpus contract in the same shape the plan uses for
-// every fixture. It is a deterministic projection of the manifest, so a new
-// case must update both files in one change. `--write` regenerates it.
-const EXPECTATION_FIELDS = ["protected", "mustReport", "internalOnly", "unusedFiles", "usedFiles"];
-const expected = {
-  schemaVersion: "1.0",
-  count: entries.length,
-  cases: [...entries]
-    .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
-    .map((entry) => {
-      const item = { id: entry.id, category: entry.category };
-      for (const field of EXPECTATION_FIELDS) {
-        if (entry[field] !== undefined) item[field] = entry[field];
-      }
-      return item;
-    }),
-};
-const expectedPath = join(corpus, "expected.json");
-const serialized = `${JSON.stringify(expected, null, 2)}\n`;
-if (process.argv.includes("--write")) {
-  writeFileSync(expectedPath, serialized, "utf8");
-  console.log(`wrote ${expectedPath}`);
-} else if (!existsSync(expectedPath)) {
-  failures.push("missing fixtures/must-not-report/expected.json; run with --write");
-} else if (readFileSync(expectedPath, "utf8") !== serialized) {
-  failures.push("expected.json is out of sync with manifest.json; run with --write");
 }
 
 const mustReportCases = entries.filter((entry) => (entry.mustReport ?? []).length > 0).length;
