@@ -1,23 +1,26 @@
 ---
 import "../styles/global.css";
 import { version } from "../../../../package.json";
-import { SITE_ORIGIN, TAGLINE } from "../consts";
+import { DOCS_URL, GITHUB_URL, SITE_ORIGIN, TAGLINE } from "../consts";
 
 interface Props {
   title: string;
   description: string;
+  article?: {
+    headline: string;
+    publishedAt: Date;
+    author: string;
+  };
 }
 
-const { title, description } = Astro.props;
+const { title, description, article } = Astro.props;
 
 const site = Astro.site ?? new URL(SITE_ORIGIN);
 const canonical = new URL(Astro.url.pathname, site).href;
 const ogImage = new URL("/brand/og-card.png", site).href;
 const logo = new URL("/brand/icon-512.png", site).href;
-const github = "https://github.com/getshrike/shrike";
 const npm = "https://www.npmjs.com/package/getshrike";
-const docs = "https://docs.getshrike.dev";
-const profiles = [github, npm, docs];
+const profiles = [GITHUB_URL, npm, DOCS_URL];
 
 const structuredData = {
   "@context": "https://schema.org",
@@ -38,25 +41,48 @@ const structuredData = {
       inLanguage: "en",
       publisher: { "@id": `${site.origin}/#organization` },
     },
-    {
-      "@type": "SoftwareApplication",
-      "@id": `${canonical}#software`,
-      name: "Shrike",
-      description,
-      url: canonical,
-      downloadUrl: npm,
-      applicationCategory: "DeveloperApplication",
-      operatingSystem: "macOS, Linux, Windows",
-      softwareVersion: version,
-      isAccessibleForFree: true,
-      license: "https://opensource.org/licenses/MIT",
-      offers: {
-        "@type": "Offer",
-        price: "0",
-        priceCurrency: "USD",
-      },
-      sameAs: profiles,
-    },
+    ...(!article
+      ? [
+          {
+            "@type": "SoftwareApplication",
+            "@id": `${canonical}#software`,
+            name: "Shrike",
+            description,
+            url: canonical,
+            downloadUrl: npm,
+            applicationCategory: "DeveloperApplication",
+            operatingSystem: "macOS, Linux, Windows",
+            softwareVersion: version,
+            isAccessibleForFree: true,
+            license: "https://opensource.org/licenses/MIT",
+            offers: {
+              "@type": "Offer",
+              price: "0",
+              priceCurrency: "USD",
+            },
+            sameAs: profiles,
+          },
+        ]
+      : []),
+    ...(article
+      ? [
+          {
+            "@type": "Article",
+            "@id": `${canonical}#article`,
+            headline: article.headline,
+            description,
+            datePublished: article.publishedAt.toISOString(),
+            inLanguage: "en",
+            mainEntityOfPage: canonical,
+            image: [ogImage],
+            author: {
+              "@type": "Organization",
+              name: article.author,
+            },
+            publisher: { "@id": `${site.origin}/#organization` },
+          },
+        ]
+      : []),
   ],
 };
 ---
@@ -86,12 +112,21 @@ const structuredData = {
     <meta name="theme-color" content="#0A0A0A" />
     <meta name="color-scheme" content="light" />
 
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content={article ? "article" : "website"} />
     <meta property="og:site_name" content="Shrike" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
+    {article && (
+      <>
+        <meta
+          property="article:published_time"
+          content={article.publishedAt.toISOString()}
+        />
+        <meta property="article:author" content={article.author} />
+      </>
+    )}
     <meta property="og:image" content={ogImage} />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
