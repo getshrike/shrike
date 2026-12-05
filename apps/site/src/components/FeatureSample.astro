@@ -1,0 +1,227 @@
+---
+import TerminalFrame from "./TerminalFrame.astro";
+import type { SiteFeature } from "../features";
+
+interface Props {
+  feature: SiteFeature;
+  index?: number;
+  layout?: "menu" | "page";
+}
+
+const { feature, index = 0, layout = "menu" } = Astro.props;
+const page = layout === "page";
+const active = page || index === 0;
+const frameVariant = page ? "preview" : "menu";
+---
+
+<div
+  class={page ? "feature-page-sample" : "features-preview-pane"}
+  data-features-preview={page ? undefined : index}
+  data-active={active ? "true" : "false"}
+>
+  {
+    feature.preview === "delta" && (
+      <TerminalFrame
+        variant={frameVariant}
+        label="Sample output"
+        command="npx getshrike delta --base origin/main"
+      >
+        <div class="terminal-gap"></div>
+        <div class="terminal-line">
+          Shrike delta: 12 newly dead symbols in 3 files
+        </div>
+        <div class="terminal-line terminal-dim">
+          src/lib/currency.ts#formatInvoice -3 lines
+        </div>
+        <div class="terminal-line terminal-dim">
+          src/components/legacy/chart.tsx -18 lines
+        </div>
+        <div class="terminal-line terminal-dim">
+          src/features/billing/legacy.ts -41 lines
+        </div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line">
+          <span class="terminal-dim">Cascade:</span> 12 symbols, 3 files, 62 lines
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">Trigger:</span> removed-import
+        </div>
+      </TerminalFrame>
+    )
+  }
+
+  {
+    feature.preview === "scan" && (
+      <TerminalFrame
+        variant={frameVariant}
+        label="Sample output"
+        command="npx getshrike scan"
+      >
+        <div class="terminal-gap"></div>
+        <div class="terminal-line">
+          <span class="terminal-dim">Dead weight</span>  4.8%
+        </div>
+        <div class="terminal-line terminal-dim">1,284 removable lines</div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line">src/legacy/table.tsx         214</div>
+        <div class="terminal-line">src/components/chart.tsx     168</div>
+        <div class="terminal-line">src/lib/currency.ts           92</div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line terminal-dim">
+          61 symbols · 38 files · 7 diagnostics
+        </div>
+      </TerminalFrame>
+    )
+  }
+
+  {
+    feature.preview === "clean" && (
+      <TerminalFrame
+        variant={frameVariant}
+        label="Sample output"
+        command="npx getshrike clean --base origin/main"
+      >
+        <div class="terminal-gap"></div>
+        <div class="terminal-line">
+          <span class="terminal-dim">batch 1/4</span>  6 symbols, 2 files  <span class="terminal-check">✓</span>
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">batch 2/4</span>  2 symbols, 1 file   <span class="terminal-check">✓</span>
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">batch 3/4</span>  4 symbols, 2 files  <span class="terminal-check">✓</span>
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">batch 4/4</span>  1 route            <span class="terminal-check">✓</span>
+        </div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line">
+          <span class="terminal-dim">checks</span>  typecheck · lint · test
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">commit</span>  <span class="terminal-bright">a41f2c9 verified</span>
+        </div>
+      </TerminalFrame>
+    )
+  }
+
+  {
+    feature.preview === "receipt" && (
+      <TerminalFrame
+        variant={frameVariant}
+        label="Sample output"
+        command="npx getshrike receipt rcpt_9f2c"
+      >
+        <div class="terminal-gap"></div>
+        <div class="terminal-line terminal-dim">{"{"}</div>
+        <div class="terminal-line terminal-indent">
+          "id": <span class="terminal-bright">"rcpt_9f2c…"</span>,
+        </div>
+        <div class="terminal-line terminal-indent">
+          "outcome": <span class="terminal-bright">"verified"</span>,
+        </div>
+        <div class="terminal-line terminal-indent">
+          "rejected": <span class="terminal-bright">[]</span>,
+        </div>
+        <div class="terminal-line terminal-indent">
+          "contentHash": <span class="terminal-bright">"d41a…"</span>
+        </div>
+        <div class="terminal-line terminal-dim">{"}"}</div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line terminal-dim">
+          Re-check with verify --plan 9f2c
+        </div>
+      </TerminalFrame>
+    )
+  }
+
+  {
+    feature.preview === "ci" && (
+      <TerminalFrame
+        variant={frameVariant}
+        label="Sample output"
+        command="npx getshrike ci install --gate"
+      >
+        <div class="terminal-gap"></div>
+        <div class="terminal-line terminal-dim">
+          created .github/workflows/shrike.yml
+        </div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line">
+          <span class="terminal-dim">mode</span>    delta
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">fail-on</span> newly-dead
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">base</span>    origin/main
+        </div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line">
+          Shrike delta: 12 newly dead symbols in 3 files
+        </div>
+        <div class="terminal-line terminal-bright">
+          Gate: 12 newly dead · blocking
+        </div>
+        <div class="terminal-line terminal-dim">
+          Annotated on the pull request
+        </div>
+      </TerminalFrame>
+    )
+  }
+
+  {
+    feature.preview === "agents" && (
+      <TerminalFrame
+        variant={frameVariant}
+        label="Sample output"
+        command="npx getshrike session brief --base main"
+      >
+        <div class="terminal-gap"></div>
+        <div class="terminal-line terminal-bright">Cleanup brief</div>
+        <div class="terminal-line">
+          <span class="terminal-dim">items</span>     12
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">files</span>      3
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">budget</span>    40s
+        </div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line terminal-dim">Next</div>
+        <div class="terminal-line">npx getshrike clean --session</div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line terminal-dim">
+          MCP read-only · 11 tools
+        </div>
+      </TerminalFrame>
+    )
+  }
+</div>
+
+<style>
+  .features-preview-pane {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    opacity: 0;
+    transition: opacity 200ms ease-out;
+  }
+
+  .features-preview-pane[data-active="true"] {
+    opacity: 1;
+  }
+
+  .feature-page-sample {
+    position: relative;
+    height: 100%;
+    width: 100%;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .features-preview-pane {
+      transition: none;
+    }
+  }
+</style>
