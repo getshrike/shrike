@@ -10,8 +10,9 @@ use shrike_core::{SNAPSHOT_SCHEMA_VERSION, ShrikeError, ShrikeResult, TIMING_ENV
 use shrike_syntax::{FileSummary, parse_source};
 
 use crate::cache::{
-    CACHE_MANIFEST_VERSION, SummaryCache, default_cache_dir, load_manifest, snapshot_cache_key,
-    write_cache_bytes, write_manifest,
+    ANALYSIS_VERSION, CACHE_MANIFEST_VERSION, CachedResolverHash, ResolverMetaEntry, SummaryCache,
+    default_cache_dir, load_cached_resolver_hash, load_manifest, snapshot_cache_key,
+    write_cache_bytes, write_cached_resolver_hash, write_manifest,
 };
 use crate::payloads::{AnalyzePayload, CacheManifest, ManifestEntry};
 
@@ -51,7 +52,14 @@ pub(crate) struct Analyzed {
 /// graph itself.
 pub(crate) enum Analysis {
     Analyzed(Box<Analyzed>),
-    CachedLean { result: Vec<u8> },
+    CachedLean {
+        result: Vec<u8>,
+    },
+    /// A full `analyze` result body served verbatim from its sidecar. The
+    /// snapshot is not decoded at all on this path.
+    CachedFull {
+        result: Vec<u8>,
+    },
 }
 
 impl Analyzed {
@@ -77,22 +85,80 @@ impl Analyzed {
 }
 
 pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed> {
-    match analyze_with_manifests(payload, false, false)? {
+    match analyze_with_manifests(payload, false, false, false)? {
         Analysis::Analyzed(analyzed) => Ok(*analyzed),
-        Analysis::CachedLean { .. } => unreachable!("lean cache is only requested by scan"),
+        Analysis::CachedLean { .. } | Analysis::CachedFull { .. } => {
+            unreachable!("sidecar caches are only requested by analyze/scan commands")
+        }
     }
+}
+
+/// Analyze for the `analyze` command, allowing the full result body to be
+/// served from its sidecar cache without decoding the snapshot.
+pub(crate) fn analyze_command(payload: &AnalyzePayload) -> ShrikeResult<Analysis> {
+    analyze_with_manifests(payload, false, false, true)
 }
 
 /// Analyze for `scan`, allowing a lean response to be served from its sidecar
 /// cache. The snapshot is not decoded when the sidecar hits.
 pub(crate) fn analyze_scan(payload: &AnalyzePayload, lean: bool) -> ShrikeResult<Analysis> {
-    analyze_with_manifests(payload, true, lean)
+    analyze_with_manifests(payload, true, lean, false)
+}
+
+fn mtime_ns(metadata: &fs::Metadata) -> u128 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |value| value.as_nanos())
+}
+
+fn resolver_meta_entries(
+    root: &Path,
+    config: &shrike_core::EngineConfig,
+    tsconfigs: &[String],
+    manifests: &[String],
+) -> Vec<ResolverMetaEntry> {
+    let mut paths: Vec<&str> = Vec::with_capacity(tsconfigs.len() + manifests.len() + 1);
+    paths.extend(tsconfigs.iter().map(String::as_str));
+    paths.extend(manifests.iter().map(String::as_str));
+    let custom = config
+        .tsconfig
+        .as_deref()
+        .map(shrike_core::normalize_relative)
+        .filter(|value| !value.is_empty());
+    if let Some(ref custom_path) = custom {
+        paths.push(custom_path.as_str());
+    }
+    paths.sort_unstable();
+    paths.dedup();
+    paths
+        .par_iter()
+        .filter_map(|&path| {
+            let metadata = fs::metadata(root.join(path)).ok()?;
+            Some(ResolverMetaEntry {
+                path: path.to_string(),
+                size: metadata.len(),
+                mtime_ns: mtime_ns(&metadata),
+            })
+        })
+        .collect()
+}
+
+fn hash_paths(files: &[String]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    for path in files {
+        hasher.update(path.as_bytes());
+        hasher.update(b"\0");
+    }
+    format!("blake3:{}", hasher.finalize().to_hex())
 }
 
 fn analyze_with_manifests(
     payload: &AnalyzePayload,
     collect_manifests: bool,
     lean: bool,
+    full_sidecar: bool,
 ) -> ShrikeResult<Analysis> {
     if let Some(commit) = payload.git_commit.as_deref() {
         return analyze_commit(payload, commit)
@@ -108,22 +174,6 @@ fn analyze_with_manifests(
         tsconfigs,
         manifests,
     } = shrike_graph::discover(root, &payload.config);
-    let resolver = shrike_resolve::Resolver::new_discovered(
-        root,
-        &files,
-        &payload.config,
-        &tsconfigs,
-        &manifests,
-    );
-    // The walk already found every manifest. Parsing the bounded subset here
-    // keeps the host from walking the repository again for dependency
-    // analysis, and only `scan` asks for it.
-    let packages = if collect_manifests {
-        crate::manifests::discover_from_paths(root, &manifests)
-    } else {
-        Vec::new()
-    };
-    let mut packages = Some(packages);
     let discovered = started.elapsed();
     let cache_dir = payload
         .cache_dir
@@ -135,24 +185,20 @@ fn analyze_with_manifests(
 
     let mut entries = BTreeMap::new();
     let mut sources: BTreeMap<String, String> = BTreeMap::new();
-    let scanned_entries: Vec<(String, Option<ManifestEntry>, Option<String>)> = files
+    let scanned_entries: Vec<(String, Option<ManifestEntry>, Option<String>, bool)> = files
         .par_iter()
         .map(|path| {
             let full = root.join(path);
             let Ok(metadata) = fs::metadata(&full) else {
-                return (path.clone(), None, None);
+                return (path.clone(), None, None, false);
             };
             let size = metadata.len();
-            let mtime_ns = metadata
-                .modified()
-                .ok()
-                .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |value| value.as_nanos());
+            let modified_ns = mtime_ns(&metadata);
             if let Some(entry) = manifest.entries.get(path)
                 && entry.size == size
-                && entry.mtime_ns == mtime_ns
+                && entry.mtime_ns == modified_ns
             {
-                return (path.clone(), Some(entry.clone()), None);
+                return (path.clone(), Some(entry.clone()), None, false);
             }
             match fs::read_to_string(&full) {
                 Ok(source) => {
@@ -161,17 +207,20 @@ fn analyze_with_manifests(
                         path.clone(),
                         Some(ManifestEntry {
                             size,
-                            mtime_ns,
+                            mtime_ns: modified_ns,
                             hash,
                         }),
                         Some(source),
+                        true,
                     )
                 }
-                Err(_) => (path.clone(), None, None),
+                Err(_) => (path.clone(), None, None, true),
             }
         })
         .collect();
-    for (path, entry, source) in scanned_entries {
+    let mut manifest_dirty = false;
+    for (path, entry, source, dirty) in scanned_entries {
+        manifest_dirty |= dirty;
         if let Some(entry) = entry {
             entries.insert(path.clone(), entry);
         }
@@ -179,38 +228,93 @@ fn analyze_with_manifests(
             sources.insert(path, source);
         }
     }
-    // Framework config that is not analyzed still changes entry detection.
-    // Hash it into the cache key so a config edit cannot reuse a stale
-    // snapshot. These files are never added to `files` or parsed.
-    for path in &cache_inputs {
-        if entries.contains_key(path) {
-            continue;
+    // Framework config and package manifests that are not analyzed still change
+    // entry detection and workspace gates. Check their `(size, mtime_ns)` in
+    // parallel via the manifest cache before re-reading from disk.
+    let cache_input_entries: Vec<(String, Option<ManifestEntry>, bool)> = cache_inputs
+        .par_iter()
+        .filter_map(|path| {
+            if entries.contains_key(path) {
+                return None;
+            }
+            let full = root.join(path);
+            let metadata = fs::metadata(&full).ok()?;
+            let size = metadata.len();
+            let modified_ns = mtime_ns(&metadata);
+            if let Some(entry) = manifest.entries.get(path)
+                && entry.size == size
+                && entry.mtime_ns == modified_ns
+            {
+                return Some((path.clone(), Some(entry.clone()), false));
+            }
+            let bytes = fs::read(&full).ok()?;
+            Some((
+                path.clone(),
+                Some(ManifestEntry {
+                    size,
+                    mtime_ns: modified_ns,
+                    hash: hash_bytes(&bytes),
+                }),
+                true,
+            ))
+        })
+        .collect();
+    for (path, entry, dirty) in cache_input_entries {
+        manifest_dirty |= dirty;
+        if let Some(entry) = entry {
+            entries.insert(path, entry);
         }
-        let full = root.join(path);
-        let Ok(metadata) = fs::metadata(&full) else {
-            continue;
-        };
-        let Ok(bytes) = fs::read(&full) else {
-            continue;
-        };
-        let mtime_ns = metadata
-            .modified()
-            .ok()
-            .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |value| value.as_nanos());
-        entries.insert(
-            path.clone(),
-            ManifestEntry {
-                size: metadata.len(),
-                mtime_ns,
-                hash: hash_bytes(&bytes),
+    }
+    if entries.len() != manifest.entries.len() {
+        manifest_dirty = true;
+    }
+
+    let config_hash = payload.config.config_hash();
+    let files_hash = hash_paths(&files);
+    let resolver_meta = resolver_meta_entries(root, &payload.config, &tsconfigs, &manifests);
+    let resolver_cache_path = cache_dir.join(format!("v{ANALYSIS_VERSION}")).join(format!(
+        "resolver-{}.bin",
+        shrike_core::short_hash(&config_hash)
+    ));
+    let mut prebuilt_resolver = None;
+    let resolver_hash = if let Some(cached) = load_cached_resolver_hash(&resolver_cache_path)
+        && cached.config_hash == config_hash
+        && cached.files_hash == files_hash
+        && cached.entries.len() == resolver_meta.len()
+        && cached
+            .entries
+            .iter()
+            .zip(resolver_meta.iter())
+            .all(|(a, b)| a.path == b.path && a.size == b.size && a.mtime_ns == b.mtime_ns)
+    {
+        cached.resolver_hash
+    } else {
+        let resolver = shrike_resolve::Resolver::new_discovered(
+            root,
+            &files,
+            &payload.config,
+            &tsconfigs,
+            &manifests,
+        );
+        let hash = resolver.resolver_hash.clone();
+        write_cached_resolver_hash(
+            &resolver_cache_path,
+            &CachedResolverHash {
+                analysis_version: ANALYSIS_VERSION.to_string(),
+                config_hash: config_hash.clone(),
+                files_hash: files_hash.clone(),
+                entries: resolver_meta.clone(),
+                resolver_hash: hash.clone(),
             },
         );
-    }
+        prebuilt_resolver = Some(resolver);
+        hash
+    };
+
     let scanned = started.elapsed();
     let cache_key = snapshot_cache_key(
         &payload.config,
-        &resolver.resolver_hash,
+        &resolver_hash,
         entries
             .iter()
             .map(|(path, entry)| (path.as_str(), entry.hash.as_str())),
@@ -218,18 +322,14 @@ fn analyze_with_manifests(
     let cache_path = cache_dir
         .join("snapshots")
         .join(format!("{}.bin", cache_key.trim_start_matches("blake3:")));
-    if let Ok(bytes) = fs::read(&cache_path) {
+    if crate::snapshot::cache_path_is_intact(&cache_path) {
         let cache_read = started.elapsed();
-        // A lean sidecar is only trusted while the binary snapshot for the same
-        // key is complete. A corrupt or truncated snapshot forces a rebuild,
-        // which also rewrites the sidecar.
-        if crate::snapshot::cache_file_is_intact(&bytes) {
-            if lean {
-                let sidecar = crate::snapshot::lean_sidecar_path(&cache_path);
-                if let Ok(sidecar_bytes) = fs::read(&sidecar)
-                    && let Some(result) = crate::snapshot::decode_lean_result(&sidecar_bytes)
-                {
-                    let cache_parsed = started.elapsed();
+        if full_sidecar {
+            let sidecar = crate::snapshot::result_sidecar_path(&cache_path);
+            if let Ok(sidecar_bytes) = fs::read(&sidecar)
+                && let Some(result) = crate::snapshot::decode_lean_result_owned(sidecar_bytes)
+            {
+                if manifest_dirty {
                     let _ = write_manifest(
                         &manifest_path,
                         &CacheManifest {
@@ -237,22 +337,27 @@ fn analyze_with_manifests(
                             entries,
                         },
                     );
-                    if timing {
-                        eprintln!(
-                            "shrike timing: discover={}ms scan={}ms cache_read={}ms cache_parse={}ms cache=hit-lean snapshot_hit=true summary_hits=0 summary_misses=0 total={}ms",
-                            discovered.as_millis(),
-                            (scanned - discovered).as_millis(),
-                            (cache_read - discovered).as_millis(),
-                            (cache_parsed - cache_read).as_millis(),
-                            started.elapsed().as_millis()
-                        );
-                    }
-                    return Ok(Analysis::CachedLean { result });
                 }
+                if timing {
+                    eprintln!(
+                        "shrike timing: discover={}ms scan={}ms cache_read={}ms cache_parse={}ms cache=hit-result snapshot_hit=true summary_hits=0 summary_misses=0 total={}ms",
+                        discovered.as_millis(),
+                        (scanned - discovered).as_millis(),
+                        (cache_read - scanned).as_millis(),
+                        started.elapsed().as_millis() - cache_read.as_millis(),
+                        started.elapsed().as_millis()
+                    );
+                }
+                return Ok(Analysis::CachedFull { result });
             }
-            if let Some(snapshot) = crate::snapshot::decode(&bytes) {
+        }
+        if lean {
+            let sidecar = crate::snapshot::lean_sidecar_path(&cache_path);
+            if let Ok(sidecar_bytes) = fs::read(&sidecar)
+                && let Some(result) = crate::snapshot::decode_lean_result_owned(sidecar_bytes)
+            {
                 let cache_parsed = started.elapsed();
-                if snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION {
+                if manifest_dirty {
                     let _ = write_manifest(
                         &manifest_path,
                         &CacheManifest {
@@ -260,37 +365,70 @@ fn analyze_with_manifests(
                             entries,
                         },
                     );
-                    let mut analyzed = Analyzed::new(
-                        snapshot,
-                        CacheStats {
-                            snapshot_hit: true,
-                            ..CacheStats::default()
-                        },
-                        packages.take().unwrap_or_default(),
-                    );
-                    analyzed.cache_path = Some(cache_path);
-                    analyzed.snapshot_key = Some(cache_key);
-                    if timing {
-                        eprintln!(
-                            "shrike timing: discover={}ms scan={}ms cache_read={}ms cache_parse={}ms cache=hit snapshot_hit={} summary_hits={} summary_misses={} total={}ms",
-                            discovered.as_millis(),
-                            (scanned - discovered).as_millis(),
-                            (cache_read - discovered).as_millis(),
-                            (cache_parsed - cache_read).as_millis(),
-                            analyzed.stats.snapshot_hit,
-                            analyzed.stats.summary_hits,
-                            analyzed.stats.summary_misses,
-                            started.elapsed().as_millis()
-                        );
-                    }
-                    return Ok(Analysis::Analyzed(Box::new(analyzed)));
                 }
+                if timing {
+                    eprintln!(
+                        "shrike timing: discover={}ms scan={}ms cache_read={}ms cache_parse={}ms cache=hit-lean snapshot_hit=true summary_hits=0 summary_misses=0 total={}ms",
+                        discovered.as_millis(),
+                        (scanned - discovered).as_millis(),
+                        (cache_read - scanned).as_millis(),
+                        (cache_parsed - cache_read).as_millis(),
+                        started.elapsed().as_millis()
+                    );
+                }
+                return Ok(Analysis::CachedLean { result });
+            }
+        }
+        if let Ok(bytes) = fs::read(&cache_path)
+            && crate::snapshot::cache_file_is_intact(&bytes)
+            && let Some(snapshot) = crate::snapshot::decode(&bytes)
+        {
+            let cache_parsed = started.elapsed();
+            if snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION {
+                if manifest_dirty {
+                    let _ = write_manifest(
+                        &manifest_path,
+                        &CacheManifest {
+                            version: CACHE_MANIFEST_VERSION,
+                            entries,
+                        },
+                    );
+                }
+                let packages = if collect_manifests {
+                    crate::manifests::discover_from_paths(root, &manifests)
+                } else {
+                    Vec::new()
+                };
+                let mut analyzed = Analyzed::new(
+                    snapshot,
+                    CacheStats {
+                        snapshot_hit: true,
+                        ..CacheStats::default()
+                    },
+                    packages,
+                );
+                analyzed.cache_path = Some(cache_path);
+                analyzed.snapshot_key = Some(cache_key);
+                if timing {
+                    eprintln!(
+                        "shrike timing: discover={}ms scan={}ms cache_read={}ms cache_parse={}ms cache=hit snapshot_hit={} summary_hits={} summary_misses={} total={}ms",
+                        discovered.as_millis(),
+                        (scanned - discovered).as_millis(),
+                        (cache_read - scanned).as_millis(),
+                        (cache_parsed - cache_read).as_millis(),
+                        analyzed.stats.snapshot_hit,
+                        analyzed.stats.summary_hits,
+                        analyzed.stats.summary_misses,
+                        started.elapsed().as_millis()
+                    );
+                }
+                return Ok(Analysis::Analyzed(Box::new(analyzed)));
             }
         }
     }
     // Tier-1 cache: hydrate a summary per file by content hash. Only misses
     // read source and parse. The parallel map preserves the sorted file order.
-    let hydrated: Vec<(FileSummary, bool)> = files
+    let mut hydrated: Vec<(FileSummary, bool)> = files
         .par_iter()
         .filter_map(|path| {
             let entry = entries.get(path)?;
@@ -307,13 +445,31 @@ fn analyze_with_manifests(
     let hydrated_at = started.elapsed();
     let summary_hits = hydrated.iter().filter(|(_, hit)| *hit).count();
     let summary_misses = hydrated.len() - summary_hits;
-    hydrated
-        .par_iter()
-        .filter(|(_, hit)| !hit)
-        .for_each(|(summary, _)| summary_cache.store(&summary.path, summary));
-    summary_cache.flush();
+    if summary_misses > 0 {
+        let encoded: Vec<([u8; 32], Vec<u8>)> = hydrated
+            .par_iter_mut()
+            .filter(|(_, hit)| !*hit)
+            .filter_map(|(summary, _)| SummaryCache::encode_canonical(summary))
+            .collect();
+        summary_cache.store_batch(encoded);
+        summary_cache.flush();
+    }
     let stored = started.elapsed();
     let summaries: Vec<FileSummary> = hydrated.into_iter().map(|(summary, _)| summary).collect();
+    let resolver = prebuilt_resolver.unwrap_or_else(|| {
+        shrike_resolve::Resolver::new_discovered(
+            root,
+            &files,
+            &payload.config,
+            &tsconfigs,
+            &manifests,
+        )
+    });
+    let packages = if collect_manifests {
+        crate::manifests::discover_from_paths(root, &manifests)
+    } else {
+        Vec::new()
+    };
     let snapshot = shrike_graph::build_snapshot_with_resolver(summaries, &payload.config, resolver);
     let built = started.elapsed();
     let mut analyzed = Analyzed::new(
@@ -323,7 +479,7 @@ fn analyze_with_manifests(
             summary_hits,
             summary_misses,
         },
-        packages.take().unwrap_or_default(),
+        packages,
     );
     analyzed.cache_path = Some(cache_path.clone());
     // Cache is an optimization. A read-only checkout still analyzes, but a
@@ -333,13 +489,15 @@ fn analyze_with_manifests(
     {
         analyzed.snapshot_key = Some(cache_key);
     }
-    let _ = write_manifest(
-        &manifest_path,
-        &CacheManifest {
-            version: CACHE_MANIFEST_VERSION,
-            entries,
-        },
-    );
+    if manifest_dirty {
+        let _ = write_manifest(
+            &manifest_path,
+            &CacheManifest {
+                version: CACHE_MANIFEST_VERSION,
+                entries,
+            },
+        );
+    }
     if timing {
         eprintln!(
             "shrike timing: discover={}ms scan={}ms hydrate={}ms store={}ms build={}ms cache_write={}ms snapshot_hit={} summary_hits={} summary_misses={} total={}ms",
@@ -386,7 +544,7 @@ fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyz
         .as_ref()
         .map_or_else(|| default_cache_dir(root), PathBuf::from);
     let summary_cache = SummaryCache::new(&cache_dir);
-    let hydrated: Vec<(FileSummary, bool, String)> = files
+    let mut hydrated: Vec<(FileSummary, bool, String)> = files
         .par_iter()
         .filter_map(|path| {
             let source = git.tree.read_text(path)?;
@@ -400,11 +558,15 @@ fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyz
     let hydrated_at = started.elapsed();
     let summary_hits = hydrated.iter().filter(|(_, hit, _)| *hit).count();
     let summary_misses = hydrated.len() - summary_hits;
-    hydrated
-        .par_iter()
-        .filter(|(_, hit, _)| !hit)
-        .for_each(|(summary, _, _)| summary_cache.store(&summary.path, summary));
-    summary_cache.flush();
+    if summary_misses > 0 {
+        let encoded: Vec<([u8; 32], Vec<u8>)> = hydrated
+            .par_iter_mut()
+            .filter(|(_, hit, _)| !*hit)
+            .filter_map(|(summary, _, _)| SummaryCache::encode_canonical(summary))
+            .collect();
+        summary_cache.store_batch(encoded);
+        summary_cache.flush();
+    }
     let stored = started.elapsed();
     let cache_key = snapshot_cache_key(
         &payload.config,
