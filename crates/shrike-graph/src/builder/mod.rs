@@ -2,8 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
+use rayon::prelude::*;
 use shrike_core::{
-    EngineConfig, PROTOCOL_VERSION, SNAPSHOT_SCHEMA_VERSION, TIMING_ENV, TOOL_VERSION,
+    EngineConfig, FastMap, FastSet, PROTOCOL_VERSION, SNAPSHOT_SCHEMA_VERSION, TIMING_ENV,
+    TOOL_VERSION, fast_map, fast_map_with_capacity, fast_set, fast_set_with_capacity,
 };
 use shrike_resolve::Resolver;
 use shrike_syntax::FileSummary;
@@ -45,10 +47,10 @@ pub(crate) struct Builder<'a> {
     summaries: Arc<Vec<FileSummary>>,
     // file path -> index into `summaries`, so export resolution does not scan
     // the whole repository for every imported name.
-    summary_index: BTreeMap<String, usize>,
+    summary_index: FastMap<String, usize>,
     resolver: Resolver,
     symbols: Vec<crate::types::SymbolRecord>,
-    symbol_index: BTreeMap<String, usize>,
+    symbol_index: FastMap<String, usize>,
     entries: Vec<crate::types::EntryRecord>,
     edges: Vec<crate::types::EdgeRecord>,
     modules: Vec<crate::types::ModuleRecord>,
@@ -56,26 +58,26 @@ pub(crate) struct Builder<'a> {
     diagnostics: Vec<shrike_core::Diagnostic>,
     files: Vec<crate::types::FileRecord>,
     // file -> exported name -> symbol key
-    exports: BTreeMap<String, BTreeMap<String, String>>,
+    exports: FastMap<String, FastMap<String, String>>,
     // file -> local name -> symbol key
-    locals: BTreeMap<String, BTreeMap<String, String>>,
+    locals: FastMap<String, FastMap<String, String>>,
     // file -> local import alias -> (target file, imported name)
-    imports: BTreeMap<String, BTreeMap<String, (String, String)>>,
+    imports: FastMap<String, FastMap<String, (String, String)>>,
     // file -> namespace local alias -> target files
-    namespaces: BTreeMap<String, BTreeMap<String, Vec<String>>>,
-    export_alls: BTreeMap<String, Vec<String>>,
-    package_of: BTreeMap<String, String>,
+    namespaces: FastMap<String, FastMap<String, Vec<String>>>,
+    export_alls: FastMap<String, Vec<String>>,
+    package_of: FastMap<String, String>,
     // package directory -> parsed package.json. Route and framework detection
     // would otherwise re-read and re-parse the same manifest per file per pass.
-    package_manifests: BTreeMap<String, Option<serde_json::Value>>,
+    package_manifests: FastMap<String, Option<serde_json::Value>>,
     // Parsed `next.config.*` page extensions, computed once and reused by the
     // entry pass and four route-conflict passes.
     page_extensions: Option<BTreeMap<String, BTreeSet<String>>>,
-    public_files: BTreeSet<String>,
-    file_generated: BTreeMap<String, bool>,
-    file_public: BTreeSet<String>,
-    file_lines: BTreeMap<String, u32>,
-    file_parse_ok: BTreeSet<String>,
+    public_files: FastSet<String>,
+    file_generated: FastMap<String, bool>,
+    file_public: FastSet<String>,
+    file_lines: FastMap<String, u32>,
+    file_parse_ok: FastSet<String>,
 }
 
 /// Build a snapshot from already parsed summaries.
@@ -115,7 +117,7 @@ impl<'a> Builder<'a> {
     /// Files whose dynamic code (`eval`, `new Function`) can read any local
     /// binding. Member-level diagnostics must abstain in these files even when
     /// the containing symbol is live.
-    fn file_scope_opaque_files(&self) -> BTreeSet<String> {
+    fn file_scope_opaque_files(&self) -> FastSet<String> {
         self.unknowns
             .iter()
             .filter(|unknown| unknown.scope == "file")
@@ -128,11 +130,10 @@ impl<'a> Builder<'a> {
         summaries: Vec<FileSummary>,
         resolver: Resolver,
     ) -> Self {
-        let summary_index = summaries
-            .iter()
-            .enumerate()
-            .map(|(index, summary)| (summary.path.clone(), index))
-            .collect();
+        let mut summary_index = fast_map_with_capacity(summaries.len());
+        for (index, summary) in summaries.iter().enumerate() {
+            summary_index.insert(summary.path.clone(), index);
+        }
         let read_manifest = |directory: &str| {
             let path = if directory.is_empty() {
                 "package.json".to_string()
@@ -143,36 +144,10 @@ impl<'a> Builder<'a> {
                 .source_text(&path)
                 .and_then(|text| serde_json::from_str(&text).ok())
         };
-        let mut package_manifests = BTreeMap::new();
+        let mut package_manifests = fast_map_with_capacity(resolver.packages().len() + 1);
         for package in resolver.packages() {
             let manifest = read_manifest(&package.directory);
             package_manifests.insert(package.directory.clone(), manifest);
-        }
-        // Longest package directory wins, so a file is owned by the nearest
-        // package. Dynamic-code unknowns widen only within that package instead
-        // of marking the whole repository live.
-        let package_dirs: BTreeMap<&str, &str> = resolver
-            .packages()
-            .iter()
-            .map(|package| (package.directory.as_str(), package.name.as_str()))
-            .collect();
-        let mut package_of = BTreeMap::new();
-        if !package_dirs.is_empty() {
-            for summary in &summaries {
-                let mut directory = summary.path.as_str();
-                let owner = loop {
-                    let Some((parent, _)) = directory.rsplit_once('/') else {
-                        break package_dirs.get("").copied();
-                    };
-                    directory = parent;
-                    if let Some(name) = package_dirs.get(directory) {
-                        break Some(*name);
-                    }
-                };
-                if let Some(name) = owner {
-                    package_of.insert(summary.path.clone(), name.to_string());
-                }
-            }
         }
         // The root can have a package.json without a `name`, which the resolver
         // does not surface as a package but dependency checks still consult.
@@ -181,32 +156,33 @@ impl<'a> Builder<'a> {
         {
             package_manifests.insert(String::new(), Some(manifest));
         }
+        let file_count = summaries.len();
         Self {
             config,
             summaries: Arc::new(summaries),
             summary_index,
             resolver,
             symbols: Vec::new(),
-            symbol_index: BTreeMap::new(),
+            symbol_index: fast_map(),
             entries: Vec::new(),
             edges: Vec::new(),
-            modules: Vec::new(),
+            modules: Vec::with_capacity(file_count),
             unknowns: Vec::new(),
             diagnostics: Vec::new(),
-            files: Vec::new(),
-            exports: BTreeMap::new(),
-            locals: BTreeMap::new(),
-            imports: BTreeMap::new(),
-            namespaces: BTreeMap::new(),
-            export_alls: BTreeMap::new(),
-            package_of,
+            files: Vec::with_capacity(file_count),
+            exports: fast_map_with_capacity(file_count),
+            locals: fast_map_with_capacity(file_count),
+            imports: fast_map_with_capacity(file_count),
+            namespaces: fast_map_with_capacity(file_count),
+            export_alls: fast_map(),
+            package_of: fast_map_with_capacity(file_count),
             package_manifests,
             page_extensions: None,
-            public_files: BTreeSet::new(),
-            file_generated: BTreeMap::new(),
-            file_public: BTreeSet::new(),
-            file_lines: BTreeMap::new(),
-            file_parse_ok: BTreeSet::new(),
+            public_files: fast_set(),
+            file_generated: fast_map_with_capacity(file_count),
+            file_public: fast_set(),
+            file_lines: fast_map_with_capacity(file_count),
+            file_parse_ok: fast_set_with_capacity(file_count),
         }
     }
 
@@ -270,7 +246,7 @@ impl<'a> Builder<'a> {
         timed!(
             timing,
             "sort_symbols",
-            self.symbols.sort_by(|a, b| {
+            self.symbols.par_sort_by(|a, b| {
                 a.file
                     .cmp(&b.file)
                     .then_with(|| a.span.start.cmp(&b.span.start))
@@ -279,12 +255,11 @@ impl<'a> Builder<'a> {
             })
         );
         // Recompute indices after sorting.
-        self.symbol_index = self
-            .symbols
-            .iter()
-            .enumerate()
-            .map(|(index, symbol)| (symbol.key.clone(), index))
-            .collect();
+        let mut symbol_index = fast_map_with_capacity(self.symbols.len());
+        for (index, symbol) in self.symbols.iter().enumerate() {
+            symbol_index.insert(symbol.key.clone(), index);
+        }
+        self.symbol_index = symbol_index;
         for symbol in &mut self.symbols {
             // Use the declaration's own span. Counting from its first line to
             // the end of the file overstates impact for everything that is not
@@ -328,7 +303,7 @@ impl<'a> Builder<'a> {
                 },
             )
         } else {
-            (BTreeMap::new(), BTreeMap::new())
+            (fast_map(), fast_map())
         };
         let ((absent, enum_diags), (class_diags, (internal_only, sccs))) = rayon::join(
             || {
@@ -408,9 +383,11 @@ impl<'a> Builder<'a> {
                 .map(|symbol| symbol.key.clone())
                 .collect()
         });
-        let candidate_set: BTreeSet<&str> = candidates.iter().map(String::as_str).collect();
+        let candidate_set: FastSet<&str> = candidates.iter().map(String::as_str).collect();
         proofs.retain(|proof| candidate_set.contains(proof.symbol.as_str()));
         drop(candidate_set);
+        let mut live_list: Vec<String> = live.into_iter().collect();
+        live_list.par_sort_unstable();
         // The builder is consumed here, so move the large collections into the
         // snapshot instead of cloning every file, symbol, and edge.
         let modules = std::mem::take(&mut self.modules);
@@ -431,7 +408,7 @@ impl<'a> Builder<'a> {
                 entries: std::mem::take(&mut self.entries),
                 edges: std::mem::take(&mut self.edges),
                 sccs,
-                live: live.into_iter().collect(),
+                live: live_list,
                 candidates,
                 unused_files: Vec::new(),
                 internal_only,
