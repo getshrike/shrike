@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use shrike_core::glob_match;
+use rayon::prelude::*;
+
 use shrike_core::{Diagnostic, Span};
-use shrike_core::{is_component_file, is_declaration_file, module_symbol_key, symbol_key};
+use shrike_core::{FastMap, FastSet, fast_map, glob_match};
+use shrike_core::{is_component_file, is_declaration_file, symbol_key};
 use shrike_syntax::{
     BindingKind, DeclarationKind, DeclarationRecord, DynamicKind, DynamicSpecifier,
     ExportedConstValue, FileSummary, ImportRecord, ParseStatus,
@@ -11,7 +13,7 @@ use shrike_syntax::{
 use super::Builder;
 use super::entries::NEXT_APP_ROOT_ONLY_STEMS;
 use crate::builder::support::{declaration_kind, edge};
-use crate::types::{FileRecord, SymbolRecord};
+use crate::types::{EdgeRecord, FileRecord, SymbolRecord};
 
 /// Server-only exports that Next.js rejects from a `"use client"` page or
 /// layout at build time.
@@ -832,12 +834,15 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|summary| (summary.path.as_str(), summary))
             .collect();
-        for summary in summaries.iter() {
-            if summary.parse_status != ParseStatus::Ok
-                || (summary.re_exports.is_empty() && summary.export_alls.is_empty())
-            {
-                continue;
-            }
+        let diagnostics: Vec<Diagnostic> = summaries
+            .par_iter()
+            .flat_map_iter(|summary| {
+                let mut local = Vec::new();
+                if summary.parse_status != ParseStatus::Ok
+                    || (summary.re_exports.is_empty() && summary.export_alls.is_empty())
+                {
+                    return local;
+                }
             // Explicit re-exports and `export *` are stored separately, so
             // collect both and restore source order before classifying.
             let mut origins: Vec<(u32, Span, &str, &FileSummary)> = Vec::new();
@@ -845,14 +850,13 @@ impl<'a> Builder<'a> {
                 if re_export.type_only {
                     continue;
                 }
-                let Some(target) = self
+                let resolution = self
                     .resolver
-                    .resolve(&summary.path, &re_export.source)
-                    .target
-                else {
+                    .resolve_shared(&summary.path, &re_export.source);
+                let Some(target) = resolution.target.as_deref() else {
                     continue;
                 };
-                let Some(origin) = by_path.get(target.as_str()) else {
+                let Some(origin) = by_path.get(target) else {
                     continue;
                 };
                 origins.push((
@@ -866,14 +870,13 @@ impl<'a> Builder<'a> {
                 if export_all.type_only {
                     continue;
                 }
-                let Some(target) = self
+                let resolution = self
                     .resolver
-                    .resolve(&summary.path, &export_all.source)
-                    .target
-                else {
+                    .resolve_shared(&summary.path, &export_all.source);
+                let Some(target) = resolution.target.as_deref() else {
                     continue;
                 };
-                let Some(origin) = by_path.get(target.as_str()) else {
+                let Some(origin) = by_path.get(target) else {
                     continue;
                 };
                 origins.push((
@@ -898,23 +901,26 @@ impl<'a> Builder<'a> {
             let (Some((client_span, client_source)), Some((server_span, server_source))) =
                 (client, server)
             else {
-                continue;
+                return local;
             };
             let anchor = if client_span.start <= server_span.start {
                 client_span
             } else {
                 server_span
             };
-            self.diagnostics.push(
-                Diagnostic::warning(shrike_core::DiagnosticCategory::Boundary, true, "mixed_client_server_barrel",
-                    format!(
-                        "barrel re-exports both a \"use client\" module (`{client_source}`) and a server-only module (`{server_source}`); one import drags the other's directive across the RSC boundary"
-                    ),
-                )
-                .in_file(&summary.path)
-                .at(anchor),
-            );
-        }
+                local.push(
+                    Diagnostic::warning(shrike_core::DiagnosticCategory::Boundary, true, "mixed_client_server_barrel",
+                        format!(
+                            "barrel re-exports both a \"use client\" module (`{client_source}`) and a server-only module (`{server_source}`); one import drags the other's directive across the RSC boundary"
+                        ),
+                    )
+                    .in_file(&summary.path)
+                    .at(anchor),
+                );
+                local
+            })
+            .collect();
+        self.diagnostics.extend(diagnostics);
     }
 
     /// Warn when a `"use client"` module transitively imports server-only code.
@@ -1790,47 +1796,109 @@ impl<'a> Builder<'a> {
         }
     }
 
+    pub(super) fn build_symbols(&mut self) {
+        let summaries = self.summaries.clone();
+        let generated = &self.file_generated;
+        let public = &self.file_public;
+        // Every file's symbols, aliases, re-export edges, and duplicate-export
+        // diagnostics are independent: symbol keys embed the file path, and a
+        // re-export only reads the same file's local map. Build each file in
+        // parallel, then merge in the original summary order so symbol and edge
+        // order stay deterministic.
+        let parts: Vec<Option<FileSymbols>> = summaries
+            .par_iter()
+            .map(|summary| build_file_symbols(summary, generated, public))
+            .collect();
+        for (summary, part) in summaries.iter().zip(parts) {
+            let Some(part) = part else {
+                continue;
+            };
+            let base = self.symbols.len();
+            for (key, index) in part.index {
+                self.symbol_index.insert(key, base + index);
+            }
+            self.symbols.extend(part.symbols);
+            self.exports.insert(summary.path.clone(), part.exports);
+            self.locals.insert(summary.path.clone(), part.locals);
+            self.edges.extend(part.edges);
+            self.diagnostics.extend(part.diagnostics);
+            if !part.export_alls.is_empty() {
+                self.export_alls
+                    .entry(summary.path.clone())
+                    .or_default()
+                    .extend(part.export_alls);
+            }
+        }
+    }
+}
+
+/// One file's symbol-graph contribution, built without touching the shared
+/// builder so files can be processed in parallel.
+struct FileSymbols {
+    symbols: Vec<SymbolRecord>,
+    /// Local key -> index into `symbols`; rebased when merged.
+    index: FastMap<String, usize>,
+    exports: FastMap<String, String>,
+    locals: FastMap<String, String>,
+    edges: Vec<EdgeRecord>,
+    diagnostics: Vec<Diagnostic>,
+    export_alls: Vec<String>,
+}
+
+/// Per-file symbol construction with the file's own key index.
+struct SymbolBuilder<'a> {
+    summary: &'a FileSummary,
+    generated: bool,
+    public: bool,
+    symbols: Vec<SymbolRecord>,
+    index: FastMap<String, usize>,
+}
+
+impl<'a> SymbolBuilder<'a> {
+    fn new(
+        summary: &'a FileSummary,
+        generated: &FastMap<String, bool>,
+        public: &FastSet<String>,
+    ) -> Self {
+        Self {
+            summary,
+            generated: generated.get(&summary.path).copied().unwrap_or(false),
+            public: public.contains(&summary.path),
+            symbols: Vec::new(),
+            index: fast_map(),
+        }
+    }
+
     fn add_symbol(
         &mut self,
-        summary: &FileSummary,
         name: &str,
         kind: &str,
         span: Span,
         exported: bool,
         type_only: bool,
     ) -> String {
-        let key = if name == "default" {
-            symbol_key(&summary.path, "default")
-        } else {
-            symbol_key(&summary.path, name)
-        };
-        if let Some(index) = self.symbol_index.get(&key) {
+        let key = symbol_key(&self.summary.path, name);
+        if let Some(index) = self.index.get(&key) {
             let record = &mut self.symbols[*index];
             record.exported |= exported;
             record.type_only &= type_only;
             return key;
         }
-        let generated = self
-            .file_generated
-            .get(&summary.path)
-            .copied()
-            .unwrap_or(false);
-        let public_api = self.file_public.contains(&summary.path) && exported;
         let record = SymbolRecord {
             key: key.clone(),
             name: name.to_string(),
             kind: kind.to_string(),
-            file: summary.path.clone(),
+            file: self.summary.path.clone(),
             span,
             declarator_span: None,
             exported,
             entry: false,
-            public_api,
-            generated,
+            public_api: self.public && exported,
+            generated: self.generated,
             type_only,
             lines: 1,
         };
-        self.symbol_index.insert(key.clone(), self.symbols.len());
+        self.index.insert(key.clone(), self.symbols.len());
         self.symbols.push(record);
         key
     }
@@ -1838,13 +1906,11 @@ impl<'a> Builder<'a> {
     /// Add a declaration symbol and attach its exact variable-declarator span.
     fn add_declaration_symbol(
         &mut self,
-        summary: &FileSummary,
         name: &str,
         kind: &str,
         declaration: &DeclarationRecord,
     ) -> String {
         let key = self.add_symbol(
-            summary,
             name,
             kind,
             declaration.span,
@@ -1856,156 +1922,145 @@ impl<'a> Builder<'a> {
             .iter()
             .find(|declarator| declarator.names.iter().any(|candidate| candidate == name))
             .map(|declarator| declarator.span);
-        if let (Some(span), Some(index)) = (declarator_span, self.symbol_index.get(&key)) {
+        if let (Some(span), Some(index)) = (declarator_span, self.index.get(&key)) {
             self.symbols[*index].declarator_span = Some(span);
         }
         key
     }
 
-    pub(super) fn build_symbols(&mut self) {
-        let summaries = self.summaries.clone();
-        for summary in summaries.iter() {
-            if summary.parse_status != ParseStatus::Ok {
-                // Framework files with their own compilers (Svelte, Astro, Vue)
-                // are still entries. They have no parsed symbols, so only the
-                // module key exists; `detect_entries` marks it live.
-                if super::entries::framework_module(&summary.path).is_some() {
-                    self.add_symbol(
-                        summary,
-                        "__module__",
-                        "module",
-                        Span::default(),
-                        false,
-                        false,
-                    );
-                    self.exports.insert(summary.path.clone(), BTreeMap::new());
-                    self.locals.insert(summary.path.clone(), BTreeMap::new());
-                }
-                continue;
-            }
-            let module_key = module_symbol_key(&summary.path);
-            self.add_symbol(
-                summary,
-                "__module__",
-                "module",
-                Span::default(),
-                false,
-                false,
-            );
-            let _ = module_key;
-            let mut local_map = BTreeMap::new();
-            let mut export_map = BTreeMap::new();
-            for declaration in &summary.declarations {
-                let kind = declaration_kind(declaration.kind);
-                if declaration.default {
-                    let key = self.add_symbol(
-                        summary,
-                        "default",
-                        "default",
-                        declaration.span,
-                        true,
-                        declaration.type_only,
-                    );
-                    local_map.insert(declaration.name.clone(), key.clone());
-                    for name in &declaration.names {
-                        local_map.insert(name.clone(), key.clone());
-                    }
-                    export_map.insert("default".to_string(), key);
-                } else {
-                    let mut first: Option<String> = None;
-                    for name in &declaration.names {
-                        let key = self.add_declaration_symbol(summary, name, kind, declaration);
-                        local_map.insert(name.clone(), key.clone());
-                        if declaration.exported {
-                            export_map.insert(name.clone(), key.clone());
-                        }
-                        if first.is_none() {
-                            first = Some(key);
-                        }
-                    }
-                    if let Some(first) = first {
-                        local_map.insert(declaration.name.clone(), first);
-                    }
-                }
-            }
-            for local_export in &summary.local_exports {
-                if export_map.contains_key(&local_export.exported) {
-                    self.diagnostics.push(duplicate_export(
-                        &summary.path,
-                        &local_export.exported,
-                        local_export.span,
-                    ));
-                }
-                let key = self.add_alias_symbol(
-                    summary,
-                    &local_export.exported,
-                    local_export.span,
-                    local_export.type_only,
-                );
-                export_map.insert(local_export.exported.clone(), key.clone());
-                if let Some(local) = local_map.get(&local_export.local).cloned() {
-                    self.edges.push(edge(
-                        &key,
-                        &local,
-                        "re-export",
-                        "certain",
-                        &summary.path,
-                        local_export.span,
-                    ));
-                }
-            }
-            for re_export in &summary.re_exports {
-                if export_map.contains_key(&re_export.exported) {
-                    self.diagnostics.push(duplicate_export(
-                        &summary.path,
-                        &re_export.exported,
-                        re_export.span,
-                    ));
-                }
-                let key = self.add_alias_symbol(
-                    summary,
-                    &re_export.exported,
-                    re_export.span,
-                    re_export.type_only,
-                );
-                export_map.insert(re_export.exported.clone(), key);
-            }
-            for export_all in &summary.export_alls {
-                if let Some(exported) = &export_all.exported {
-                    if export_map.contains_key(exported) {
-                        self.diagnostics.push(duplicate_export(
-                            &summary.path,
-                            exported,
-                            export_all.span,
-                        ));
-                    }
-                    let key = self.add_alias_symbol(
-                        summary,
-                        exported,
-                        export_all.span,
-                        export_all.type_only,
-                    );
-                    export_map.insert(exported.clone(), key);
-                }
-                self.export_alls
-                    .entry(summary.path.clone())
-                    .or_default()
-                    .push(export_all.source.clone());
-            }
-            self.exports.insert(summary.path.clone(), export_map);
-            self.locals.insert(summary.path.clone(), local_map);
-        }
+    fn add_alias_symbol(&mut self, name: &str, span: Span, type_only: bool) -> String {
+        self.add_symbol(name, "re-export", span, true, type_only)
     }
 
-    fn add_alias_symbol(
-        &mut self,
-        summary: &FileSummary,
-        name: &str,
-        span: Span,
-        type_only: bool,
-    ) -> String {
-        self.add_symbol(summary, name, "re-export", span, true, type_only)
+    fn finish(
+        self,
+        exports: FastMap<String, String>,
+        locals: FastMap<String, String>,
+        edges: Vec<EdgeRecord>,
+        diagnostics: Vec<Diagnostic>,
+        export_alls: Vec<String>,
+    ) -> FileSymbols {
+        FileSymbols {
+            symbols: self.symbols,
+            index: self.index,
+            exports,
+            locals,
+            edges,
+            diagnostics,
+            export_alls,
+        }
     }
+}
+
+fn build_file_symbols(
+    summary: &FileSummary,
+    generated: &FastMap<String, bool>,
+    public: &FastSet<String>,
+) -> Option<FileSymbols> {
+    if summary.parse_status != ParseStatus::Ok {
+        // Framework files with their own compilers (Svelte, Astro, Vue) are
+        // still entries. They have no parsed symbols, so only the module key
+        // exists; `detect_entries` marks it live.
+        if super::entries::framework_module(&summary.path).is_some() {
+            let mut builder = SymbolBuilder::new(summary, generated, public);
+            builder.add_symbol("__module__", "module", Span::default(), false, false);
+            return Some(builder.finish(
+                fast_map(),
+                fast_map(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ));
+        }
+        return None;
+    }
+    let mut builder = SymbolBuilder::new(summary, generated, public);
+    builder.add_symbol("__module__", "module", Span::default(), false, false);
+    let mut local_map = fast_map();
+    let mut export_map = fast_map();
+    for declaration in &summary.declarations {
+        let kind = declaration_kind(declaration.kind);
+        if declaration.default {
+            let key = builder.add_symbol(
+                "default",
+                "default",
+                declaration.span,
+                true,
+                declaration.type_only,
+            );
+            local_map.insert(declaration.name.clone(), key.clone());
+            for name in &declaration.names {
+                local_map.insert(name.clone(), key.clone());
+            }
+            export_map.insert("default".to_string(), key);
+        } else {
+            let mut first: Option<String> = None;
+            for name in &declaration.names {
+                let key = builder.add_declaration_symbol(name, kind, declaration);
+                local_map.insert(name.clone(), key.clone());
+                if declaration.exported {
+                    export_map.insert(name.clone(), key.clone());
+                }
+                if first.is_none() {
+                    first = Some(key);
+                }
+            }
+            if let Some(first) = first {
+                local_map.insert(declaration.name.clone(), first);
+            }
+        }
+    }
+    let mut diagnostics = Vec::new();
+    let mut edges = Vec::new();
+    for local_export in &summary.local_exports {
+        if export_map.contains_key(&local_export.exported) {
+            diagnostics.push(duplicate_export(
+                &summary.path,
+                &local_export.exported,
+                local_export.span,
+            ));
+        }
+        let key = builder.add_alias_symbol(
+            &local_export.exported,
+            local_export.span,
+            local_export.type_only,
+        );
+        export_map.insert(local_export.exported.clone(), key.clone());
+        if let Some(local) = local_map.get(&local_export.local).cloned() {
+            edges.push(edge(
+                &key,
+                &local,
+                "re-export",
+                "certain",
+                &summary.path,
+                local_export.span,
+            ));
+        }
+    }
+    for re_export in &summary.re_exports {
+        if export_map.contains_key(&re_export.exported) {
+            diagnostics.push(duplicate_export(
+                &summary.path,
+                &re_export.exported,
+                re_export.span,
+            ));
+        }
+        let key =
+            builder.add_alias_symbol(&re_export.exported, re_export.span, re_export.type_only);
+        export_map.insert(re_export.exported.clone(), key);
+    }
+    let mut export_alls = Vec::new();
+    for export_all in &summary.export_alls {
+        if let Some(exported) = &export_all.exported {
+            if export_map.contains_key(exported) {
+                diagnostics.push(duplicate_export(&summary.path, exported, export_all.span));
+            }
+            let key = builder.add_alias_symbol(exported, export_all.span, export_all.type_only);
+            export_map.insert(exported.clone(), key);
+        }
+        export_alls.push(export_all.source.clone());
+    }
+    Some(builder.finish(export_map, local_map, edges, diagnostics, export_alls))
 }
 
 /// Report a named export that is bound twice in one module.
