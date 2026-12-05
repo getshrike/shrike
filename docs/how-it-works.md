@@ -461,6 +461,15 @@ snapshot schema version, and payload length, so `shrike cache verify` can
 detect truncation without a postcard decoder. Corrupt, truncated, or
 version-mismatched files are misses and are rebuilt from source.
 
+Warm responses also reuse serialized result bodies. `analyze` stores its full
+result at `<key>.result.json` and `scan` stores the lean projection at
+`<key>.lean.json`, each behind a BLAKE3 payload check. A warm command serves
+those bytes verbatim, so it skips snapshot decoding and result serialization
+entirely. `delta` keeps a report sidecar keyed by the tool version, both
+snapshot keys, the refs and commits, and the dirty flag; an unchanged
+comparison is one file read. The sidecars are cache, not truth: a corrupt or
+stale body is a miss and the engine rebuilds the response from the snapshot.
+
 Whole-snapshot misses are backed by a packed per-file summary cache at
 `.shrike/cache/v<ANALYSIS_VERSION>/summaries.pack`. A summary key covers the
 analysis version, the summary wire layout, the source profile (extension), and
