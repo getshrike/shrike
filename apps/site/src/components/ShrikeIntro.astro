@@ -1,0 +1,62 @@
+---
+import IntroOrb from "./IntroOrb.astro";
+
+const overview = [
+  {
+    shape: "square" as const,
+    title: "Find the dead code",
+    body: "Shrike starts at your entry points. Anything no path reaches is dead.",
+  },
+  {
+    shape: "circle" as const,
+    title: "Remove it in batches",
+    body: "It deletes the dead code and the helpers only it used, a few symbols at a time.",
+  },
+  {
+    shape: "triangle" as const,
+    title: "Check, then keep or undo",
+    body: "It runs your checks after each batch. If a batch fails, Shrike reverts it.",
+  },
+];
+---
+
+<div class="pt-20 pb-16 sm:pt-24 lg:pt-28 lg:pb-20">
+  <div class="mb-10 max-w-[620px]" data-feature-reveal>
+    <h2
+      class="font-sans text-[26px] leading-[1.375] tracking-[-0.03em] text-[#F5F5F5] sm:text-[28px] lg:text-[30px]"
+    >
+      What is Shrike
+    </h2>
+    <p
+      class="font-sans text-[26px] leading-[1.375] tracking-[-0.03em] text-[#858585] sm:text-[28px] lg:text-[30px]"
+    >
+      It finds code nothing reaches, deletes it in small batches, and checks
+      your build.
+    </p>
+  </div>
+  <div class="grid gap-10 sm:grid-cols-2 lg:grid-cols-3 lg:gap-8">
+    {
+      overview.map((item, index) => (
+        <article
+          class="flex min-w-0 flex-col gap-6"
+          data-feature-reveal
+          style={`--reveal-delay: ${index * 80}ms`}
+        >
+          <div class="flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg border border-white/10 bg-[#111111]">
+            <div class="w-[58%]">
+              <IntroOrb shape={item.shape} seed={index} />
+            </div>
+          </div>
+          <div class="flex flex-col gap-1">
+            <h3 class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#F5F5F5]">
+              {item.title}
+            </h3>
+            <p class="font-sans text-[16px] leading-[1.5] text-[#858585]">
+              {item.body}
+            </p>
+          </div>
+        </article>
+      ))
+    }
+  </div>
+</div>
