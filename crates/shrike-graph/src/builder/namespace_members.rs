@@ -15,13 +15,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use shrike_core::Diagnostic;
 use shrike_core::Span;
 use shrike_core::symbol_key;
+use shrike_core::{Diagnostic, FastSet};
 use shrike_syntax::{DynamicSpecifier, FileSummary, NamespaceMemberUseRecord, ParseStatus};
 
 use super::Builder;
-use super::support::resolve_alias;
+use super::support::{AliasMap, NamespaceAliasMap, resolve_alias};
 
 #[derive(Default)]
 struct NamespaceUsage {
@@ -45,9 +45,9 @@ impl Builder<'_> {
     /// its members are not reported separately.
     pub(super) fn detect_unused_namespace_members(
         &mut self,
-        live: &BTreeSet<String>,
-        aliases: &BTreeMap<String, String>,
-        export_all_aliases: &BTreeMap<String, Vec<String>>,
+        live: &FastSet<String>,
+        aliases: &AliasMap,
+        export_all_aliases: &NamespaceAliasMap,
     ) {
         let summaries = self.summaries.clone();
         let namespaces = self.namespace_records_by_key();
@@ -207,8 +207,8 @@ impl Builder<'_> {
         summary: &FileSummary,
         use_: &NamespaceMemberUseRecord,
         namespaces: &BTreeMap<String, NamespaceData>,
-        aliases: &BTreeMap<String, String>,
-        export_all_aliases: &BTreeMap<String, Vec<String>>,
+        aliases: &AliasMap,
+        export_all_aliases: &NamespaceAliasMap,
         usage: &mut BTreeMap<String, NamespaceUsage>,
     ) {
         if let Some(source) = inline_import_source(&use_.object) {
@@ -249,7 +249,7 @@ impl Builder<'_> {
         file: &str,
         path: &str,
         namespaces: &BTreeMap<String, NamespaceData>,
-        aliases: &BTreeMap<String, String>,
+        aliases: &AliasMap,
         usage: &mut BTreeMap<String, NamespaceUsage>,
     ) {
         if path == "*" {
@@ -260,7 +260,7 @@ impl Builder<'_> {
         let Some(first) = segments.next() else {
             return;
         };
-        let Some(key) = self.resolve_export(file, first, &mut BTreeSet::new()) else {
+        let Some(key) = self.resolve_export(file, first) else {
             return;
         };
         let key = resolve_alias(aliases, &key);
@@ -279,7 +279,7 @@ impl Builder<'_> {
         &self,
         summary: &FileSummary,
         namespaces: &BTreeMap<String, NamespaceData>,
-        aliases: &BTreeMap<String, String>,
+        aliases: &AliasMap,
         usage: &mut BTreeMap<String, NamespaceUsage>,
     ) {
         for dynamic in &summary.dynamic {
@@ -292,8 +292,7 @@ impl Builder<'_> {
             match &dynamic.imported {
                 Some(names) => {
                     for name in names {
-                        if let Some(key) = self.resolve_export(&target, name, &mut BTreeSet::new())
-                        {
+                        if let Some(key) = self.resolve_export(&target, name) {
                             let key = resolve_alias(aliases, &key);
                             if namespaces.contains_key(key.as_ref()) {
                                 usage.entry(key.into_owned()).or_default().all = true;
@@ -323,7 +322,7 @@ impl Builder<'_> {
     /// member removal is never a review finding there.
     fn public_namespace_keys(
         &self,
-        aliases: &BTreeMap<String, String>,
+        aliases: &AliasMap,
         namespaces: &BTreeMap<String, NamespaceData>,
     ) -> BTreeSet<String> {
         let mut keys = BTreeSet::new();
@@ -333,9 +332,7 @@ impl Builder<'_> {
             }
             if let Some(exports) = self.exports.get(&summary.path) {
                 for name in exports.keys() {
-                    if let Some(key) =
-                        self.resolve_export(&summary.path, name, &mut BTreeSet::new())
-                    {
+                    if let Some(key) = self.resolve_export(&summary.path, name) {
                         let key = resolve_alias(aliases, &key);
                         if namespaces.contains_key(key.as_ref()) {
                             keys.insert(key.into_owned());
