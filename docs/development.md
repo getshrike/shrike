@@ -85,6 +85,10 @@ printf '%s\n' '{"protocolVersion":"1.0","id":"a","command":"analyze","payload":{
   | target/debug/shrike-engine
 ```
 
+For repeated queries, `target/debug/shrike-engine daemon --socket <path>`
+serves the same protocol on a Unix domain socket (Unix only). The socket is
+created with mode `0600`, and each connection gets its own thread.
+
 ## Working with caches and generated files
 
 - `.shrike/cache/` holds analysis snapshots and content-addressed per-file
