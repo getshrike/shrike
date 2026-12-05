@@ -1,0 +1,153 @@
+---
+import { getCollection, render } from "astro:content";
+import AnnouncementBar from "../../components/AnnouncementBar.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import SiteHeader from "../../components/SiteHeader.astro";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+
+export async function getStaticPaths() {
+  const posts = await getCollection("blog");
+  return posts.map((post) => ({
+    params: { slug: post.id },
+    props: { post },
+  }));
+}
+
+const { post } = Astro.props;
+const { Content } = await render(post);
+const dateLabel = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "long",
+  timeZone: "UTC",
+}).format(post.data.pubDate);
+---
+
+<BaseLayout
+  title={`${post.data.title} | Shrike`}
+  description={post.data.description}
+  article={{
+    headline: post.data.title,
+    publishedAt: post.data.pubDate,
+    author: post.data.author,
+  }}
+>
+  <AnnouncementBar />
+  <SiteHeader />
+  <main id="main">
+    <div class="mx-auto w-full max-w-[1400px] px-6 pt-12 pb-24 sm:px-8 sm:pt-16 sm:pb-32 lg:px-12 lg:pt-20">
+      <article class="mx-auto max-w-[768px]">
+        <div class="mb-8 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] text-[#787C85] sm:mb-10 sm:text-[13px]">
+          <a class="blog-back-link" href="/blog">Blog</a>
+          <span aria-hidden="true">/</span>
+          <time datetime={post.data.pubDate.toISOString()}>{dateLabel}</time>
+          <span aria-hidden="true">/</span>
+          <span>By {post.data.author}</span>
+        </div>
+        <h1 class="font-sans text-[2.25rem] leading-[1.1] font-normal tracking-[-0.04em] text-[#252525] sm:text-[2.75rem] md:text-[3.25rem] lg:text-[3.5rem]">
+          {post.data.title}
+        </h1>
+        <p class="mt-5 max-w-[680px] text-[16px] leading-[1.6] text-[#55585f] sm:text-[18px]">
+          {post.data.description}
+        </p>
+
+        <div class="blog-prose mt-10 sm:mt-12">
+          <Content />
+        </div>
+
+        <p class="blog-return mt-12 border-t border-[#d0d0d0] pt-6 sm:mt-16">
+          <a class="blog-back-link" href="/blog">All posts</a>
+        </p>
+      </article>
+    </div>
+  </main>
+  <SiteFooter />
+</BaseLayout>
+
+<style>
+  .blog-prose {
+    color: #252525;
+  }
+
+  .blog-prose :global(h2) {
+    margin: 3rem 0 0;
+    padding-top: 1.5rem;
+    border-top: 1px solid #d0d0d0;
+    font-size: 1.5rem;
+    font-weight: 400;
+    line-height: 1.3;
+    letter-spacing: -0.03em;
+  }
+
+  .blog-prose :global(h3) {
+    margin: 2rem 0 0;
+    font-size: 18px;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  .blog-prose :global(p),
+  .blog-prose :global(li) {
+    font-size: 15px;
+    line-height: 1.75;
+  }
+
+  .blog-prose :global(p) {
+    margin: 1.15rem 0 0;
+  }
+
+  .blog-prose :global(ul),
+  .blog-prose :global(ol) {
+    margin: 1rem 0 0;
+    padding-left: 1.35rem;
+  }
+
+  .blog-prose :global(ul) {
+    list-style: disc;
+  }
+
+  .blog-prose :global(ol) {
+    list-style: decimal;
+  }
+
+  .blog-prose :global(li) {
+    margin-top: 0.5rem;
+    padding-left: 0.25rem;
+  }
+
+  .blog-prose :global(a),
+  .blog-back-link {
+    border-bottom: 1px solid currentColor;
+    color: #252525;
+    transition: color 200ms ease-out;
+  }
+
+  .blog-prose :global(a:hover),
+  .blog-back-link:hover {
+    color: #787c85;
+  }
+
+  .blog-prose :global(a:focus-visible),
+  .blog-back-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+  }
+
+  .blog-prose :global(code) {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+  }
+
+  .blog-return {
+    font-size: 14px;
+  }
+
+  @media (min-width: 640px) {
+    .blog-prose :global(h2) {
+      font-size: 1.75rem;
+    }
+
+    .blog-prose :global(p),
+    .blog-prose :global(li) {
+      font-size: 17px;
+    }
+  }
+</style>
