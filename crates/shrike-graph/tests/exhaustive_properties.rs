@@ -6,7 +6,7 @@
 //! that bounded domain; the randomized test in `reachability_properties.rs`
 //! covers larger, sparser trees outside it.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::Path;
 
@@ -92,7 +92,7 @@ fn analyze(bits: u16) -> GraphSnapshot {
     analyze_paths(root, &config, &paths)
 }
 
-fn expected_reachable(bits: u16) -> BTreeSet<&'static str> {
+fn expected_distances(bits: u16) -> BTreeMap<&'static str, usize> {
     // Nodes: 0=page, 1=a, 2=b, 3=c.
     let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); 4];
     for target in 0..MODULES.len() {
@@ -119,18 +119,20 @@ fn expected_reachable(bits: u16) -> BTreeSet<&'static str> {
             }
         }
     }
-    let mut seen = BTreeSet::new();
-    let mut queue = VecDeque::from([0usize]);
-    seen.insert(0usize);
-    while let Some(node) = queue.pop_front() {
+    let mut distance = BTreeMap::new();
+    let mut queue = VecDeque::from([(0usize, 0usize)]);
+    distance.insert(0usize, 0usize);
+    while let Some((node, steps)) = queue.pop_front() {
         for &next in &adjacency[node] {
-            if seen.insert(next) {
-                queue.push_back(next);
+            if !distance.contains_key(&next) {
+                distance.insert(next, steps + 1);
+                queue.push_back((next, steps + 1));
             }
         }
     }
-    seen.into_iter()
-        .filter_map(|node| node.checked_sub(1).map(|index| MODULES[index]))
+    distance
+        .into_iter()
+        .filter_map(|(node, steps)| node.checked_sub(1).map(|index| (MODULES[index], steps)))
         .collect()
 }
 
@@ -170,14 +172,24 @@ fn assert_witnesses(snapshot: &GraphSnapshot) {
 fn all_four_node_import_graphs_preserve_reachability() {
     for bits in 0..(1 << 9) {
         let snapshot = analyze(bits);
-        let reachable = expected_reachable(bits);
+        let distances = expected_distances(bits);
         for module in MODULES {
             let key = format!("lib/{module}.ts#{module}");
-            if reachable.contains(module) {
+            if let Some(distance) = distances.get(module) {
                 assert!(
                     snapshot.is_live(&key),
                     "bits {bits:#011b}: {key} should be live, live={:?}",
                     snapshot.live
+                );
+                let witness = snapshot
+                    .witnesses
+                    .iter()
+                    .find(|witness| witness.symbol == key)
+                    .unwrap_or_else(|| panic!("bits {bits:#011b}: {key} has no witness"));
+                assert_eq!(
+                    witness.path.len(),
+                    distance + 1,
+                    "bits {bits:#011b}: {key} witness is not shortest: {witness:?}"
                 );
             } else {
                 assert!(
