@@ -8,7 +8,7 @@ export const initFeaturesMenu = () => {
   if (!trigger || !panel) return;
 
   const items = Array.from(
-    panel.querySelectorAll<HTMLButtonElement>("[data-features-item]"),
+    panel.querySelectorAll<HTMLAnchorElement>("[data-features-item]"),
   );
   const previews = Array.from(
     panel.querySelectorAll<HTMLElement>("[data-features-preview]"),
@@ -132,7 +132,7 @@ export const initFeaturesMenu = () => {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
 
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const current = items.indexOf(document.activeElement as HTMLAnchorElement);
     let next = current;
 
     if (event.key === "Home") {

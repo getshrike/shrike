@@ -4,22 +4,25 @@ import type { SiteFeature } from "../features";
 
 interface Props {
   feature: SiteFeature;
-  index: number;
+  index?: number;
+  layout?: "menu" | "page";
 }
 
-const { feature, index } = Astro.props;
-const active = index === 0;
+const { feature, index = 0, layout = "menu" } = Astro.props;
+const page = layout === "page";
+const active = page || index === 0;
+const frameVariant = page ? "preview" : "menu";
 ---
 
 <div
-  class="features-preview-pane"
-  data-features-preview={index}
+  class={page ? "feature-page-sample" : "features-preview-pane"}
+  data-features-preview={page ? undefined : index}
   data-active={active ? "true" : "false"}
 >
   {
     feature.preview === "delta" && (
       <TerminalFrame
-        variant="menu"
+        variant={frameVariant}
         label="Sample output"
         command="npx getshrike delta --base origin/main"
       >
@@ -50,7 +53,7 @@ const active = index === 0;
   {
     feature.preview === "scan" && (
       <TerminalFrame
-        variant="menu"
+        variant={frameVariant}
         label="Sample output"
         command="npx getshrike scan"
       >
@@ -74,7 +77,7 @@ const active = index === 0;
   {
     feature.preview === "clean" && (
       <TerminalFrame
-        variant="menu"
+        variant={frameVariant}
         label="Sample output"
         command="npx getshrike clean --base origin/main"
       >
@@ -105,7 +108,7 @@ const active = index === 0;
   {
     feature.preview === "receipt" && (
       <TerminalFrame
-        variant="menu"
+        variant={frameVariant}
         label="Sample output"
         command="npx getshrike receipt rcpt_9f2c"
       >
@@ -134,42 +137,43 @@ const active = index === 0;
 
   {
     feature.preview === "ci" && (
-      <div class="features-preview-canvas">
-        <div class="features-ci">
-          <div class="features-ci-head">
-            <span class="features-ci-name">
-              Shrike <span class="features-ci-slash">/</span> delta
-            </span>
-            <span class="features-ci-status">
-              <span aria-hidden="true">✕</span> fail
-            </span>
-          </div>
-          <div class="features-ci-count">
-            <strong>12</strong>
-            <span>newly dead</span>
-          </div>
-          <div class="features-ci-row">
-            <span>Dead weight</span>
-            <span>4.8% <em>+0.6</em></span>
-          </div>
-          <div class="features-ci-row">
-            <span>Gate</span>
-            <span>newly-dead</span>
-          </div>
-          <div class="features-ci-row">
-            <span>Mode</span>
-            <span>delta</span>
-          </div>
-          <div class="features-ci-foot">Annotated on the pull request</div>
+      <TerminalFrame
+        variant={frameVariant}
+        label="Sample output"
+        command="npx getshrike ci install --gate"
+      >
+        <div class="terminal-gap"></div>
+        <div class="terminal-line terminal-dim">
+          created .github/workflows/shrike.yml
         </div>
-      </div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line">
+          <span class="terminal-dim">mode</span>    delta
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">fail-on</span> newly-dead
+        </div>
+        <div class="terminal-line">
+          <span class="terminal-dim">base</span>    origin/main
+        </div>
+        <div class="terminal-gap"></div>
+        <div class="terminal-line">
+          Shrike delta: 12 newly dead symbols in 3 files
+        </div>
+        <div class="terminal-line terminal-bright">
+          Gate: 12 newly dead · blocking
+        </div>
+        <div class="terminal-line terminal-dim">
+          Annotated on the pull request
+        </div>
+      </TerminalFrame>
     )
   }
 
   {
     feature.preview === "agents" && (
       <TerminalFrame
-        variant="menu"
+        variant={frameVariant}
         label="Sample output"
         command="npx getshrike session brief --base main"
       >
@@ -209,101 +213,10 @@ const active = index === 0;
     opacity: 1;
   }
 
-  .features-preview-canvas {
-    display: flex;
+  .feature-page-sample {
+    position: relative;
     height: 100%;
     width: 100%;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-  }
-
-  .features-ci {
-    width: 100%;
-    max-width: 300px;
-    border: 1px solid var(--header-menu-card-border, #dedbd2);
-    border-radius: 0;
-    background: var(--header-menu-card, #fcfcfc);
-    padding: 16px;
-    box-shadow: 0 18px 36px -28px rgba(20, 20, 18, 0.5);
-  }
-
-  .features-ci-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .features-ci-name {
-    font-family: var(--font-sans);
-    font-size: 12px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
-    color: var(--header-menu-card-fg, #252525);
-  }
-
-  .features-ci-slash {
-    color: var(--header-menu-card-muted, #787c85);
-  }
-
-  .features-ci-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-family: var(--font-mono);
-    font-size: 9.5px;
-    color: var(--header-menu-card-fg, #252525);
-  }
-
-  .features-ci-count {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    padding: 14px 0 12px;
-  }
-
-  .features-ci-count strong {
-    font-family: var(--font-sans);
-    font-size: 34px;
-    font-weight: 400;
-    line-height: 1;
-    letter-spacing: -0.04em;
-    color: var(--header-menu-card-fg, #252525);
-  }
-
-  .features-ci-count span {
-    font-family: var(--font-sans);
-    font-size: 11px;
-    color: var(--header-menu-card-muted, #787c85);
-  }
-
-  .features-ci-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    border-top: 1px solid var(--header-menu-card-border, #dedbd2);
-    padding: 6px 0;
-    font-family: var(--font-mono);
-    font-size: 9.5px;
-    color: var(--header-menu-card-fg, #252525);
-  }
-
-  .features-ci-row span:first-child {
-    color: var(--header-menu-card-muted, #787c85);
-  }
-
-  .features-ci-row em {
-    font-style: normal;
-    color: var(--header-menu-card-muted, #787c85);
-  }
-
-  .features-ci-foot {
-    padding-top: 10px;
-    font-family: var(--font-sans);
-    font-size: 9.5px;
-    color: var(--header-menu-card-muted, #787c85);
   }
 
   @media (prefers-reduced-motion: reduce) {
