@@ -543,16 +543,70 @@ fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyz
         .cache_dir
         .as_ref()
         .map_or_else(|| default_cache_dir(root), PathBuf::from);
+    // Hash the tree before hydrating summaries so a warm commit analysis can
+    // answer from the whole-snapshot cache without decoding every file.
+    let entries: Vec<(String, String)> = files
+        .par_iter()
+        .filter_map(|path| {
+            let source = git.tree.read_text(path)?;
+            Some((path.clone(), hash_bytes(source.as_bytes())))
+        })
+        .collect();
+    let cache_key = snapshot_cache_key(
+        &payload.config,
+        &resolver.resolver_hash,
+        entries
+            .iter()
+            .map(|(path, hash)| (path.as_str(), hash.as_str())),
+    );
+    let cache_path = cache_dir
+        .join("snapshots")
+        .join(format!("{}.bin", cache_key.trim_start_matches("blake3:")));
+    if crate::snapshot::cache_path_is_intact(&cache_path)
+        && let Ok(bytes) = fs::read(&cache_path)
+        && let Some(snapshot) = crate::snapshot::decode(&bytes)
+        && snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION
+    {
+        let cache_read = started.elapsed();
+        let mut analyzed = Analyzed::new(
+            snapshot,
+            CacheStats {
+                snapshot_hit: true,
+                ..CacheStats::default()
+            },
+            Vec::new(),
+        );
+        analyzed.cache_path = Some(cache_path);
+        analyzed.snapshot_key = Some(cache_key);
+        if timing {
+            eprintln!(
+                "shrike timing: git_tree={}ms discover={}ms cache_read={}ms cache_parse={}ms cache=hit-git-tree snapshot_hit=true summary_hits=0 summary_misses=0 commit={} tree={} files={} total={}ms",
+                discovered_at.as_millis(),
+                (classified_at - discovered_at).as_millis(),
+                (cache_read - classified_at).as_millis(),
+                started.elapsed().as_millis() - cache_read.as_millis(),
+                git.commit,
+                git.tree_oid,
+                files.len(),
+                started.elapsed().as_millis()
+            );
+        }
+        return Ok(analyzed);
+    }
+    let hashes: BTreeMap<&str, &str> = entries
+        .iter()
+        .map(|(path, hash)| (path.as_str(), hash.as_str()))
+        .collect();
     let summary_cache = SummaryCache::new(&cache_dir);
     let mut hydrated: Vec<(FileSummary, bool, String)> = files
         .par_iter()
         .filter_map(|path| {
-            let source = git.tree.read_text(path)?;
-            let hash = hash_bytes(source.as_bytes());
-            if let Some(summary) = summary_cache.load(path, &hash) {
-                return Some((summary, true, hash));
+            let hash = hashes.get(path.as_str())?;
+            if let Some(summary) = summary_cache.load(path, hash) {
+                return Some((summary, true, (*hash).to_string()));
             }
-            Some((parse_source(path, source), false, hash))
+            let source = git.tree.read_text(path)?;
+            Some((parse_source(path, source), false, (*hash).to_string()))
         })
         .collect();
     let hydrated_at = started.elapsed();
@@ -568,16 +622,6 @@ fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyz
         summary_cache.flush();
     }
     let stored = started.elapsed();
-    let cache_key = snapshot_cache_key(
-        &payload.config,
-        &resolver.resolver_hash,
-        hydrated
-            .iter()
-            .map(|(summary, _, hash)| (summary.path.as_str(), hash.as_str())),
-    );
-    let cache_path = cache_dir
-        .join("snapshots")
-        .join(format!("{}.bin", cache_key.trim_start_matches("blake3:")));
     let summaries: Vec<FileSummary> = hydrated
         .into_iter()
         .map(|(summary, _, _)| summary)
@@ -923,6 +967,46 @@ mod tests {
         assert!(again.snapshot_json().contains("src/b.ts"));
         assert!(!again.snapshot_json().contains("src/untracked.ts"));
         assert!(!again.snapshot_json().contains("edited"));
+    }
+
+    #[test]
+    fn commit_analysis_hits_the_whole_snapshot_cache() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        let files = fixture(&[
+            ("package.json", r#"{"name":"cached-commit"}"#),
+            ("src/a.ts", "export const a = 1;\n"),
+            (
+                "src/b.ts",
+                "import { a } from \"./a\";\nexport const b = a + 1;\n",
+            ),
+        ]);
+        for (path, bytes) in &files {
+            write(
+                &root,
+                path,
+                std::str::from_utf8(bytes).expect("utf-8 fixture"),
+            );
+        }
+        let odb = init_git(&root);
+        let tree = write_git_tree(&odb, &files);
+        let commit = write_git_commit(&odb, tree, None, "base");
+        let payload = commit_payload(&root, &cache, &commit.to_string());
+
+        let cold = analyze_payload(&payload).expect("cold commit analysis");
+        assert!(!cold.stats.snapshot_hit);
+        assert!(cold.snapshot_key.is_some());
+
+        let warm = analyze_payload(&payload).expect("warm commit analysis");
+        assert!(
+            warm.stats.snapshot_hit,
+            "a repeated commit analysis rebuilt the graph"
+        );
+        assert_eq!(warm.stats.summary_hits, 0);
+        assert_eq!(warm.stats.summary_misses, 0);
+        assert_eq!(warm.snapshot_key, cold.snapshot_key);
+        assert_eq!(warm.snapshot_json(), cold.snapshot_json());
     }
 
     #[test]
