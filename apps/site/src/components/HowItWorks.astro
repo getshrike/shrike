@@ -81,7 +81,7 @@ const faqSchema = {
         <p
           class="sticky top-[96px] font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#787C85]"
         >
-          Dead code
+          Under the hood
         </p>
       </div>
 
@@ -91,31 +91,29 @@ const faqSchema = {
         <p
           class="font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#787C85] lg:hidden"
         >
-          Dead code
+          Under the hood
         </p>
 
         <h2
           id="dead-code-heading"
-          class="mt-4 max-w-[760px] text-[28px] leading-[1.15] tracking-[-0.03em] text-[#252525] sm:text-[34px] lg:text-[40px]"
+          class="mt-4 max-w-[760px] text-[28px] leading-[1.15] tracking-[-0.03em] text-[#252525] sm:text-[34px] lg:mt-0 lg:text-[40px]"
         >
-          How to delete dead code safely
+          How it works
         </h2>
+        <p class="mt-4 font-sans text-[20px] leading-[1.375] tracking-[-0.02em] text-[#787C85]">
+          What the graph sees, and how a batch gets verified.
+        </p>
 
         <div
           class="mt-6 max-w-[680px] space-y-4 text-[16px] leading-[1.65] text-[#52525B] sm:text-[17px]"
         >
           <p>
-            AI agents and fast pull requests add code much faster than anyone
-            removes it. A deleted caller leaves its helper behind. A replaced
-            data path leaves the old hook behind. A removed route leaves its
-            components behind. Tests and lint stay green because the leftover
-            code is unreachable, not wrong, and the next change builds on top
-            of it.
+            Shrike reads your project, works out which code nothing reaches,
+            and deletes it in batches your checks have approved.
           </p>
           <p>
-            The safest way to delete dead code with proof is to show that it
-            is unreachable, remove it in small batches, and check the project
-            after each one.
+            The three steps at the top are the short version. Here's what each
+            one actually does.
           </p>
         </div>
 
@@ -125,14 +123,14 @@ const faqSchema = {
           <h3
             class="text-[20px] leading-[1.3] tracking-[-0.02em] text-[#252525]"
           >
-            Why a per-file check misses it
+            The reachability graph
           </h3>
           <p class="max-w-[640px] text-[16px] leading-[1.65] text-[#52525B]">
-            Grep and per-file lint rules cannot see the whole graph. A helper
-            used only by another dead helper still looks alive to a file-local
-            check. Shrike starts at your entry points and follows every import,
-            call, JSX use, and route. Code that no path reaches is dead,
-            including code in files the pull request never touched.
+            Shrike starts at entries it can prove, like framework routes,
+            package exports, scripts, and test entries. From there it follows
+            imports, calls, JSX uses, re-exports, and dynamic edges. If no path
+            from an entry reaches a symbol, that symbol is a candidate. That
+            includes code in files the pull request never touched.
           </p>
         </div>
 
@@ -142,14 +140,15 @@ const faqSchema = {
           <h3
             class="text-[20px] leading-[1.3] tracking-[-0.02em] text-[#252525]"
           >
-            What dead weight measures
+            What stays protected
           </h3>
           <p class="max-w-[640px] text-[16px] leading-[1.65] text-[#52525B]">
-            Shrike reports dead weight as removable source lines divided by
-            analyzed non-generated source lines. The number is deterministic:
-            the same tree produces the same report, and a branch report
-            separates newly dead code from code that was already dead before
-            the branch. Dependencies are counted separately and are advisory.
+            Being unreachable is not enough. Shrike leaves entries, framework
+            conventions, tests, public API and package exports, generated or
+            unparsed files, and any code reached through a reference it cannot
+            resolve. Build evidence can keep a module the graph cannot see.
+            When it skips something, it records why. Dependencies are counted
+            separately, and Shrike never removes one on its own.
           </p>
         </div>
 
@@ -159,16 +158,16 @@ const faqSchema = {
           <h3
             class="text-[20px] leading-[1.3] tracking-[-0.02em] text-[#252525]"
           >
-            What Shrike deletes, and what it protects
+            Branch or current state
           </h3>
           <p class="max-w-[640px] text-[16px] leading-[1.65] text-[#52525B]">
-            A symbol is a candidate only when no path from any entry reaches
-            it. Even then, Shrike fails closed. It never deletes entry points
-            or framework conventions, tests, public API and package exports,
-            generated or unparsed files, or code reached through a reference it
-            cannot resolve. Build evidence can keep a module that the static
-            graph cannot see. Blocked items are reported with a reason, and
-            Shrike never removes a dependency automatically.
+            On the current tree, scan reports what is unreachable now. For a
+            pull request, Shrike builds the graph twice, once at the merge base
+            and once at the branch head, then subtracts the live sets. What
+            remains was reachable before the change and is not reachable after
+            it. Each finding names the path that disappeared, like a removed
+            import, call, JSX use, or route, a renamed export, or an indirect
+            cascade.
           </p>
         </div>
 
@@ -178,11 +177,28 @@ const faqSchema = {
           <h3
             class="text-[20px] leading-[1.3] tracking-[-0.02em] text-[#252525]"
           >
-            How a verified cleanup works
+            Independent batches
+          </h3>
+          <p class="max-w-[640px] text-[16px] leading-[1.65] text-[#52525B]">
+            Shrike splits candidates into batches that never share a
+            declaration. Small batches keep a failure local, make bisection
+            possible, and leave a diff you can review.
+          </p>
+        </div>
+
+        <div
+          class="mt-10 grid gap-4 border-t border-neutral-200 pt-10 md:grid-cols-[200px_1fr] md:gap-8"
+        >
+          <h3
+            class="text-[20px] leading-[1.3] tracking-[-0.02em] text-[#252525]"
+          >
+            Checks against a baseline
           </h3>
           <div class="max-w-[640px]">
             <p class="text-[16px] leading-[1.65] text-[#52525B]">
-              Every batch goes through the same loop.
+              Every batch goes through the same loop. Shrike compares the new
+              result with the baseline. A check that was already failing stays
+              a known failure unless you accept it.
             </p>
             <ol class="mt-5 space-y-4">
               {
@@ -202,10 +218,9 @@ const faqSchema = {
               }
             </ol>
             <p class="mt-5 text-[16px] leading-[1.65] text-[#52525B]">
-              Verified means your checks passed after the removal relative to
-              the baseline. It does not mean the tests are complete or that
-              external consumers cannot import the code. The receipt is
-              portable proof of what changed and what was checked.
+              Verified means your configured checks passed after the removal
+              relative to the baseline. It does not prove the tests are complete
+              or that external consumers cannot import the code.
             </p>
           </div>
         </div>
@@ -216,15 +231,31 @@ const faqSchema = {
           <h3
             class="text-[20px] leading-[1.3] tracking-[-0.02em] text-[#252525]"
           >
-            When to run a cleanup
+            The receipt
           </h3>
           <p class="max-w-[640px] text-[16px] leading-[1.65] text-[#52525B]">
-            Run report on a schedule to see how much weight has accumulated.
-            Run delta on every pull request to catch code that the change
-            orphaned, even when the diff never touches the file. Run clean when
-            the plan looks right: it applies the batches in a worktree,
-            verifies each one against your checks, and writes a receipt you can
-            re-check later.
+            Shrike writes a content-addressed receipt for every passing batch.
+            It records the plan and batch IDs, removed symbols and files, check
+            results, outcome, and rejected items. verify re-runs a saved plan in
+            a fresh worktree and writes a new receipt. If HEAD or the merge base
+            moved, it asks for a new plan.
+          </p>
+        </div>
+
+        <div
+          class="mt-10 grid gap-4 border-t border-neutral-200 pt-10 md:grid-cols-[200px_1fr] md:gap-8"
+        >
+          <h3
+            class="text-[20px] leading-[1.3] tracking-[-0.02em] text-[#252525]"
+          >
+            What dead weight measures
+          </h3>
+          <p class="max-w-[640px] text-[16px] leading-[1.65] text-[#52525B]">
+            Shrike reports dead weight as removable source lines divided by
+            analyzed non-generated source lines. The same tree always gives the
+            same number. A branch report separates newly dead code from code
+            that was already dead before the branch. Dependencies are counted
+            separately, and Shrike only reports them as advice.
           </p>
         </div>
 

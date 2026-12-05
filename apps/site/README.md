@@ -136,10 +136,15 @@ The full rule list is in [`AGENTS.md`](AGENTS.md).
 - The terminals are live DOM driven by the Web Animations API, not images. A
   scripted five-command session types into a scrolling output, starts on
   intersection, and falls back to a static report under `prefers-reduced-motion`.
-- The three "How it works" tiles use WebGL2 fluid simulations to stir silver
-  gradient textures; they initialise one per frame, pause off-screen, and keep a
-  CSS gradient fallback. Markup in `src/components/HowItWorksOrb.astro`, engine
-  in `src/scripts/how-orb/`.
+- The landing page runs Hero → `ShrikeOverview` → `HowItWorks` → CTA.
+  `ShrikeOverview` owns the `data-feature-scroll` root and playback script; its
+  children `ShrikeIntro` ("What is Shrike", three orbs) and `FeaturePreview`
+  (five terminal sections with a sticky rail) are presentational. The older names
+  `FeatureScroll`, `DeadCodeGuide`, and `HowItWorksOrb` are gone.
+- The three intro tiles use WebGL2 fluid simulations to stir silver gradient
+  textures; they initialise one per frame, pause off-screen, and keep a CSS
+  gradient fallback. Markup in `src/components/IntroOrb.astro`, engine in
+  `src/scripts/how-orb/`.
 - The sticky header swaps its palette and logo when a section declaring
   `data-header-surface="dark"` reaches its bottom edge; the feature rail follows
   the visible section's theme.

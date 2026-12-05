@@ -1,0 +1,57 @@
+---
+import FeaturePreview from "./FeaturePreview.astro";
+import ShrikeIntro from "./ShrikeIntro.astro";
+---
+
+<section
+  class="feature-scroll relative w-full bg-[#090909] text-[#F5F5F5]"
+  aria-label="Shrike overview"
+  data-feature-scroll
+  data-header-surface="dark"
+>
+  <div class="mx-auto w-full max-w-[1400px] px-6 sm:px-8 lg:px-12">
+    <ShrikeIntro />
+    <FeaturePreview />
+  </div>
+</section>
+
+<script>
+  import { initFeatureScroll } from "../scripts/feature-scroll";
+  initFeatureScroll();
+</script>
+
+<style is:global>
+  .feature-scroll[data-enhanced] [data-feature-reveal] {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(18px);
+  }
+
+  .feature-scroll[data-enhanced] [data-feature-reveal].is-visible {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+    transition:
+      opacity 700ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      filter 700ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition-delay: var(--reveal-delay, 0ms);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .feature-scroll[data-enhanced] [data-feature-reveal] {
+      opacity: 1;
+      filter: none;
+      transform: none;
+      transition: none;
+    }
+  }
+
+  @media (scripting: none) {
+    .feature-scroll[data-enhanced] [data-feature-reveal] {
+      opacity: 1;
+      filter: none;
+      transform: none;
+    }
+  }
+</style>

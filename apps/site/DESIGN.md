@@ -327,10 +327,11 @@ plus icons. The hero title runs 36px at mobile to 60px at `xl`, weight 400 with
 `-0.04em` tracking; the second line is `#787C85`. Body copy is 15px/1.6,
 stepping to 17px at `sm`.
 
-Feature titles and the "How it works" intro share 26/28/30px at 1.375 leading
-and `-0.03em` tracking; feature body is 18/20/24px. The sticky rail links and
-the "Dead code" labels are both Overused Grotesk at 20px/1.375/`-0.02em` in
-`#787C85` — they are the same type, not a small uppercase mono label. Footer
+Feature titles and the "What is Shrike" intro share 26/28/30px at 1.375 leading
+and `-0.03em` tracking; feature body is 18/20/24px. The sticky
+rail links and the "Under the hood" label are both Overused Grotesk at
+20px/1.375/`-0.02em` in `#787C85` — they are the same type, not a small
+uppercase mono label. Footer
 text is 16px/24px at weight 450 with `0.24px` tracking, 15px on mobile.
 
 **Geist Mono sizes are global.** `.terminal-screen` in
@@ -342,7 +343,7 @@ text is 16px/24px at weight 450 with `0.24px` tracking, 15px on mobile.
 
 ## Layout & Spacing
 
-A single 1400px container governs the hero, feature scroll, and CTA, with 24px
+A single 1400px container governs the hero, overview, and CTA, with 24px
 horizontal padding at mobile, 32px at `sm`, and 48px at `lg`. The footer uses a
 1280px two-column grid; the announcement uses 1800px. Hero copy is centred in a
 768px column; the install widget caps at 672px.
@@ -444,15 +445,21 @@ animate layout properties.
   chrome height, dot size, and label sizes differ by variant; the monospace
   body inherits the global scale. Source: `@src/components/TerminalFrame.astro`.
 - **Feature rail** — five links with a triangular active marker, sticky on
-  desktop, hidden on mobile; links share the "Dead code" label type.
-- **How it works** — three square tiles holding geometric silver orbs
+  desktop, hidden on mobile; links share the "Under the hood" label type.
+- **Intro tiles** — three square tiles holding geometric silver orbs
   (square, circle, triangle) at 58% of the tile width, with a CSS fallback.
+  They open the "What is Shrike" section; the detailed "How it works" section
+  sits after the preview.
 - **FAQ** — native `<details>` items; opening rotates the `+` 45° and animates
   height and opacity. Reduced motion falls back to the instant toggle.
 - **CTA and footer** — a bottom-aligned dark banner followed flush by the dark
   footer; both use the paper logo on ink. Below `640px` the CTA swaps the wide
   crop for the portrait wave crop, so the phone banner is not a narrow centre
-  slice of a 3000px image.
+  slice of a 3000px image. The wide crop uses `object-cover`: below `1470px` at
+  `lg` (`1190px` at `sm`) it is cropped to the banner height, and above that it
+  is shown at full viewport width. The responsive `sizes` hint must follow that
+  displayed width, not the banner height, or wide desktops stretch a small
+  candidate and the wave looks soft.
 
 ## Do's and Don'ts
 

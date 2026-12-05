@@ -1,0 +1,217 @@
+---
+import { featureHref } from "../features";
+import { CLEAN, DELTA, EVIDENCE, REPORT, WHY } from "../scripts/terminal-commands";
+import FeatureTerminal from "./FeatureTerminal.astro";
+
+const preview = [
+  {
+    id: "measure",
+    index: "01",
+    nav: "Measure",
+    title: "See how much you can delete",
+    subtitle: "One number. No files change.",
+    body: "One command measures the dead weight. Shrike only reads your project.",
+    href: featureHref("scan"),
+    linkLabel: "See what scan reports",
+    command: REPORT,
+    theme: "dark",
+  },
+  {
+    id: "find",
+    index: "02",
+    nav: "Find",
+    title: "Find what your PR left dead",
+    subtitle: "Only newly dead code",
+    body: "Shrike compares the merge base with your PR head. It finds code that no longer has a path from any entry, including code outside the diff.",
+    href: featureHref("orphan-delta"),
+    linkLabel: "Read about orphan delta",
+    command: DELTA,
+    theme: "dark",
+  },
+  {
+    id: "clean",
+    index: "03",
+    nav: "Clean",
+    title: "Delete it in verified batches",
+    subtitle: "No new failures ship",
+    body: "Shrike applies each batch in a worktree and compares your checks against a baseline. If a batch introduces a new failure, Shrike bisects it, reverts the culprit, and retries the rest.",
+    href: featureHref("verified-cleanup"),
+    linkLabel: "See how cleanup is verified",
+    command: CLEAN,
+    theme: "dark",
+  },
+  {
+    id: "prove",
+    index: "04",
+    nav: "Prove",
+    title: "Get a receipt you can re-check",
+    subtitle: "Why it stayed or went",
+    body: "Ask why any symbol is live or dead. After a cleanup, the receipt shows what changed and what was checked.",
+    href: featureHref("receipts"),
+    linkLabel: "Inspect a receipt",
+    command: WHY,
+    theme: "dark",
+  },
+  {
+    id: "protect",
+    index: "05",
+    nav: "Protect",
+    title: "Protect what a static scan would miss",
+    subtitle: "Routes, tests, public API",
+    body: "Shrike never deletes entries, tests, public API, generated or unparsed files, or code reached through a reference it cannot resolve. Build evidence can keep code the graph cannot see.",
+    command: EVIDENCE,
+    theme: "dark",
+  },
+];
+---
+
+<div class="grid grid-cols-1 border-t border-white/10 lg:grid-cols-[180px_1fr] lg:gap-x-8">
+  <aside class="relative hidden lg:block lg:pt-24">
+    <div
+      class="feature-rail sticky top-[96px]"
+      data-feature-rail
+      data-nav-theme="dark"
+    >
+      <nav aria-label="Preview steps" class="flex flex-col gap-3">
+        {
+          preview.map((item) => (
+            <a
+              href={`#${item.id}`}
+              class="feature-nav-link"
+              data-feature-link={item.id}
+            >
+              <svg
+                class="feature-nav-marker"
+                width="7"
+                height="9"
+                viewBox="0 0 7 9"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path d="M0 0L7 4.5L0 9V0Z" fill="currentColor" />
+              </svg>
+              {item.nav}
+            </a>
+          ))
+        }
+      </nav>
+    </div>
+  </aside>
+
+  <div class="relative min-w-0 lg:border-l lg:border-white/10 lg:pl-8">
+    {
+      preview.map((item, index) => (
+        <section
+          id={item.id}
+          class={`feature-section relative scroll-mt-24 py-16 sm:py-20 lg:py-24 ${index > 0 ? "border-t border-white/10" : ""}`}
+          data-feature-section={item.id}
+          data-nav-theme={item.theme}
+          aria-labelledby={`${item.id}-title`}
+        >
+          <div
+            class="grid gap-5 md:grid-cols-2 md:gap-4"
+            data-feature-reveal
+          >
+            <p class="font-sans text-[26px] leading-[1.375] tracking-[-0.03em] text-[#F5F5F5] sm:text-[28px] lg:text-[30px]">
+              <span class="mr-4 text-[#666666]">{item.index}</span>
+              {item.nav}
+            </p>
+            <div class="flex flex-col gap-10 lg:gap-16">
+              <div>
+                <h3
+                  id={`${item.id}-title`}
+                  class="font-sans text-[26px] leading-[1.375] tracking-[-0.03em] text-[#F5F5F5] sm:text-[28px] lg:text-[30px]"
+                >
+                  {item.title}
+                </h3>
+                <p class="font-sans text-[26px] leading-[1.375] tracking-[-0.03em] text-[#858585] sm:text-[28px] lg:text-[30px]">
+                  {item.subtitle}
+                </p>
+              </div>
+              <p class="max-w-[600px] font-sans text-[18px] leading-[1.5] text-[#858585] sm:text-[20px] lg:text-[24px] lg:leading-[1.375]">
+                {item.body}
+              </p>
+              {item.href && (
+                <a
+                  href={item.href}
+                  class="inline-flex w-fit items-center gap-2 font-sans text-[18px] leading-[1.5] text-[#F5F5F5] underline decoration-white/30 underline-offset-4 hover:decoration-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+                >
+                  {item.linkLabel}
+                </a>
+              )}
+            </div>
+          </div>
+
+          <div
+            class="mt-12 lg:mt-20"
+            data-feature-reveal
+            style={`--reveal-delay: ${120 + index * 20}ms`}
+          >
+            <FeatureTerminal
+              id={item.id}
+              initial={item.command}
+            />
+          </div>
+        </section>
+      ))
+    }
+  </div>
+</div>
+
+<style>
+  .feature-rail {
+    --rail-active: #f7f7f7;
+    --rail-inactive: #858585;
+    --rail-hover: #b8b8b8;
+  }
+
+  .feature-rail[data-nav-theme="light"] {
+    --rail-active: #171717;
+    --rail-inactive: #6b6b6b;
+    --rail-hover: #525252;
+  }
+
+  .feature-nav-link {
+    position: relative;
+    display: block;
+    padding-left: 16px;
+    font-family: var(--font-sans);
+    font-size: 20px;
+    line-height: 1.375;
+    letter-spacing: -0.02em;
+    color: var(--rail-inactive);
+    transition: color 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .feature-nav-link:hover {
+    color: var(--rail-hover);
+  }
+
+  .feature-nav-link[aria-current="true"] {
+    color: var(--rail-active);
+  }
+
+  .feature-nav-marker {
+    position: absolute;
+    top: 5px;
+    left: 0;
+    width: 7px;
+    height: 9px;
+    opacity: 0;
+    transform: translateX(-2px);
+    transition:
+      opacity 200ms ease,
+      transform 200ms ease;
+  }
+
+  .feature-nav-link[aria-current="true"] .feature-nav-marker {
+    opacity: 1;
+    transform: translateX(0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .feature-nav-marker {
+      transition: none;
+    }
+  }
+</style>
