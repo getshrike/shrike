@@ -19,6 +19,7 @@ use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk;
 use oxc_semantic::{ScopeFlags, Scoping};
 use oxc_span::Span as OxcSpan;
+use rayon::prelude::*;
 use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, LineIndex};
 use shrike_syntax::{
     VarKey, binding_key, member_path, path_segments, reference_key, static_string,
@@ -674,15 +675,22 @@ fn scan_input(
 /// Analyze one repository's source inputs.
 #[must_use]
 pub fn analyze(inputs: &[SecurityInput], graph_hash: &str) -> SecurityReport {
+    let scanned: Vec<(Vec<SecurityCandidate>, Vec<SecurityBlindSpot>)> = inputs
+        .par_iter()
+        .filter(|input| !input.generated && input.parse_status == "ok")
+        .map(|input| {
+            let mut local_candidates = Vec::new();
+            let mut local_blind_spots = Vec::new();
+            scan_input(input, &mut local_candidates, &mut local_blind_spots);
+            (local_candidates, local_blind_spots)
+        })
+        .collect();
     let mut candidates = Vec::new();
     let mut blind_spots = Vec::new();
     let mut diagnostics = Vec::new();
-
-    for input in inputs {
-        if input.generated || input.parse_status != "ok" {
-            continue;
-        }
-        scan_input(input, &mut candidates, &mut blind_spots);
+    for (mut local_candidates, mut local_blind_spots) in scanned {
+        candidates.append(&mut local_candidates);
+        blind_spots.append(&mut local_blind_spots);
     }
 
     candidates.sort_by(|left, right| {
