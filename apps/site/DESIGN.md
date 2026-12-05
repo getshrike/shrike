@@ -239,7 +239,7 @@ components:
     backgroundColor: "{colors.terminal}"
     textColor: "{colors.terminal-text}"
     typography: "{typography.terminal-screen}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.md}" # square in the header Features menu
   terminal-dim:
     backgroundColor: "{colors.terminal}"
     textColor: "{colors.terminal-dim}"
@@ -367,6 +367,8 @@ so the artwork reads as texture rather than content.
 Corners are sparse and consistent: 8px for terminal panels and orb tiles, 12px
 at `sm` and above for the hero and preview frames, 9999px for the three chrome
 dots. Buttons, install widgets, and input rows are square with a 1px border.
+Terminal previews inside the header Features menu are square to match those
+buttons; the hero and feature-page terminals keep their 8px/12px corners.
 No drop shadows on cards, no pill-shaped buttons, no nested rounded boxes.
 
 ## Motion & Micro-interaction
@@ -409,13 +411,21 @@ animate layout properties.
   `680px` panel follows the react.doctor list layout: a `264px` item column,
   4px padding and gap, 59px items without indices, and a larger preview pane.
   Edges are square to match the header action buttons. The stage sits on the
-  portrait wave crop under a `bg-black/20` wash. Each terminal preview reuses
-  the shared `TerminalFrame` chrome, tab row, and terminal-line styles; the CI
-  preview is a check card. The highlight slides over 220ms, the preview
-  cross-fades over 200ms, and the panel enters at 180ms opacity with a 500ms
-  transform. Item clicks are inert until feature pages exist. On mobile the
-  same features expand inside the menu. Reduced motion removes the transitions.
-  Source: `@src/components/FeaturesMenu.astro`.
+  portrait wave crop under a `bg-black/20` wash. Every preview is a terminal
+  that reuses the shared `TerminalFrame` chrome, tab row, and terminal-line
+  styles, rendered square to match the menu's buttons. The highlight slides
+  over 220ms, the previews cross-fade over 200ms, and the panel enters at 180ms
+  opacity with a 500ms transform. Each item links to its feature page. On mobile
+  the same features expand inside the menu and link to the same pages. Reduced
+  motion removes the transitions. Source: `@src/components/FeaturesMenu.astro`.
+- **Feature pages** — six prerendered pages at `/features/<slug>` reuse the
+  header, announcement, CTA, and footer. Each opens with a left-aligned headline
+  and intro, action buttons, and a wave-backed terminal sample from
+  `FeatureSample.astro`. The body is a `220px` sticky "In this feature" rail
+  beside unnumbered sections, a step list, command rows, and docs links;
+  three related-feature cards close the content before the CTA. Edges stay flat
+  and square except the shared terminal frame. Source:
+  `@src/pages/features/[slug].astro`.
 - **Agent setup button** — a square outlined button at the bottom-right of the
   hero install widget, opposite the package-manager tabs and matched to their
   height. It reads "Setup with agent", carries 14px ink-coloured icons for

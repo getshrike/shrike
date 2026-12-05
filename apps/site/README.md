@@ -85,16 +85,19 @@ phase to send every `www.getshrike.dev` request to the same path and query on
 ```text
 src/
   pages/index.astro        landing page
+  pages/features/[slug].astro six feature pages linked from the header menu
+  pages/blog/index.astro   research and engineering articles
+  pages/blog/[slug].astro  statically generated article pages
   pages/privacy.astro      privacy policy
   pages/changelog.astro    release history from the root CHANGELOG.md
   pages/llms.txt.ts        AI-facing site summary
   pages/robots.txt.ts      crawler rules and sitemap link
-  content.config.ts        build-time changelog content collection
+  content.config.ts        build-time changelog and blog collections
+  content/blog/             Markdown blog posts
   layouts/BaseLayout.astro document shell, fonts, metadata
   components/              announcement bar, header, hero, agent setup, features, CTA, footer
   scripts/                 component behavior, terminal playback, shared mechanics
   consts.ts                site origin and tagline
-  assets/illustrations/    SVG illustration assets
   assets/images/           terminal and CTA backdrops
   styles/global.css        Tailwind entry, fonts, hero, terminal styles
 public/
