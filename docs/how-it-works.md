@@ -457,6 +457,14 @@ missing or closed socket fails the request closed with the path and the daemon
 start command in the error; the next request reconnects. Leave the variable
 unset for the default one-process-per-invocation behavior.
 
+`node benchmarks/daemon.mjs --files 10000 --runs 30` measures the engine
+request itself: on this machine a warm `delta` over the socket was 0.49 ms
+median against a 362.5 ms process-per-request baseline, a 743x speedup with
+byte-identical responses. The same warm CLI `delta` is about 2.2 s because it
+still receives the base and head snapshot bodies and scans suppressions; the
+engine delta is under a millisecond of that. Use the daemon number for the
+protocol operation and the CLI number for end-to-end command latency.
+
 A persistent session also keeps parsed file summaries in memory, keyed by the
 cache directory and the same content-addressed shard key as the postcard
 cache. Consecutive commands for one checkout therefore skip both parsing and
