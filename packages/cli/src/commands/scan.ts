@@ -110,18 +110,14 @@ export function splitScanResponse(line: Buffer, id: string): {
 }
 
 function projectionSnapshot(input: DependencyInput): SnapshotLike {
-  const generated = new Set(input.generatedFiles);
-  const unparsed = new Set(input.unparsedFiles);
   return {
-    files: input.files.map((path) => ({
-      path,
-      generated: generated.has(path),
-      parseStatus: unparsed.has(path) ? "error" : "ok",
-    })),
+    files: input.files,
+    generatedFiles: input.generatedFiles,
+    unparsedFiles: input.unparsedFiles,
     unknowns: input.unknowns,
     modules: input.modules,
     entries: input.entries,
-    symbols: input.moduleKeys.map((key) => ({ key, kind: "module" })),
+    moduleKeys: input.moduleKeys,
     live: input.liveModules,
   };
 }
