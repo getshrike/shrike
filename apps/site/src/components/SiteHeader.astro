@@ -1,7 +1,7 @@
 ---
 import FeaturesMenu from "./FeaturesMenu.astro";
 import { DOCS_URL, GITHUB_URL } from "../consts";
-import { SITE_FEATURES } from "../features";
+import { SITE_FEATURES, featureHref } from "../features";
 
 const links = [
   {
@@ -206,9 +206,10 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
           >
             {
               SITE_FEATURES.map((feature) => (
-                <button
-                  type="button"
+                <a
                   class="mobile-nav-feature-link block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#252525]"
+                  href={featureHref(feature.slug)}
+                  data-mobile-nav-link
                 >
                   <span class="block text-base font-normal">
                     {feature.label}
@@ -216,7 +217,7 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
                   <span class="mt-0.5 block text-[13px] leading-snug text-[#787C85]">
                     {feature.description}
                   </span>
-                </button>
+                </a>
               ))
             }
           </div>
@@ -376,7 +377,8 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
     padding: 0;
     color: #252525;
     font: inherit;
-    cursor: default;
+    text-decoration: none;
+    cursor: pointer;
     transition: color 200ms ease-out;
   }
 

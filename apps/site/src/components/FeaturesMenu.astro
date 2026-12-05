@@ -1,8 +1,8 @@
 ---
 import { Picture } from "astro:assets";
 import terminalBackdropPortrait from "../assets/images/terminal-backdrop-portrait.jpg";
-import FeaturesMenuPreview from "./FeaturesMenuPreview.astro";
-import { SITE_FEATURES } from "../features";
+import FeatureSample from "./FeatureSample.astro";
+import { SITE_FEATURES, featureHref } from "../features";
 
 const menuId = "features-menu";
 ---
@@ -49,9 +49,9 @@ const menuId = "features-menu";
         data-features-highlight></span>
       {
         SITE_FEATURES.map((feature, index) => (
-          <button
-            type="button"
+          <a
             class="features-menu-item"
+            href={featureHref(feature.slug)}
             data-features-item
             data-active={index === 0 ? "true" : "false"}
           >
@@ -59,7 +59,7 @@ const menuId = "features-menu";
               <span class="features-menu-title">{feature.label}</span>
               <span class="features-menu-desc">{feature.description}</span>
             </span>
-          </button>
+          </a>
         ))
       }
     </div>
@@ -79,7 +79,7 @@ const menuId = "features-menu";
       <div class="features-menu-wash"></div>
       {
         SITE_FEATURES.map((feature, index) => (
-          <FeaturesMenuPreview feature={feature} index={index} />
+          <FeatureSample feature={feature} index={index} />
         ))
       }
     </div>
@@ -234,7 +234,8 @@ const menuId = "features-menu";
     color: var(--header-link, #333333);
     font: inherit;
     text-align: left;
-    cursor: default;
+    text-decoration: none;
+    cursor: pointer;
     outline: none;
   }
 
