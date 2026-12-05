@@ -34,139 +34,242 @@ pub struct Token {
     pub span: Span,
 }
 
-const KEYWORDS: &[&str] = &[
-    "as",
-    "async",
-    "await",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "const",
-    "continue",
-    "debugger",
-    "default",
-    "delete",
-    "do",
-    "else",
-    "enum",
-    "export",
-    "extends",
-    "false",
-    "finally",
-    "for",
-    "from",
-    "function",
-    "get",
-    "if",
-    "implements",
-    "import",
-    "in",
-    "instanceof",
-    "interface",
-    "let",
-    "new",
-    "null",
-    "of",
-    "package",
-    "private",
-    "protected",
-    "public",
-    "return",
-    "set",
-    "static",
-    "super",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "type",
-    "typeof",
-    "undefined",
-    "var",
-    "void",
-    "while",
-    "with",
-    "yield",
-    "satisfies",
-    "keyof",
-    "infer",
-    "readonly",
-    "declare",
-    "namespace",
-    "module",
-    "abstract",
-    "override",
-    "accessor",
-    "using",
-];
-
+#[inline]
 fn is_identifier_start(ch: char) -> bool {
     ch == '_' || ch == '$' || ch.is_alphabetic() || (!ch.is_ascii() && !ch.is_whitespace())
 }
 
+#[inline]
 fn is_identifier_part(ch: char) -> bool {
     is_identifier_start(ch) || ch.is_ascii_digit() || ch == '\u{200c}' || ch == '\u{200d}'
 }
 
-fn keyword(text: &str) -> bool {
-    KEYWORDS.contains(&text)
+#[inline]
+fn is_ascii_ident_part(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'
 }
 
-struct Lexer<'a> {
+#[inline]
+fn count_utf8_chars(bytes: &[u8]) -> u32 {
+    bytes.iter().filter(|&&b| (b & 0xc0) != 0x80).count() as u32
+}
+
+#[inline]
+fn keyword(text: &str) -> bool {
+    matches!(
+        text,
+        "as" | "async"
+            | "await"
+            | "break"
+            | "case"
+            | "catch"
+            | "class"
+            | "const"
+            | "continue"
+            | "debugger"
+            | "default"
+            | "delete"
+            | "do"
+            | "else"
+            | "enum"
+            | "export"
+            | "extends"
+            | "false"
+            | "finally"
+            | "for"
+            | "from"
+            | "function"
+            | "get"
+            | "if"
+            | "implements"
+            | "import"
+            | "in"
+            | "instanceof"
+            | "interface"
+            | "let"
+            | "new"
+            | "null"
+            | "of"
+            | "package"
+            | "private"
+            | "protected"
+            | "public"
+            | "return"
+            | "set"
+            | "static"
+            | "super"
+            | "switch"
+            | "this"
+            | "throw"
+            | "true"
+            | "try"
+            | "type"
+            | "typeof"
+            | "undefined"
+            | "var"
+            | "void"
+            | "while"
+            | "with"
+            | "yield"
+            | "satisfies"
+            | "keyof"
+            | "infer"
+            | "readonly"
+            | "declare"
+            | "namespace"
+            | "module"
+            | "abstract"
+            | "override"
+            | "accessor"
+            | "using"
+    )
+}
+
+pub(crate) trait TokenSink<'a> {
+    fn push(&mut self, source: &'a str, kind: TokenKind, start: usize, end: usize, span: Span);
+    fn last_kind_and_text<'b>(&'b self, source: &'b str) -> Option<(TokenKind, &'b str)>;
+}
+
+impl<'a> TokenSink<'a> for Vec<Token> {
+    #[inline]
+    fn push(&mut self, source: &'a str, kind: TokenKind, start: usize, end: usize, span: Span) {
+        self.push(Token {
+            kind,
+            text: source[start..end].to_string(),
+            span,
+        });
+    }
+
+    #[inline]
+    fn last_kind_and_text<'b>(&'b self, _source: &'b str) -> Option<(TokenKind, &'b str)> {
+        self.last().map(|tok| (tok.kind, tok.text.as_str()))
+    }
+}
+
+pub(crate) struct CompactSink<'a> {
+    pub spans: Vec<Span>,
+    pub slices: Vec<&'a str>,
+    strict: bool,
+    last: Option<(TokenKind, usize, usize)>,
+}
+
+impl<'a> CompactSink<'a> {
+    pub(crate) fn new(source_len: usize, strict: bool) -> Self {
+        let cap = (source_len / 4).max(16);
+        Self {
+            spans: Vec::with_capacity(cap),
+            slices: Vec::with_capacity(cap),
+            strict,
+            last: None,
+        }
+    }
+}
+
+impl<'a> TokenSink<'a> for CompactSink<'a> {
+    #[inline]
+    fn push(&mut self, source: &'a str, kind: TokenKind, start: usize, end: usize, span: Span) {
+        self.last = Some((kind, start, end));
+        self.spans.push(span);
+        let slice = if self.strict {
+            &source[start..end]
+        } else {
+            match kind {
+                TokenKind::Identifier | TokenKind::PrivateName => "$ID",
+                TokenKind::Number => "$NUM",
+                TokenKind::String => "$STR",
+                TokenKind::Template => "$TMPL",
+                TokenKind::Regex => "$REGEX",
+                TokenKind::Keyword | TokenKind::Punct => &source[start..end],
+            }
+        };
+        self.slices.push(slice);
+    }
+
+    #[inline]
+    fn last_kind_and_text<'b>(&'b self, source: &'b str) -> Option<(TokenKind, &'b str)> {
+        self.last
+            .map(|(kind, start, end)| (kind, &source[start..end]))
+    }
+}
+
+struct Lexer<'a, S: TokenSink<'a>> {
     source: &'a str,
     bytes: &'a [u8],
     offset: usize,
     line: u32,
     column: u32,
-    tokens: Vec<Token>,
+    sink: S,
 }
 
-impl<'a> Lexer<'a> {
-    fn new(source: &'a str) -> Self {
+impl<'a, S: TokenSink<'a>> Lexer<'a, S> {
+    fn new(source: &'a str, sink: S) -> Self {
         Self {
             source,
             bytes: source.as_bytes(),
             offset: 0,
             line: 1,
             column: 1,
-            tokens: Vec::new(),
+            sink,
         }
     }
 
-    fn peek(&self) -> Option<char> {
-        self.source[self.offset..].chars().next()
+    #[inline]
+    fn peek_byte(&self) -> Option<u8> {
+        self.bytes.get(self.offset).copied()
     }
 
-    fn peek_at(&self, ahead: usize) -> Option<char> {
-        self.source[self.offset..].chars().nth(ahead)
+    #[inline]
+    fn peek_byte_at(&self, ahead: usize) -> Option<u8> {
+        self.bytes.get(self.offset + ahead).copied()
     }
 
-    fn starts_with(&self, text: &str) -> bool {
-        self.source[self.offset..].starts_with(text)
-    }
-
-    fn advance(&mut self) -> Option<char> {
-        let ch = self.peek()?;
-        self.offset += ch.len_utf8();
-        if ch == '\n' {
-            self.line += 1;
-            self.column = 1;
+    #[inline]
+    fn peek_char(&self) -> Option<char> {
+        let byte = self.peek_byte()?;
+        if byte < 0x80 {
+            Some(byte as char)
         } else {
-            self.column += 1;
+            self.source[self.offset..].chars().next()
         }
-        Some(ch)
     }
 
-    fn advance_by(&mut self, count: usize) {
-        for _ in 0..count {
-            if self.advance().is_none() {
-                break;
+    #[inline]
+    fn starts_with_bytes(&self, prefix: &[u8]) -> bool {
+        self.bytes[self.offset..].starts_with(prefix)
+    }
+
+    #[inline]
+    fn advance(&mut self) -> Option<char> {
+        let byte = self.peek_byte()?;
+        if byte < 0x80 {
+            self.offset += 1;
+            if byte == b'\n' {
+                self.line += 1;
+                self.column = 1;
+            } else {
+                self.column += 1;
             }
+            Some(byte as char)
+        } else {
+            let ch = self.source[self.offset..].chars().next()?;
+            self.offset += ch.len_utf8();
+            if ch == '\n' {
+                self.line += 1;
+                self.column = 1;
+            } else {
+                self.column += 1;
+            }
+            Some(ch)
         }
     }
 
+    #[inline]
+    fn advance_ascii_bytes(&mut self, count: usize) {
+        self.offset += count;
+        self.column += count as u32;
+    }
+
+    #[inline]
     fn span_from(&self, start: usize, line: u32, column: u32) -> Span {
         let end_line = self.line;
         Span {
@@ -178,49 +281,89 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    #[inline]
     fn push(&mut self, kind: TokenKind, start: usize, line: u32, column: u32) {
-        let text = self.source[start..self.offset].to_string();
         let span = self.span_from(start, line, column);
-        self.tokens.push(Token { kind, text, span });
+        self.sink.push(self.source, kind, start, self.offset, span);
     }
 
     fn skip_trivia(&mut self) {
-        loop {
-            match self.peek() {
-                Some(ch) if ch.is_whitespace() => {
-                    self.advance();
-                }
-                Some('/') if self.starts_with("//") => {
-                    while let Some(ch) = self.peek() {
-                        self.advance();
-                        if ch == '\n' {
-                            break;
+        while self.offset < self.bytes.len() {
+            let byte = self.bytes[self.offset];
+            if byte < 0x80 {
+                if byte == b' ' || byte == b'\t' || byte == b'\r' || byte == 0x0b || byte == 0x0c {
+                    self.offset += 1;
+                    self.column += 1;
+                } else if byte == b'\n' {
+                    self.offset += 1;
+                    self.line += 1;
+                    self.column = 1;
+                } else if byte == b'/' {
+                    match self.peek_byte_at(1) {
+                        Some(b'/') => {
+                            let rest = &self.bytes[self.offset + 2..];
+                            if let Some(pos) = rest.iter().position(|&b| b == b'\n') {
+                                self.offset += 2 + pos + 1;
+                                self.line += 1;
+                                self.column = 1;
+                            } else {
+                                self.column += count_utf8_chars(&self.bytes[self.offset..]);
+                                self.offset = self.bytes.len();
+                            }
                         }
-                    }
-                }
-                Some('/') if self.starts_with("/*") => {
-                    self.advance_by(2);
-                    while self.offset < self.bytes.len() {
-                        if self.starts_with("*/") {
-                            self.advance_by(2);
-                            break;
+                        Some(b'*') => {
+                            let content_start = self.offset;
+                            self.offset += 2;
+                            let mut last_nl: Option<usize> = None;
+                            while self.offset < self.bytes.len() {
+                                let cur = self.bytes[self.offset];
+                                if cur == b'*' && self.peek_byte_at(1) == Some(b'/') {
+                                    self.offset += 2;
+                                    break;
+                                }
+                                if cur == b'\n' {
+                                    self.line += 1;
+                                    last_nl = Some(self.offset);
+                                }
+                                self.offset += 1;
+                            }
+                            if let Some(nl) = last_nl {
+                                self.column =
+                                    1 + count_utf8_chars(&self.bytes[nl + 1..self.offset]);
+                            } else {
+                                self.column +=
+                                    count_utf8_chars(&self.bytes[content_start..self.offset]);
+                            }
                         }
-                        self.advance();
+                        _ => break,
                     }
+                } else {
+                    break;
                 }
-                Some('\u{feff}') => {
-                    self.advance();
+            } else {
+                let Some(ch) = self.source[self.offset..].chars().next() else {
+                    break;
+                };
+                if ch.is_whitespace() || ch == '\u{feff}' {
+                    self.offset += ch.len_utf8();
+                    if ch == '\n' {
+                        self.line += 1;
+                        self.column = 1;
+                    } else {
+                        self.column += 1;
+                    }
+                } else {
+                    break;
                 }
-                _ => break,
             }
         }
     }
 
     fn previous_allows_regex(&self) -> bool {
-        let Some(previous) = self.tokens.last() else {
+        let Some((kind, text)) = self.sink.last_kind_and_text(self.source) else {
             return true;
         };
-        match previous.kind {
+        match kind {
             TokenKind::Identifier
             | TokenKind::Number
             | TokenKind::String
@@ -228,7 +371,7 @@ impl<'a> Lexer<'a> {
             | TokenKind::Regex
             | TokenKind::PrivateName => false,
             TokenKind::Keyword => matches!(
-                previous.text.as_str(),
+                text,
                 "return"
                     | "typeof"
                     | "instanceof"
@@ -245,24 +388,32 @@ impl<'a> Lexer<'a> {
                     | "await"
                     | "extends"
             ),
-            TokenKind::Punct => !matches!(previous.text.as_str(), ")" | "]" | "}" | "++" | "--"),
+            TokenKind::Punct => !matches!(text, ")" | "]" | "}" | "++" | "--"),
         }
     }
 
-    fn lex_string(&mut self, quote: char) {
+    fn lex_string(&mut self, quote: u8) {
         let start = self.offset;
         let line = self.line;
         let column = self.column;
-        self.advance();
-        while let Some(ch) = self.peek() {
-            if ch == '\\' {
-                self.advance();
-                self.advance();
-                continue;
-            }
-            self.advance();
-            if ch == quote || ch == '\n' {
-                break;
+        self.advance_ascii_bytes(1);
+        while let Some(byte) = self.peek_byte() {
+            if byte < 0x80 {
+                self.offset += 1;
+                if byte == b'\n' {
+                    self.line += 1;
+                    self.column = 1;
+                    break;
+                }
+                self.column += 1;
+                if byte == quote {
+                    break;
+                }
+                if byte == b'\\' {
+                    self.advance();
+                }
+            } else {
+                let _ = self.advance();
             }
         }
         self.push(TokenKind::String, start, line, column);
@@ -272,29 +423,38 @@ impl<'a> Lexer<'a> {
         let start = self.offset;
         let line = self.line;
         let column = self.column;
-        self.advance();
+        self.advance_ascii_bytes(1);
         let mut depth = 0usize;
-        while let Some(ch) = self.peek() {
-            match ch {
-                '\\' => {
-                    self.advance();
-                    self.advance();
+        while let Some(byte) = self.peek_byte() {
+            if byte < 0x80 {
+                match byte {
+                    b'\\' => {
+                        self.advance_ascii_bytes(1);
+                        self.advance();
+                    }
+                    b'`' if depth == 0 => {
+                        self.advance_ascii_bytes(1);
+                        break;
+                    }
+                    b'$' if self.peek_byte_at(1) == Some(b'{') => {
+                        self.advance_ascii_bytes(2);
+                        depth += 1;
+                    }
+                    b'}' if depth > 0 => {
+                        self.advance_ascii_bytes(1);
+                        depth -= 1;
+                    }
+                    b'\n' => {
+                        self.offset += 1;
+                        self.line += 1;
+                        self.column = 1;
+                    }
+                    _ => {
+                        self.advance_ascii_bytes(1);
+                    }
                 }
-                '`' if depth == 0 => {
-                    self.advance();
-                    break;
-                }
-                '$' if self.peek_at(1) == Some('{') => {
-                    self.advance_by(2);
-                    depth += 1;
-                }
-                '}' if depth > 0 => {
-                    self.advance();
-                    depth -= 1;
-                }
-                _ => {
-                    self.advance();
-                }
+            } else {
+                let _ = self.advance();
             }
         }
         self.push(TokenKind::Template, start, line, column);
@@ -304,38 +464,41 @@ impl<'a> Lexer<'a> {
         let start = self.offset;
         let line = self.line;
         let column = self.column;
-        self.advance();
+        self.advance_ascii_bytes(1);
         let mut in_class = false;
-        while let Some(ch) = self.peek() {
-            match ch {
-                '\\' => {
-                    self.advance();
-                    self.advance();
-                }
-                '[' => {
-                    in_class = true;
-                    self.advance();
-                }
-                ']' => {
-                    in_class = false;
-                    self.advance();
-                }
-                '/' if !in_class => {
-                    self.advance();
-                    // Flags.
-                    while let Some(flag) = self.peek() {
-                        if flag.is_ascii_alphabetic() {
-                            self.advance();
-                        } else {
-                            break;
-                        }
+        while let Some(byte) = self.peek_byte() {
+            if byte < 0x80 {
+                match byte {
+                    b'\\' => {
+                        self.advance_ascii_bytes(1);
+                        self.advance();
                     }
-                    break;
+                    b'[' => {
+                        in_class = true;
+                        self.advance_ascii_bytes(1);
+                    }
+                    b']' => {
+                        in_class = false;
+                        self.advance_ascii_bytes(1);
+                    }
+                    b'/' if !in_class => {
+                        self.advance_ascii_bytes(1);
+                        while let Some(flag) = self.peek_byte() {
+                            if flag.is_ascii_alphabetic() {
+                                self.advance_ascii_bytes(1);
+                            } else {
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                    b'\n' => break,
+                    _ => {
+                        self.advance_ascii_bytes(1);
+                    }
                 }
-                '\n' => break,
-                _ => {
-                    self.advance();
-                }
+            } else {
+                let _ = self.advance();
             }
         }
         self.push(TokenKind::Regex, start, line, column);
@@ -347,64 +510,63 @@ impl<'a> Lexer<'a> {
         let column = self.column;
         let mut seen_dot = false;
         let mut seen_exponent = false;
-        if self.starts_with("0x") || self.starts_with("0X") {
-            self.advance_by(2);
-            while let Some(ch) = self.peek() {
-                if ch.is_ascii_hexdigit() || ch == '_' {
-                    self.advance();
+        if self.starts_with_bytes(b"0x") || self.starts_with_bytes(b"0X") {
+            self.advance_ascii_bytes(2);
+            while let Some(byte) = self.peek_byte() {
+                if byte.is_ascii_hexdigit() || byte == b'_' {
+                    self.advance_ascii_bytes(1);
                 } else {
                     break;
                 }
             }
-        } else if self.starts_with("0b") || self.starts_with("0B") {
-            self.advance_by(2);
-            while let Some(ch) = self.peek() {
-                if matches!(ch, '0' | '1' | '_') {
-                    self.advance();
+        } else if self.starts_with_bytes(b"0b") || self.starts_with_bytes(b"0B") {
+            self.advance_ascii_bytes(2);
+            while let Some(byte) = self.peek_byte() {
+                if matches!(byte, b'0' | b'1' | b'_') {
+                    self.advance_ascii_bytes(1);
                 } else {
                     break;
                 }
             }
-        } else if self.starts_with("0o") || self.starts_with("0O") {
-            self.advance_by(2);
-            while let Some(ch) = self.peek() {
-                if matches!(ch, '0'..='7' | '_') {
-                    self.advance();
+        } else if self.starts_with_bytes(b"0o") || self.starts_with_bytes(b"0O") {
+            self.advance_ascii_bytes(2);
+            while let Some(byte) = self.peek_byte() {
+                if matches!(byte, b'0'..=b'7' | b'_') {
+                    self.advance_ascii_bytes(1);
                 } else {
                     break;
                 }
             }
         } else {
-            while let Some(ch) = self.peek() {
-                if ch.is_ascii_digit() || ch == '_' {
-                    self.advance();
-                } else if ch == '.' && !seen_dot && !seen_exponent {
+            while let Some(byte) = self.peek_byte() {
+                if byte.is_ascii_digit() || byte == b'_' {
+                    self.advance_ascii_bytes(1);
+                } else if byte == b'.' && !seen_dot && !seen_exponent {
                     // A member access after an integer (`1.toString`) is not a
-                    // decimal point. Require a digit or another dot after it.
-                    let next = self.peek_at(1);
-                    if next.is_some_and(|value| value.is_ascii_digit()) {
+                    // decimal point. Require a digit after it.
+                    if self.peek_byte_at(1).is_some_and(|v| v.is_ascii_digit()) {
                         seen_dot = true;
-                        self.advance();
+                        self.advance_ascii_bytes(1);
                     } else {
                         break;
                     }
-                } else if (ch == 'e' || ch == 'E') && !seen_exponent {
-                    let next = self.peek_at(1);
-                    let sign = self.peek_at(2);
-                    if next.is_some_and(|value| value.is_ascii_digit())
-                        || (matches!(next, Some('+' | '-'))
-                            && sign.is_some_and(|value| value.is_ascii_digit()))
+                } else if (byte == b'e' || byte == b'E') && !seen_exponent {
+                    let next = self.peek_byte_at(1);
+                    let sign = self.peek_byte_at(2);
+                    if next.is_some_and(|v| v.is_ascii_digit())
+                        || (matches!(next, Some(b'+' | b'-'))
+                            && sign.is_some_and(|v| v.is_ascii_digit()))
                     {
                         seen_exponent = true;
-                        self.advance();
-                        if matches!(self.peek(), Some('+' | '-')) {
-                            self.advance();
+                        self.advance_ascii_bytes(1);
+                        if matches!(self.peek_byte(), Some(b'+' | b'-')) {
+                            self.advance_ascii_bytes(1);
                         }
                     } else {
                         break;
                     }
-                } else if ch == 'n' {
-                    self.advance();
+                } else if byte == b'n' {
+                    self.advance_ascii_bytes(1);
                     break;
                 } else {
                     break;
@@ -418,15 +580,28 @@ impl<'a> Lexer<'a> {
         let start = self.offset;
         let line = self.line;
         let column = self.column;
-        let private = self.peek() == Some('#');
+        let private = self.peek_byte() == Some(b'#');
         if private {
-            self.advance();
+            self.advance_ascii_bytes(1);
         }
-        while let Some(ch) = self.peek() {
-            if is_identifier_part(ch) {
-                self.advance();
+        while let Some(byte) = self.peek_byte() {
+            if byte < 0x80 {
+                if is_ascii_ident_part(byte) {
+                    self.offset += 1;
+                    self.column += 1;
+                } else {
+                    break;
+                }
             } else {
-                break;
+                let Some(ch) = self.source[self.offset..].chars().next() else {
+                    break;
+                };
+                if is_identifier_part(ch) {
+                    self.offset += ch.len_utf8();
+                    self.column += 1;
+                } else {
+                    break;
+                }
             }
         }
         if private {
@@ -443,62 +618,168 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_punct(&mut self) {
-        const OPERATORS: &[&str] = &[
-            ">>>=", "===", "!==", "**=", "<<=", ">>=", ">>>", "...", "&&=", "||=", "??=", "=>",
-            "==", "!=", "<=", ">=", "++", "--", "&&", "||", "??", "?.", "**", "+=", "-=", "*=",
-            "/=", "%=", "&=", "|=", "^=", "<<", ">>", "??", "::", "?.",
-        ];
         let start = self.offset;
         let line = self.line;
         let column = self.column;
-        let mut matched = false;
-        for operator in OPERATORS {
-            if self.starts_with(operator) {
-                // `?.` followed by a digit is a conditional + decimal.
-                if *operator == "?." && self.peek_at(2).is_some_and(|ch| ch.is_ascii_digit()) {
-                    continue;
+        let rest = &self.bytes[self.offset..];
+        let matched_len = match rest[0] {
+            b'>' => {
+                if rest.starts_with(b">>>=") {
+                    4
+                } else if rest.starts_with(b">>>") || rest.starts_with(b">>=") {
+                    3
+                } else if rest.starts_with(b">=") || rest.starts_with(b">>") {
+                    2
+                } else {
+                    0
                 }
-                self.advance_by(operator.chars().count());
-                matched = true;
-                break;
             }
-        }
-        if !matched {
+            b'=' => {
+                if rest.starts_with(b"===") {
+                    3
+                } else if rest.starts_with(b"=>") || rest.starts_with(b"==") {
+                    2
+                } else {
+                    0
+                }
+            }
+            b'!' => {
+                if rest.starts_with(b"!==") {
+                    3
+                } else if rest.starts_with(b"!=") {
+                    2
+                } else {
+                    0
+                }
+            }
+            b'*' => {
+                if rest.starts_with(b"**=") {
+                    3
+                } else if rest.starts_with(b"**") || rest.starts_with(b"*=") {
+                    2
+                } else {
+                    0
+                }
+            }
+            b'<' => {
+                if rest.starts_with(b"<<=") {
+                    3
+                } else if rest.starts_with(b"<=") || rest.starts_with(b"<<") {
+                    2
+                } else {
+                    0
+                }
+            }
+            b'.' => {
+                if rest.starts_with(b"...") {
+                    3
+                } else {
+                    0
+                }
+            }
+            b'&' => {
+                if rest.starts_with(b"&&=") {
+                    3
+                } else if rest.starts_with(b"&&") || rest.starts_with(b"&=") {
+                    2
+                } else {
+                    0
+                }
+            }
+            b'|' => {
+                if rest.starts_with(b"||=") {
+                    3
+                } else if rest.starts_with(b"||") || rest.starts_with(b"|=") {
+                    2
+                } else {
+                    0
+                }
+            }
+            b'?' => {
+                if rest.starts_with(b"??=") {
+                    3
+                } else if rest.starts_with(b"??")
+                    || (rest.starts_with(b"?.")
+                        && !self.peek_byte_at(2).is_some_and(|v| v.is_ascii_digit()))
+                {
+                    2
+                } else {
+                    0
+                }
+            }
+            b'+' => {
+                if rest.starts_with(b"++") || rest.starts_with(b"+=") {
+                    2
+                } else {
+                    0
+                }
+            }
+            b'-' => {
+                if rest.starts_with(b"--") || rest.starts_with(b"-=") {
+                    2
+                } else {
+                    0
+                }
+            }
+            b'/' if rest.starts_with(b"/=") => 2,
+            b'%' if rest.starts_with(b"%=") => 2,
+            b'^' if rest.starts_with(b"^=") => 2,
+            b':' if rest.starts_with(b"::") => 2,
+            _ => 0,
+        };
+        if matched_len > 0 {
+            self.advance_ascii_bytes(matched_len);
+        } else {
             self.advance();
         }
         self.push(TokenKind::Punct, start, line, column);
     }
 
-    fn run(mut self) -> Vec<Token> {
+    fn run(mut self) -> S {
         while self.offset < self.bytes.len() {
             self.skip_trivia();
-            let Some(ch) = self.peek() else {
+            let Some(byte) = self.peek_byte() else {
                 break;
             };
-            match ch {
-                '\'' | '"' => self.lex_string(ch),
-                '`' => self.lex_template(),
-                '/' if self.starts_with("//") || self.starts_with("/*") => {
-                    // Trivia was already skipped; a leftover comment means the
-                    // skip loop ended at EOF.
-                    self.advance();
+            if byte < 0x80 {
+                match byte {
+                    b'\'' | b'"' => self.lex_string(byte),
+                    b'`' => self.lex_template(),
+                    b'/' if self.starts_with_bytes(b"//") || self.starts_with_bytes(b"/*") => {
+                        // Trivia was already skipped; a leftover comment means the
+                        // skip loop ended at EOF.
+                        self.advance_ascii_bytes(1);
+                    }
+                    b'/' if self.previous_allows_regex() => self.lex_regex(),
+                    b'0'..=b'9' => self.lex_number(),
+                    b'.' if self.peek_byte_at(1).is_some_and(|v| v.is_ascii_digit()) => {
+                        self.lex_number();
+                    }
+                    b'#' | b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' => self.lex_identifier(),
+                    _ => self.lex_punct(),
                 }
-                '/' if self.previous_allows_regex() => self.lex_regex(),
-                '0'..='9' => self.lex_number(),
-                '.' if self.peek_at(1).is_some_and(|value| value.is_ascii_digit()) => {
-                    self.lex_number();
+            } else {
+                let Some(ch) = self.peek_char() else {
+                    break;
+                };
+                if is_identifier_start(ch) {
+                    self.lex_identifier();
+                } else {
+                    self.lex_punct();
                 }
-                '#' => self.lex_identifier(),
-                _ if is_identifier_start(ch) => self.lex_identifier(),
-                _ => self.lex_punct(),
             }
         }
-        self.tokens
+        self.sink
     }
 }
 
 /// Tokenize JavaScript or TypeScript source.
 #[must_use]
 pub fn lex(source: &str) -> Vec<Token> {
-    Lexer::new(source).run()
+    Lexer::new(source, Vec::new()).run()
+}
+
+pub(crate) fn lex_compact(source: &str, strict: bool) -> (Vec<Span>, Vec<&str>) {
+    let sink = Lexer::new(source, CompactSink::new(source.len(), strict)).run();
+    (sink.spans, sink.slices)
 }
