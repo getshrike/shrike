@@ -1,0 +1,135 @@
+# Invariant catalog
+
+Shrike's product claim is precise deletion: a symbol is reported only when the
+graph proves it cannot be reached from an entry. That claim rests on invariants
+that are mostly implicit in the code. This page writes them down, names where
+each one is enforced, and records the evidence that it holds.
+
+Evidence has three strengths:
+
+| Strength | Meaning |
+| --- | --- |
+| **enforced** | Holds by construction at the named site; a change that violates it needs a code change there. |
+| **property** | Generated inputs exercise the invariant across a family of graphs, files, or snapshots. |
+| **bounded proof** | Every input in a finite, explicitly enumerated domain is checked. This is a proof only for that domain. |
+| **regression** | A named case derived from a historical bug or a corpus fixture. |
+
+There is no proof assistant in this repository. "Proved" below always means
+*bounded proof*: the harness enumerates the whole domain, so the statement is
+exhaustive for that model, not for all TypeScript programs.
+
+## Running the evidence
+
+```bash
+cargo test -p shrike-graph --test reachability_properties
+cargo test -p shrike-graph --test corpus_properties
+cargo test -p shrike-graph --test corpus_properties
+cargo test -p shrike-graph --test exhaustive_properties
+cargo test -p shrike-graph --test snapshot_properties
+cargo test -p shrike-delta --test properties
+pnpm --filter getshrike test           # UTF-8 span bridge
+pnpm --filter @shrike/receipts test    # receipt validation
+node scripts/check-determinism.mjs     # byte-identical output across thread counts
+node scripts/check-schemas.mjs         # protocol/schema conformance
+node scripts/check.mjs                 # full repository gate
+```
+
+## Determinism and serialization
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| D1 | `snapshot_json(s)` is byte-identical to `serde_json::to_string(s)`, including field order and array chunking. | `crates/shrike-graph/src/snapshot.rs` | property: `snapshot_json_matches_serde_and_roundtrips` |
+| D2 | Deserializing the canonical bytes returns a snapshot equal to the original. | `snapshot.rs` + serde derives | property: same harness |
+| D3 | `graph_hash` is deterministic and covers graph shape (files, symbols, modules, entries, edges, SCCs, live/candidate sets, unknowns), not derived evidence (witnesses, proofs, unused files, diagnostics). Evidence joins call `rehash_snapshot`. | `snapshot.rs::graph_hash`, `rehash_snapshot` | property: `rehash_is_deterministic`, `graph_hash_covers_graph_shape_but_not_derived_evidence` |
+| D4 | Every emitted collection has a total, content-derived order: symbols by `(file, span.start, kind, key)`, edges by `(source, target, kind, file, span.start)` then deduped, entries by `(symbol, framework)`, SCC members and components sorted, `live` sorted. | `builder/mod.rs::finish`, `builder/edges.rs::finish_edges`, `builder/analysis.rs::sccs` | enforced + `node scripts/check-determinism.mjs` |
+| D5 | The same tree analyzed twice produces byte-identical snapshots across thread counts. | rayon collections are order-preserving or re-sorted | regression: `scripts/check-determinism.mjs` |
+
+## Reachability
+
+Let `L` be `snapshot.live`, `C` be `snapshot.candidates`, `S` the symbol
+records, `E` the edge records, and `W` the witnesses.
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| R1 | `L ∩ C = ∅` and `L ∪ C ⊆ S`. No symbol is both deletable and reachable, and every classification names a real record. | `builder/mod.rs::finish` candidate filter | property: `reachability_witnesses_are_complete_and_well_formed`, corpus harness |
+| R2 | Every `s ∈ L` has a witness path that ends at `s`; every consecutive pair is an edge. The path starts at an entry unless `s` is a singleton widening root (see R6). | `builder/analysis.rs::reachability` parent links | property + bounded proof (4-node model) + corpus |
+| R3 | Every witness is shortest in edge count. | BFS parent assignment in `reachability` | bounded proof: `all_four_node_import_graphs_preserve_reachability` compares path length to BFS distance for all 512 edge sets |
+| R4 | Every `c ∈ C` has a proof record and no witness. | `finish` retains proofs by candidate set; BFS never assigns a witness to an unreached symbol | property: `reachability_properties`, corpus harness |
+| R5 | No entry, public-API, generated (unless included), unparsed, or `module`-kind symbol is a candidate. | candidate filter in `finish` | enforced + corpus `protected` assertions |
+| R6 | An unknown widens exactly its declared scope and is never pruned: `repo` → every symbol, `package` → symbols in that package, `module` → exported symbols in that file, `file` → every symbol in that file. A widening root may have a singleton witness. | `builder/analysis.rs` scope match | property: corpus `widening_roots` + `internal_only_requires_no_live_cross_file_use`; regression: `namespace_value_uses_record_a_witness_from_the_entry` |
+| R7 | A file is unused only when it parsed, is not HTML/public-API/generated, contains no entry, has no cross-file incoming edge, and its module symbol is not live. | `types.rs::unused_files` | enforced + corpus `unused_files`/`used_files` |
+| R8 | `internal_only ⊆ L` and an export is internal-only only when every cross-file use is dead or same-file. Type-only and re-export edges propagate visibility. | `builder/analysis.rs::internal_only` | property: `internal_only_requires_no_live_cross_file_use` |
+| R9 | A namespace import used as a value links the use site to every known export of the target; only targets with no known exports widen. | `builder/edges.rs::mark_namespace_value_uses` | regression: `namespace_value_uses_record_a_witness_from_the_entry` |
+| R10 | Every protected symbol in the must-not-report corpus stays out of `candidates`, and a semantics-preserving edit (one added trailing newline per text file) does not change any classification. | corpus runner + harness | property: `every_corpus_case_keeps_its_protected_symbols_out_of_candidates`, `trailing_newlines_do_not_change_corpus_classification` |
+
+## Orphan delta
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| Δ1 | Comparing a snapshot with itself yields no items, no files, and no cascade. | `shrike-delta/src/compute.rs` | regression: `unchanged_graph_reports_nothing` |
+| Δ2 | Removing the only live use reports the dependent with the base witness and the changing trigger. | `attribute.rs` | regression: `removing_the_only_use_reports_the_dependent` |
+| Δ3 | Reverting the removal clears the claim; no stale newly-dead items survive. | `compute_delta` recomputes from both graphs | regression: `reverting_the_removal_does_not_keep_claiming_the_dependent` |
+| Δ4 | Any comparability mismatch (config hash, resolver hash, protocol version, tool version) fails closed: `incomparable` is set and no deletion claims are emitted. | `attribute.rs::comparability` | regression: `incomparable_graphs_fail_closed` |
+| Δ5 | Base/head metadata (ref, commit, dirty) never changes the item set; hashes are stable for equal reports. | `compute_delta` argument handling | property: `report_metadata_never_changes_the_item_set` |
+| Δ6 | Cascade closure adds only head candidates reachable backwards from the delta seeds. | `cascade.rs::cascade_closure` | enforced + delta properties |
+
+## Plan batching
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| P1 | Batch ids are content-addressed: the same symbol set yields the same plan regardless of input order. | `shrike-plan/src/build.rs` (sort before id minting) | regression: `batch_ids_do_not_depend_on_input_order` |
+| P2 | A dead declaration and its barrel specifier share a batch, so no batch leaves a dangling re-export. | `deletion_groups` + partition | regression: `a_dead_declaration_and_its_barrel_specifier_share_a_batch` |
+| P3 | A file is counted once toward the file budget, and one barrel does not merge unrelated targets into one batch. | `build.rs` file accounting | regression: `repeated_files_do_not_consume_the_file_budget`, `one_barrel_does_not_merge_every_target_into_one_batch` |
+| P4 | No entry, public-API, generated, or unknown-scoped symbol reaches a deletion plan. | candidate filter (R5) + plan consumes candidates only | enforced by R5; covered by corpus |
+
+## Host, protocol, and receipts
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| H1 | Every UTF-8 code-point boundary round-trips through the byte/UTF-16 span bridge; no removal span splits a character. | `packages/cli` span bridge | property: `every UTF-8 code-point boundary round-trips through the byte bridge` |
+| H2 | Engine output and protocol messages validate against `schemas/`. | schema gate | `scripts/check-schemas.mjs`, `scripts/validate-instances.mjs` |
+| H3 | A receipt is `verified` only with at least one check and an empty rejected set; a `revert-failed` receipt carries recovery data. | `packages/receipts/src/validate/receipt.ts` | regression: receipt validation tests |
+| H4 | Only the CLI writes to stdout; libraries return exit codes. | package boundaries | enforced by review + CLI contract tests |
+| H5 | A cache entry is valid only when the analysis version, summary format, parse profile, and content hash all match. Bumping `ANALYSIS_VERSION` invalidates every derived artifact. | `crates/shrike-engine/src/cache.rs` key construction | enforced; cache version is bumped on analysis changes |
+
+## Counterexample log
+
+An invariant that survived testing is only interesting if failures are
+recorded. This log keeps the cases that falsified a statement.
+
+| Counterexample | Statement it falsified | Outcome |
+| --- | --- | --- |
+| `namespace-value-dependency` | The first corpus run required every witness to start at an entry; `src/lib.ts#Unused` had a singleton witness even though the use site (`app/page.tsx#all`) was known. | Product fix: namespace value reads now emit reference edges from the use site to every known export (`9513323`). The witness starts at the entry and passes through the use site. |
+| `eval-dynamic-code` | The same original statement failed for a file-scope `eval`: a widened module symbol legitimately has a singleton witness because the unknown, not an edge, is its root. | Invariant refined, not a product bug: R2 now allows singleton witnesses for widening roots (R6). |
+| Corpus trailing-newline mutation | If classification depended on file length or a trailing newline, a semantics-preserving edit would change the report. | No counterexample found across 323 cases. |
+
+## Known gaps
+
+These are not claimed as proved. They are the next places to look for a
+counterexample.
+
+- **Parser fidelity.** The harness proves properties of the graph the parser
+  produced, not that the parser matches TypeScript semantics. Differential
+  parsing against `tsc` is the missing oracle.
+- **Resolver completeness.** tsconfig paths, package exports, and dynamic
+  patterns are covered by fixtures and the corpus, not by an exhaustive model.
+- **Host/engine equivalence.** Schema validation and the lean-snapshot splice
+  are tested, but the host is not proved to decode every engine response into
+  the same in-memory graph the engine holds.
+- **Plan optimality.** Batches are deterministic and non-splitting, but the
+  plan is not proved minimal in file count or check count.
+- **Cross-platform paths.** Ordering assumes byte-wise path comparison on the
+  host filesystem; case-folding filesystems are covered by convention, not by a
+  property.
+
+## Changing an invariant
+
+When a change touches one of these rows:
+
+1. Update the enforcement site and the harness in the same PR.
+2. If snapshot bytes change, bump `ANALYSIS_VERSION` in
+   `crates/shrike-engine/src/cache.rs` and update the schema/fixtures.
+3. If you add a field, decide whether it is graph shape (D3) or derived
+   evidence; add it to the canonical serializer, the graph hash, or neither.
+4. If a harness finds a counterexample, add it to the corpus or to the
+   counterexample log before fixing it.
