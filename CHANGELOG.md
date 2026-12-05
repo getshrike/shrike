@@ -4,6 +4,35 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] — 2026-12-06
+
+A site release. The header Features menu now leads to six dedicated feature
+pages, the landing page overview is split into focused components, and the site
+has a blog with three articles. No analysis or protocol behavior changed.
+
+### Added
+
+- Six prerendered feature pages for orphan delta, scan, verified cleanup,
+  receipts, CI gates, and the agent toolkit, linked from the header menu, mobile
+  navigation, footer, and `llms.txt`.
+- A build-time blog collection with a post index, three static articles, and
+  `Article` structured data and Open Graph metadata for each post.
+- A shared terminal sample component used by the menu previews and feature
+  pages.
+
+### Changed
+
+- The landing overview is now `ShrikeOverview` → `ShrikeIntro` and
+  `FeaturePreview`, followed by a detailed `HowItWorks` section; the older
+  `FeatureScroll`, `DeadCodeGuide`, and `HowItWorksOrb` components are gone.
+- The CTA backdrop `sizes` hint follows the displayed width at wide viewports,
+  so the wave image is not stretched from a small candidate.
+- Repository copyright notices use one holder, Mark Louie Alvarez.
+
+### Removed
+
+- Unused illustration assets and the superseded design-partner notes.
+
 ## [1.5.1] — 2026-12-03
 
 A documentation and CI fix release. No analysis behavior changed.
