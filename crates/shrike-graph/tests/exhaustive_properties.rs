@@ -124,8 +124,8 @@ fn expected_distances(bits: u16) -> BTreeMap<&'static str, usize> {
     distance.insert(0usize, 0usize);
     while let Some((node, steps)) = queue.pop_front() {
         for &next in &adjacency[node] {
-            if !distance.contains_key(&next) {
-                distance.insert(next, steps + 1);
+            if let std::collections::btree_map::Entry::Vacant(slot) = distance.entry(next) {
+                slot.insert(steps + 1);
                 queue.push_back((next, steps + 1));
             }
         }
