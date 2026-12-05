@@ -36,6 +36,7 @@
     "fixtures:delta": "node scripts/delta-fixtures.mjs",
     "fixtures:verify": "node scripts/verify-fixtures.mjs",
     "bench": "node benchmarks/run.mjs",
+    "bench:daemon": "node benchmarks/daemon.mjs",
     "bench:report": "node benchmarks/report.mjs",
     "bench:verify": "node benchmarks/verify.mjs"
   },
