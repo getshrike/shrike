@@ -439,7 +439,14 @@ The engine reads newline-delimited JSON in a loop and exits on stdin EOF.
 loop for one-shot callers, and a `shutdown` request ends it after its response.
 The CLI keeps one engine process for the whole invocation and serializes
 requests on it, so a report that analyzes a base and head and then asks for a
-delta, guard, and cleanup starts the engine once. Request ids match
+delta, guard, and cleanup starts the engine once.
+
+`shrike-engine daemon --socket <path>` serves the same protocol on a Unix
+domain socket, with one thread per connection. A resident client keeps the
+engine warm across invocations: repeated warm `delta` requests skip process
+startup, snapshot lookup, and sidecar decoding. The socket is created with mode
+`0600`; a live daemon refuses to be replaced, and a stale socket is removed on
+the next start. Request ids match
 `^req_[A-Za-z0-9_-]{1,64}$`. If the process crashes or times out, the pending
 request fails closed and the next request starts a fresh process; stdout
 carries protocol frames only and diagnostics stay on stderr.
