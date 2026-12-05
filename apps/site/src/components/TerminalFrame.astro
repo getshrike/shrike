@@ -9,6 +9,7 @@ interface Props {
 const { variant, label, command, id } = Astro.props;
 const hero = variant === "hero";
 const menu = variant === "menu";
+const frameRadius = menu ? "rounded-none" : "rounded-lg sm:rounded-xl";
 
 const outer = hero
   ? "absolute inset-0 flex p-3 sm:p-6 lg:p-9 xl:p-12 xl:pb-8"
@@ -59,7 +60,7 @@ const bottomFade = hero
 
 <div class={outer}>
   <div
-    class="relative flex h-full w-full flex-col overflow-hidden rounded-lg border border-white/10 bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.45)] sm:rounded-xl"
+    class={`relative flex h-full w-full flex-col overflow-hidden border border-white/10 bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.45)] ${frameRadius}`}
     data-variant={variant}
     {...hero
       ? { "data-terminal": "" }
