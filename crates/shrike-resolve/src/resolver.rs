@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,11 +8,14 @@ use oxc_resolver::{
     FileMetadata, FileSystem, ResolveContext, ResolveOptions, ResolverGeneric, TsConfig,
     TsconfigDiscovery, TsconfigOptions, TsconfigReferences,
 };
-use shrike_core::{EngineConfig, SourceTree, hash_json, normalize_relative};
+use shrike_core::{EngineConfig, FxHasher, SourceTree, fast_map, hash_json, normalize_relative};
 
 use crate::config::{discover_tsconfigs, load_workspaces};
 use crate::path::{normalize_path, parent_dir, split_package};
-use crate::types::{PackageInfo, ResolvedSpecifier, Resolver};
+use crate::types::{
+    BorrowedPair, CACHE_SHARDS, OwnedPair, PackageInfo, PairKey, ResolutionCache,
+    ResolvedSpecifier, Resolver,
+};
 
 /// Module extensions in probe order. TypeScript sources win over JavaScript,
 /// and runtime JavaScript wins over ambient `.d.ts` declaration files so a
@@ -370,15 +374,21 @@ impl Resolver {
                 .cmp(&left.0.len())
                 .then_with(|| left.0.cmp(&right.0))
         });
+        let mut packages_by_dir = fast_map();
+        for (idx, pkg) in packages_list.iter().enumerate() {
+            packages_by_dir.insert(pkg.directory.clone(), idx);
+        }
         Self {
             root,
             files: files_set,
             packages,
+            packages_by_dir,
             resolver_hash: hash_json(&hash_input),
             packages_list,
             tree,
             oxc,
             path_tsconfigs,
+            cache: ResolutionCache::new(),
         }
     }
 
@@ -409,10 +419,26 @@ impl Resolver {
 
     #[must_use]
     pub fn package_for(&self, file: &str) -> Option<&PackageInfo> {
-        self.packages
-            .values()
-            .filter(|package| dir_contains(&package.directory, file))
-            .max_by_key(|package| package.directory.len())
+        if self.packages_list.is_empty() {
+            return None;
+        }
+        if self.packages_list.len() == 1 {
+            let pkg = &self.packages_list[0];
+            return dir_contains(&pkg.directory, file).then_some(pkg);
+        }
+        if let Some(&idx) = self.packages_by_dir.get(file) {
+            return Some(&self.packages_list[idx]);
+        }
+        let mut dir = file;
+        while let Some((parent, _)) = dir.rsplit_once('/') {
+            if let Some(&idx) = self.packages_by_dir.get(parent) {
+                return Some(&self.packages_list[idx]);
+            }
+            dir = parent;
+        }
+        self.packages_by_dir
+            .get("")
+            .map(|&idx| &self.packages_list[idx])
     }
 
     #[must_use]
@@ -420,10 +446,38 @@ impl Resolver {
         &self.packages_list
     }
 
+    /// Resolve one specifier from an importer, returning an immutable shared
+    /// entry from the resolution cache.
+    #[must_use]
+    pub fn resolve_shared(&self, importer: &str, specifier: &str) -> Arc<ResolvedSpecifier> {
+        let mut hasher = FxHasher::default();
+        importer.hash(&mut hasher);
+        specifier.hash(&mut hasher);
+        let shard = (hasher.finish() as usize) & (CACHE_SHARDS - 1);
+        let borrowed = BorrowedPair(importer, specifier);
+        if let Ok(guard) = self.cache.shards[shard].lock()
+            && let Some(cached) = guard.get(&borrowed as &dyn PairKey)
+        {
+            return Arc::clone(cached);
+        }
+        let resolved = Arc::new(self.resolve_uncached(importer, specifier));
+        if let Ok(mut guard) = self.cache.shards[shard].lock() {
+            let entry = guard
+                .entry(OwnedPair(importer.to_string(), specifier.to_string()))
+                .or_insert_with(|| Arc::clone(&resolved));
+            return Arc::clone(entry);
+        }
+        resolved
+    }
+
     /// Resolve one specifier from an importer. `target` is `None` for external
     /// packages and unresolved local specifiers; `external` distinguishes them.
     #[must_use]
     pub fn resolve(&self, importer: &str, specifier: &str) -> ResolvedSpecifier {
+        (*self.resolve_shared(importer, specifier)).clone()
+    }
+
+    fn resolve_uncached(&self, importer: &str, specifier: &str) -> ResolvedSpecifier {
         if specifier.is_empty() {
             return self.unresolved(importer, specifier, "empty specifier");
         }
