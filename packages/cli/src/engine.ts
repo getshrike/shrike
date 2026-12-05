@@ -389,7 +389,8 @@ class EngineClient {
  */
 class SocketEngineClient {
   private socket: Socket | null = null;
-  private buffer = "";
+  private chunks: Buffer[] = [];
+  private bytes = 0;
   private active: PendingRequest | null = null;
   private readonly queue: PendingRequest[] = [];
   private readonly path: string;
@@ -428,8 +429,13 @@ class SocketEngineClient {
     }
     const socket = this.socket;
     this.socket = null;
-    this.buffer = "";
+    this.resetBuffer();
     socket?.destroy();
+  }
+
+  private resetBuffer(): void {
+    this.chunks = [];
+    this.bytes = 0;
   }
 
   private rejectActive(error: Error): void {
@@ -458,7 +464,7 @@ class SocketEngineClient {
       this.active = null;
       const socket = this.socket;
       this.socket = null;
-      this.buffer = "";
+      this.resetBuffer();
       socket?.destroy();
       pending.reject(new EngineUnavailableError(`engine timed out after ${timeoutMs}ms`));
       this.pump();
@@ -470,23 +476,44 @@ class SocketEngineClient {
     if (this.socket !== null) return;
     const socket = createConnection(this.path);
     this.socket = socket;
-    this.buffer = "";
-    socket.setEncoding("utf8");
-    socket.on("data", (chunk: string) => this.onData(socket, chunk));
+    this.resetBuffer();
+    socket.on("data", (chunk: Buffer) => this.onData(socket, chunk));
     socket.on("error", (error: Error) => this.onClose(socket, error));
     socket.on("close", () => this.onClose(socket));
     socket.unref();
   }
 
-  private onData(socket: Socket, chunk: string): void {
+  private onData(socket: Socket, chunk: Buffer): void {
     if (this.socket !== socket) return;
-    this.buffer += chunk;
-    for (;;) {
-      const newline = this.buffer.indexOf("\n");
-      if (newline < 0) break;
-      const line = this.buffer.slice(0, newline).trim();
-      this.buffer = this.buffer.slice(newline + 1);
-      if (line.length === 0) continue;
+    // Responses can be tens of megabytes. Appending to a string per chunk is
+    // quadratic in the response size; keep chunks and concatenate once at the
+    // newline instead.
+    let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(0x0a, offset);
+      if (newline < 0) {
+        const tail = offset === 0 ? chunk : chunk.subarray(offset);
+        this.chunks.push(tail);
+        this.bytes += tail.length;
+        break;
+      }
+      const slice = chunk.subarray(offset, newline);
+      offset = newline + 1;
+      let line: Buffer;
+      if (this.chunks.length === 0) {
+        const trimmed = trimLineBuffer(slice);
+        if (trimmed.length === 0) continue;
+        line = Buffer.from(trimmed);
+      } else {
+        if (slice.length > 0) {
+          this.chunks.push(slice);
+          this.bytes += slice.length;
+        }
+        const combined = Buffer.concat(this.chunks, this.bytes);
+        this.resetBuffer();
+        line = trimLineBuffer(combined);
+        if (line.length === 0) continue;
+      }
       const pending = this.active;
       if (pending === null) continue;
       this.active = null;
@@ -494,7 +521,7 @@ class SocketEngineClient {
       logTiming(`engine_${pending.command}_roundtrip`, pending.started);
       pending.resolve({
         id: pending.id,
-        stdout: Buffer.from(line),
+        stdout: line,
         stderr: "",
         exitCode: null,
       });
@@ -505,7 +532,7 @@ class SocketEngineClient {
   private onClose(socket: Socket, error?: Error): void {
     if (this.socket !== socket) return;
     this.socket = null;
-    this.buffer = "";
+    this.resetBuffer();
     const detail = error?.message ?? "engine daemon socket closed";
     this.rejectActive(
       new EngineUnavailableError(

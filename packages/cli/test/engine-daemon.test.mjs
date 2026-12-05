@@ -17,21 +17,19 @@ function script(body) {
   return `import { requestEngine } from ${JSON.stringify(engineUrl)};\n${body}`;
 }
 
-async function child(socketPath, body) {
+async function child(socketPath, body, timeout = 30_000) {
   return run(
     process.execPath,
     ["--input-type=module", "-e", script(body)],
     {
       cwd: packageRoot,
       env: { ...process.env, SHRIKE_ENGINE_SOCKET: socketPath },
-      timeout: 30_000,
+      timeout,
     },
   );
 }
 
-test("SHRIKE_ENGINE_SOCKET routes requests over a resident daemon socket", async () => {
-  const directory = mkdtempSync(join(scratch, "shrike-engine-socket-"));
-  const socketPath = join(directory, "engine.sock");
+async function serve(socketPath, respond) {
   const server = createServer((socket) => {
     let buffer = "";
     socket.setEncoding("utf8");
@@ -43,17 +41,25 @@ test("SHRIKE_ENGINE_SOCKET routes requests over a resident daemon socket", async
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
         if (!line.trim()) continue;
-        const request = JSON.parse(line);
-        socket.write(`${JSON.stringify({
-          protocolVersion: "1.0",
-          id: request.id,
-          ok: true,
-          result: { command: request.command, payload: request.payload },
-        })}\n`);
+        respond(JSON.parse(line), socket);
       }
     });
   });
   await new Promise((done) => server.listen(socketPath, done));
+  return server;
+}
+
+test("SHRIKE_ENGINE_SOCKET routes requests over a resident daemon socket", async () => {
+  const directory = mkdtempSync(join(scratch, "shrike-engine-socket-"));
+  const socketPath = join(directory, "engine.sock");
+  const server = await serve(socketPath, (request, socket) => {
+    socket.write(`${JSON.stringify({
+      protocolVersion: "1.0",
+      id: request.id,
+      ok: true,
+      result: { command: request.command, payload: request.payload },
+    })}\n`);
+  });
   try {
     const { stdout, stderr } = await child(
       socketPath,
@@ -66,6 +72,38 @@ test("SHRIKE_ENGINE_SOCKET routes requests over a resident daemon socket", async
       first: { command: "ping", payload: { n: 1 } },
       second: { command: "ping", payload: { n: 2 } },
     });
+  } finally {
+    await new Promise((done) => server.close(done));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a large daemon response is buffered once, not per chunk", async () => {
+  const directory = mkdtempSync(join(scratch, "shrike-engine-large-"));
+  const socketPath = join(directory, "engine.sock");
+  const body = "x".repeat(20 * 1024 * 1024);
+  const server = await serve(socketPath, (request, socket) => {
+    socket.write(`${JSON.stringify({
+      protocolVersion: "1.0",
+      id: request.id,
+      ok: true,
+      result: { body },
+    })}\n`);
+  });
+  try {
+    const started = performance.now();
+    const { stdout, stderr } = await child(
+      socketPath,
+      'const result = await requestEngine("analyze", {});\n' +
+        "console.log(result.body.length);\n",
+    );
+    const elapsed = performance.now() - started;
+    assert.equal(stderr.trim(), "");
+    assert.equal(stdout.trim(), String(body.length));
+    assert.ok(
+      elapsed < 5_000,
+      `a ${body.length}-byte response took ${Math.round(elapsed)}ms; the client is copying the buffer quadratically`,
+    );
   } finally {
     await new Promise((done) => server.close(done));
     rmSync(directory, { recursive: true, force: true });
