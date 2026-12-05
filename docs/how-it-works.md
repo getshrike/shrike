@@ -451,6 +451,12 @@ the next start. Request ids match
 request fails closed and the next request starts a fresh process; stdout
 carries protocol frames only and diagnostics stay on stderr.
 
+Set `SHRIKE_ENGINE_SOCKET=<path>` to make the CLI send its engine protocol
+requests over that socket instead of spawning a per-invocation engine. A
+missing or closed socket fails the request closed with the path and the daemon
+start command in the error; the next request reconnects. Leave the variable
+unset for the default one-process-per-invocation behavior.
+
 A persistent session also keeps parsed file summaries in memory, keyed by the
 cache directory and the same content-addressed shard key as the postcard
 cache. Consecutive commands for one checkout therefore skip both parsing and

@@ -370,9 +370,10 @@ delta exit code.
 
 One CLI package (`getshrike`, with `shrike` and `getshrike` bins) resolves a
 native engine from `SHRIKE_ENGINE`, a repository build, the installed platform
-package, then `PATH`. Packaged binaries require a SHA-256 sidecar; releases
-add attestations, keyless signing, and npm provenance. See
-[release.md](release.md).
+package, then `PATH`. Set `SHRIKE_ENGINE_SOCKET` to route requests through a
+resident `shrike-engine daemon` instead of starting an engine per invocation.
+Packaged binaries require a SHA-256 sidecar; releases add attestations, keyless
+signing, and npm provenance. See [release.md](release.md).
 
 ## Framework and entry coverage
 

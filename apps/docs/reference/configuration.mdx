@@ -129,6 +129,7 @@ A malformed config exits `2`. Common messages:
 | Variable | Effect |
 | --- | --- |
 | `SHRIKE_ENGINE` | Explicit path to the native engine binary; checked first. |
+| `SHRIKE_ENGINE_SOCKET` | Unix socket of a resident `shrike-engine daemon`; when set, requests go over the socket instead of spawning a per-invocation engine. |
 | `SHRIKE_ENGINE_TIMEOUT_MS` | Per-request engine timeout, default `60000` ms. |
 | `SHRIKE_CONFIG_TIMEOUT_MS` | Timeout for evaluating an executable config, default `5000` ms. |
 | `SHRIKE_HOOK_BASE` | Base ref used by `shrike hook run` instead of the resolved default branch. |
