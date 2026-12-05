@@ -37,8 +37,12 @@ function walk(directory) {
   const output = [];
   for (const name of readdirSync(directory)) {
     const path = join(directory, name);
-    if (statSync(path).isDirectory()) output.push(...walk(path));
-    else if (name.endsWith(".json")) output.push(path);
+    if (statSync(path).isDirectory()) {
+      // `.shrike` holds generated analysis caches, not checked-in fixtures.
+      if (name !== ".shrike") output.push(...walk(path));
+    } else if (name.endsWith(".json")) {
+      output.push(path);
+    }
   }
   return output;
 }
