@@ -1,9 +1,11 @@
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use shrike_core::SourceTree;
+use shrike_core::{FastMap, SourceTree, fast_map};
 
 use crate::resolver::OverlayFs;
 
@@ -53,11 +55,92 @@ impl ResolvedSpecifier {
     }
 }
 
+pub(crate) trait PairKey {
+    fn pair(&self) -> (&str, &str);
+}
+
+impl PartialEq for dyn PairKey + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.pair() == other.pair()
+    }
+}
+
+impl Eq for dyn PairKey + '_ {}
+
+impl Hash for dyn PairKey + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let (a, b) = self.pair();
+        a.hash(state);
+        b.hash(state);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OwnedPair(pub(crate) String, pub(crate) String);
+
+impl PairKey for OwnedPair {
+    #[inline]
+    fn pair(&self) -> (&str, &str) {
+        (&self.0, &self.1)
+    }
+}
+
+impl Hash for OwnedPair {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self as &dyn PairKey).hash(state);
+    }
+}
+
+impl<'a> Borrow<dyn PairKey + 'a> for OwnedPair {
+    fn borrow(&self) -> &(dyn PairKey + 'a) {
+        self
+    }
+}
+
+pub(crate) struct BorrowedPair<'a>(pub(crate) &'a str, pub(crate) &'a str);
+
+impl PairKey for BorrowedPair<'_> {
+    #[inline]
+    fn pair(&self) -> (&str, &str) {
+        (self.0, self.1)
+    }
+}
+
+pub(crate) const CACHE_SHARDS: usize = 64;
+
+type ResolutionShard = Mutex<FastMap<OwnedPair, Arc<ResolvedSpecifier>>>;
+
+pub(crate) struct ResolutionCache {
+    pub(crate) shards: Box<[ResolutionShard]>,
+}
+
+impl ResolutionCache {
+    pub(crate) fn new() -> Self {
+        let mut shards = Vec::with_capacity(CACHE_SHARDS);
+        for _ in 0..CACHE_SHARDS {
+            shards.push(Mutex::new(fast_map()));
+        }
+        Self {
+            shards: shards.into_boxed_slice(),
+        }
+    }
+}
+
+impl std::fmt::Debug for ResolutionCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResolutionCache")
+            .field("shards", &self.shards.len())
+            .finish()
+    }
+}
+
 #[derive(Debug)]
 pub struct Resolver {
     pub(crate) root: PathBuf,
     pub(crate) files: BTreeSet<String>,
     pub(crate) packages: BTreeMap<String, PackageInfo>,
+    pub(crate) packages_by_dir: FastMap<String, usize>,
     pub resolver_hash: String,
     pub packages_list: Vec<PackageInfo>,
     /// The commit tree this resolver describes, or `None` for the working
@@ -65,4 +148,5 @@ pub struct Resolver {
     pub(crate) tree: Option<Arc<SourceTree>>,
     pub(crate) oxc: oxc_resolver::ResolverGeneric<OverlayFs>,
     pub(crate) path_tsconfigs: Vec<(String, Arc<oxc_resolver::TsConfig>)>,
+    pub(crate) cache: ResolutionCache,
 }

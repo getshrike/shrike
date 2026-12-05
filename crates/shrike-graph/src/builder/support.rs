@@ -1,7 +1,7 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
 
-use shrike_core::symbol_key;
+use rayon::prelude::*;
+use shrike_core::{FastMap, FastSet, fast_map_with_capacity, fast_set, symbol_key};
 use shrike_syntax::DeclarationKind;
 
 pub(crate) use shrike_core::parent_dir;
@@ -9,15 +9,15 @@ pub(crate) use shrike_core::parent_dir;
 use super::Builder;
 use crate::types::EdgeRecord;
 
+pub(super) type AliasMap = FastMap<String, String>;
+pub(super) type NamespaceAliasMap = FastMap<String, Vec<String>>;
+
 /// Local export aliases and re-exports are separate symbols from their target
 /// declarations. Walk each alias chain (breaking cycles deterministically) to
 /// resolve the underlying symbol key.
-pub(super) fn resolve_alias<'a>(
-    aliases: &'a BTreeMap<String, String>,
-    key: &'a str,
-) -> Cow<'a, str> {
+pub(super) fn resolve_alias<'a>(aliases: &'a AliasMap, key: &'a str) -> Cow<'a, str> {
     let mut current = key;
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut seen: FastSet<&str> = fast_set();
     while let Some(next) = aliases.get(current) {
         if !seen.insert(current) {
             break;
@@ -30,28 +30,40 @@ pub(super) fn resolve_alias<'a>(
 impl Builder<'_> {
     /// Collect transitive alias -> target symbol mappings from local export
     /// aliases and explicit named re-exports across the repository once.
-    pub(super) fn collect_symbol_aliases(&self) -> BTreeMap<String, String> {
-        let mut direct = BTreeMap::new();
-        for summary in self.summaries.iter() {
-            for local_export in &summary.local_exports {
-                let alias = symbol_key(&summary.path, &local_export.exported);
-                if let Some(target) = self.local_or_imported(&summary.path, &local_export.local) {
-                    direct.insert(alias, target);
-                }
-            }
-            for re_export in &summary.re_exports {
-                let alias = symbol_key(&summary.path, &re_export.exported);
-                let resolution = self.resolver.resolve(&summary.path, &re_export.source);
-                for target_file in resolution.targets() {
-                    if let Some(target) =
-                        self.resolve_export(target_file, &re_export.imported, &mut BTreeSet::new())
+    pub(super) fn collect_symbol_aliases(&self) -> AliasMap {
+        let pairs: Vec<(String, String)> = self
+            .summaries
+            .par_iter()
+            .filter(|summary| !summary.local_exports.is_empty() || !summary.re_exports.is_empty())
+            .flat_map_iter(|summary| {
+                let mut local = Vec::new();
+                for local_export in &summary.local_exports {
+                    let alias = symbol_key(&summary.path, &local_export.exported);
+                    if let Some(target) = self.local_or_imported(&summary.path, &local_export.local)
                     {
-                        direct.insert(alias.clone(), target);
+                        local.push((alias, target));
                     }
                 }
-            }
+                for re_export in &summary.re_exports {
+                    let alias = symbol_key(&summary.path, &re_export.exported);
+                    let resolution = self
+                        .resolver
+                        .resolve_shared(&summary.path, &re_export.source);
+                    for target_file in resolution.targets() {
+                        if let Some(target) = self.resolve_export(target_file, &re_export.imported)
+                        {
+                            local.push((alias.clone(), target));
+                        }
+                    }
+                }
+                local
+            })
+            .collect();
+        let mut direct: AliasMap = fast_map_with_capacity(pairs.len());
+        for (alias, target) in pairs {
+            direct.insert(alias, target);
         }
-        let mut resolved = BTreeMap::new();
+        let mut resolved = fast_map_with_capacity(direct.len());
         for alias in direct.keys() {
             let target = resolve_alias(&direct, alias);
             if target.as_ref() != alias.as_str() {
@@ -63,24 +75,34 @@ impl Builder<'_> {
 
     /// `export * as ns from "./module"` creates a namespace-like alias symbol
     /// mapping the exported symbol key to all target files of the re-export.
-    pub(super) fn collect_export_all_aliases(&self) -> BTreeMap<String, Vec<String>> {
-        let mut aliases = BTreeMap::new();
-        for summary in self.summaries.iter() {
-            for export_all in &summary.export_alls {
-                let Some(exported) = &export_all.exported else {
-                    continue;
-                };
-                let key = symbol_key(&summary.path, exported);
-                let targets: Vec<String> = self
-                    .resolver
-                    .resolve(&summary.path, &export_all.source)
-                    .targets()
-                    .cloned()
-                    .collect();
-                if !targets.is_empty() {
-                    aliases.insert(key, targets);
+    pub(super) fn collect_export_all_aliases(&self) -> NamespaceAliasMap {
+        let pairs: Vec<(String, Vec<String>)> = self
+            .summaries
+            .par_iter()
+            .filter(|summary| !summary.export_alls.is_empty())
+            .flat_map_iter(|summary| {
+                let mut local = Vec::new();
+                for export_all in &summary.export_alls {
+                    let Some(exported) = &export_all.exported else {
+                        continue;
+                    };
+                    let key = symbol_key(&summary.path, exported);
+                    let targets: Vec<String> = self
+                        .resolver
+                        .resolve_shared(&summary.path, &export_all.source)
+                        .targets()
+                        .cloned()
+                        .collect();
+                    if !targets.is_empty() {
+                        local.push((key, targets));
+                    }
                 }
-            }
+                local
+            })
+            .collect();
+        let mut aliases = fast_map_with_capacity(pairs.len());
+        for (key, targets) in pairs {
+            aliases.insert(key, targets);
         }
         aliases
     }

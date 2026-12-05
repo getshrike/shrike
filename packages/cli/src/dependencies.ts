@@ -50,13 +50,20 @@ export interface SnapshotSymbol {
 }
 
 export interface SnapshotLike {
-  files?: SnapshotFile[];
+  /** File records, or bare paths when the caller already has them. */
+  files?: Array<SnapshotFile | string>;
+  /** Generated file paths, when the caller supplies them separately. */
+  generatedFiles?: string[];
+  /** Paths that failed to parse, when the caller supplies them separately. */
+  unparsedFiles?: string[];
   modules?: SnapshotModule[];
   entries?: SnapshotEntry[];
   /** Symbol keys reachable from an entry. */
   live?: string[];
   /** Symbol records, used to distinguish a dead module from an unparsed one. */
   symbols?: SnapshotSymbol[];
+  /** Module symbol keys, when the caller supplies them without full records. */
+  moduleKeys?: string[];
   /** Dynamic or unresolved accesses that make a package scope incomplete. */
   unknowns?: Array<{ file?: string; package?: string | null }>;
 }
@@ -135,7 +142,6 @@ interface PackageContext {
   name: string;
   directory: string;
   json: PackageJson;
-  files: string[];
   configFiles: string[];
   modules: SnapshotModule[];
   directModules: Set<string>;
@@ -178,8 +184,7 @@ const STANDALONE_PREFIXES = [
   ".storybook/",
 ];
 
-function isTestPath(path: string): boolean {
-  const lower = path.toLowerCase();
+function isTestPath(path: string, lower: string = path.toLowerCase()): boolean {
   return lower.includes(".test.")
     || lower.includes(".spec.")
     || lower.includes("__tests__/")
@@ -191,8 +196,7 @@ function isTestPath(path: string): boolean {
     || lower.startsWith("e2e/");
 }
 
-function isStoryOrFixturePath(path: string): boolean {
-  const lower = path.toLowerCase();
+function isStoryOrFixturePath(path: string, lower: string = path.toLowerCase()): boolean {
   return lower.includes(".stories.")
     || lower.includes(".story.")
     || lower.includes("__fixtures__/")
@@ -208,14 +212,39 @@ function isStoryOrFixturePath(path: string): boolean {
  * dependency-section boundary. Config files run at build time, so importing
  * `eslint` from `eslint.config.mjs` is not a reason to promote it.
  */
-function isDevelopmentModule(path: string): boolean {
-  return isTestPath(path)
-    || isStoryOrFixturePath(path)
-    || CONFIG_FILE.test(path)
+function isDevelopmentModule(path: string, config: boolean = isConfigFile(path)): boolean {
+  const lower = path.toLowerCase();
+  return isTestPath(path, lower)
+    || isStoryOrFixturePath(path, lower)
+    || config
     || STANDALONE_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
 const CONFIG_FILE = /(^|\/)(?:[^/]*\.conf(?:ig)?\.(?:[cm]?[jt]sx?|json)|gatsby-(?:config|node|browser|ssr|shared)\.[cm]?[jt]s|\.(?:eslintrc|prettierrc|babelrc|commitlintrc|lintstagedrc|stylelintrc|swcrc|npmrc)(?:\.[cm]?[jt]sx?|\.json)?|eslint\.config\.[cm]?[jt]s|tsconfig(?:\.[^/]*)?\.json|jsconfig\.json|pnpm-workspace\.yaml|turbo\.json|biome\.jsonc?|renovate\.json|nx\.json|lerna\.json)$/;
+
+// Every name the pattern accepts contains one of these markers. Most source
+// files do not, so the cheap basename check avoids the full regex.
+const CONFIG_BASENAMES = new Set([
+  "turbo.json", "biome.json", "biome.jsonc", "renovate.json", "nx.json",
+  "lerna.json", "pnpm-workspace.yaml",
+]);
+
+function isConfigName(name: string): boolean {
+  if (
+    !name.includes("conf")
+    && !name.includes("rc")
+    && !name.startsWith("gatsby-")
+    && !CONFIG_BASENAMES.has(name)
+  ) {
+    return false;
+  }
+  return CONFIG_FILE.test(name);
+}
+
+function isConfigFile(path: string): boolean {
+  const slash = path.lastIndexOf("/");
+  return isConfigName(slash < 0 ? path : path.slice(slash + 1));
+}
 
 const ASSET_EXTENSION = /\.(?:css|scss|sass|less|styl|svg|png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|pdf|wasm)$/i;
 
@@ -328,12 +357,19 @@ function packageNameOf(
   if (specifier.startsWith("@/") || specifier.startsWith("~/") || specifier.startsWith("#")) return null;
   if (EXTERNAL_URL_SCHEME.test(specifier)) return null;
   if (ASSET_EXTENSION.test(specifier)) return null;
-  const parts = specifier.split("/");
-  const name = parts[0]?.startsWith("@")
-    ? parts.length >= 2
-      ? `${parts[0]}/${parts[1]}`
-      : null
-    : parts[0] || null;
+  let name: string | null;
+  if (specifier.startsWith("@")) {
+    const slash = specifier.indexOf("/");
+    if (slash < 0) {
+      name = null;
+    } else {
+      const second = specifier.indexOf("/", slash + 1);
+      name = second < 0 ? specifier : specifier.slice(0, second);
+    }
+  } else {
+    const slash = specifier.indexOf("/");
+    name = slash < 0 ? specifier : specifier.slice(0, slash);
+  }
   // npm package names are normally lowercase. Legacy packages with mixed case
   // (`JSONStream`) still count when declared in package.json, while
   // undeclared capitalized aliases (`YAML`, `Files`) are ignored.
@@ -462,8 +498,9 @@ export function primeDependencyEvidence(root: string): ScanCache {
   const configs = new Set<string>();
   const development = new Set<string>();
   for (const path of files) {
-    if (CONFIG_FILE.test(path)) configs.add(path);
-    if (isDevelopmentModule(path)) development.add(path);
+    const config = isConfigFile(path);
+    if (config) configs.add(path);
+    if (isDevelopmentModule(path, config)) development.add(path);
   }
   cache.primed = { files, known: new Set(files), configs, development };
   return cache;
@@ -742,7 +779,7 @@ function relevantConfigFiles(
     for (const entry of readdirCached(root, directory, cache)) {
       if (!entry.isFile()) continue;
       const relative = directory === "" ? entry.name : `${directory}/${entry.name}`;
-      if (CONFIG_FILE.test(relative)) files.add(relative);
+      if (isConfigFile(relative)) files.add(relative);
     }
   }
   return [...files].sort();
@@ -915,7 +952,7 @@ function collectPackageSurfaces(
       } else if (entry.isFile()) {
         if (depth <= 4) {
           if (SHELL_EXTENSION.test(entry.name)) surfaces.shell.push(path);
-          if (CONFIG_FILE.test(entry.name)) surfaces.configs.push(path);
+          if (isConfigName(entry.name)) surfaces.configs.push(path);
         }
         if (CSS_EXTENSION.test(entry.name)) surfaces.css.push(path);
         if (MARKUP_EXTENSION.test(entry.name)) surfaces.markup.push(path);
@@ -1033,13 +1070,6 @@ function scriptTokensFor(
   return tokens;
 }
 
-function moduleFilesFor(context: PackageContext): Set<string> {
-  if (context.directory === "") return context.directModules;
-  const files = new Set<string>();
-  for (const module of context.modules) files.add(module.path);
-  return files;
-}
-
 /** Collect every matching package directory (including root `""`) along `path`'s prefixes. */
 function visitMatchingPackageDirs(
   path: string,
@@ -1093,22 +1123,23 @@ export function analyzeDependencies(
   const dirSet = new Set(directories);
   const hasRoot = dirSet.has("");
   // Files, modules, unknowns, and entries name the same paths repeatedly.
-  // Resolve each path's package owners once instead of walking its prefixes
-  // again for every snapshot section.
-  const ownersByPath = new Map<string, string[]>();
+  // Resolve each directory's package owners once instead of walking its
+  // prefixes again for every file in it.
+  const ownersByDir = new Map<string, string[]>();
   const ownersOf = (path: string): string[] => {
-    const cached = ownersByPath.get(path);
+    const slash = path.lastIndexOf("/");
+    const directory = slash < 0 ? "" : path.slice(0, slash);
+    const cached = ownersByDir.get(directory);
     if (cached !== undefined) return cached;
     const owners: string[] = [];
-    visitMatchingPackageDirs(path, dirSet, hasRoot, (directory) => {
-      owners.push(directory);
+    visitMatchingPackageDirs(directory, dirSet, hasRoot, (owner) => {
+      owners.push(owner);
     });
-    ownersByPath.set(path, owners);
+    ownersByDir.set(directory, owners);
     return owners;
   };
   const scriptTokensByDir = new Map<string, Set<string>>();
   const buckets = new Map<string, {
-    files: string[];
     configFiles: string[];
     modules: SnapshotModule[];
     directModules: Set<string>;
@@ -1122,7 +1153,6 @@ export function analyzeDependencies(
     }
     scriptTokensByDir.set(directory, tokens);
     buckets.set(directory, {
-      files: [],
       configFiles: [],
       modules: [],
       directModules: new Set(),
@@ -1132,19 +1162,37 @@ export function analyzeDependencies(
   }
 
   const modules = snapshot.modules ?? [];
-  const generatedFiles = new Set<string>();
-  const unparsedFiles = new Set<string>();
-  for (const file of snapshot.files ?? []) {
-    if (file.generated === true) generatedFiles.add(file.path);
-    if (file.parseStatus === "error") unparsedFiles.add(file.path);
-    const isConfig = cache.primed !== null && cache.primed.known.has(file.path)
-      ? cache.primed.configs.has(file.path)
-      : CONFIG_FILE.test(file.path);
-    for (const directory of ownersOf(file.path)) {
-      const bucket = buckets.get(directory);
-      if (!bucket) continue;
-      bucket.files.push(file.path);
-      if (isConfig) bucket.configFiles.push(file.path);
+  const files = snapshot.files ?? [];
+  const generatedFiles = new Set<string>(snapshot.generatedFiles ?? []);
+  const unparsedFiles = new Set<string>(snapshot.unparsedFiles ?? []);
+  const snapshotPaths = new Set<string>();
+  for (const file of files) {
+    const path = typeof file === "string" ? file : file.path;
+    snapshotPaths.add(path);
+    if (snapshot.generatedFiles === undefined && typeof file !== "string" && file.generated === true) {
+      generatedFiles.add(path);
+    }
+    if (snapshot.unparsedFiles === undefined && typeof file !== "string" && file.parseStatus === "error") {
+      unparsedFiles.add(path);
+    }
+  }
+  // Config files are the only per-file fact the package buckets need. When
+  // the evidence walk already classified every file, filter that set instead
+  // of rechecking every snapshot file against the config pattern.
+  if (cache.primed !== null) {
+    const { configs, known } = cache.primed;
+    for (const path of configs) {
+      if (!snapshotPaths.has(path)) continue;
+      for (const directory of ownersOf(path)) buckets.get(directory)?.configFiles.push(path);
+    }
+    for (const path of snapshotPaths) {
+      if (known.has(path) || !isConfigFile(path)) continue;
+      for (const directory of ownersOf(path)) buckets.get(directory)?.configFiles.push(path);
+    }
+  } else {
+    for (const path of snapshotPaths) {
+      if (!isConfigFile(path)) continue;
+      for (const directory of ownersOf(path)) buckets.get(directory)?.configFiles.push(path);
     }
   }
 
@@ -1179,17 +1227,29 @@ export function analyzeDependencies(
   // liveness data, or when the module symbol is missing (a parse failure), the
   // module stays live: dependency findings must fail closed.
   const liveSymbols = snapshot.live ? new Set(snapshot.live) : null;
-  const moduleKeys = new Set<string>();
-  for (const symbol of snapshot.symbols ?? []) {
-    if (symbol.kind === "module") moduleKeys.add(symbol.key);
+  // Precompute the dead module paths once. The inner loop asks about every
+  // module, so rebuilding `path#__module__` there costs a string per file.
+  let deadModules: Set<string> | null = null;
+  if (liveSymbols) {
+    deadModules = new Set<string>();
+    if (snapshot.moduleKeys) {
+      for (const key of snapshot.moduleKeys) {
+        if (key.endsWith("#__module__") && !liveSymbols.has(key)) {
+          deadModules.add(key.slice(0, -"#__module__".length));
+        }
+      }
+    } else {
+      for (const symbol of snapshot.symbols ?? []) {
+        if (
+          symbol.kind === "module"
+          && symbol.key.endsWith("#__module__")
+          && !liveSymbols.has(symbol.key)
+        ) {
+          deadModules.add(symbol.key.slice(0, -"#__module__".length));
+        }
+      }
+    }
   }
-  const moduleIsLive = (path: string): boolean => {
-    if (!liveSymbols) return true;
-    const key = `${path}#__module__`;
-    if (!moduleKeys.has(key)) return true;
-    return liveSymbols.has(key);
-  };
-
   const allNames = new Set<string>();
   const contexts: PackageContext[] = [];
   const contextByDir = new Map<string, PackageContext>();
@@ -1201,7 +1261,6 @@ export function analyzeDependencies(
       name,
       directory,
       json,
-      files: bucket.files,
       configFiles: bucket.configFiles,
       modules: bucket.modules,
       directModules: bucket.directModules,
@@ -1283,7 +1342,7 @@ export function analyzeDependencies(
       deadImporters.set(name, list);
     };
     for (const module of context.modules) {
-      const live = moduleIsLive(module.path);
+      const live = deadModules === null || !deadModules.has(module.path);
       const development = cache.primed !== null && cache.primed.known.has(module.path)
         ? cache.primed.development.has(module.path)
         : isDevelopmentModule(module.path);
@@ -1579,7 +1638,10 @@ export function analyzeDependencies(
       }
     }
 
-    const moduleFiles = moduleFilesFor(context);
+    // A nested package's module list already contains exactly its own
+    // subtree. Only the root list also carries workspace children, which are
+    // analyzed under their own packages instead.
+    const moduleFiles = context.directory === "" ? context.directModules : null;
     // A nested workspace package can import a dependency hoisted to an
     // ancestor package. That is not an unlisted dependency.
     const ancestorDeclarations = new Set<string>();
@@ -1595,7 +1657,7 @@ export function analyzeDependencies(
     const byName = new Map<string, { importedBy: string[]; specifiers: string[] }>();
     const transitiveByName = new Map<string, { importedBy: string[]; specifiers: string[] }>();
     for (const module of context.modules) {
-      if (!moduleFiles.has(module.path)) continue;
+      if (moduleFiles !== null && !moduleFiles.has(module.path)) continue;
       if (
         context.directory === "" &&
         STANDALONE_PREFIXES.some((prefix) => module.path.startsWith(prefix))

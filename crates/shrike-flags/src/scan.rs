@@ -11,7 +11,8 @@ use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span as OxcSpan};
-use shrike_core::{LineIndex, Span};
+use rayon::prelude::*;
+use shrike_core::{FastMap, LineIndex, Span, fast_map};
 use shrike_syntax::{VarKey, binding_key, path_segments, reference_key, static_string};
 
 use crate::types::{
@@ -454,13 +455,16 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
     let mut identical: BTreeSet<String> = BTreeSet::new();
     let mut empty: BTreeSet<String> = BTreeSet::new();
     let mut dynamic_files = Vec::new();
-    for input in inputs {
-        if input.generated || input.parse_status != "ok" {
-            continue;
-        }
-        let Some(facts) = scan_file(input) else {
-            continue;
-        };
+    let scanned: Vec<(&FlagInput, FileFacts)> = inputs
+        .par_iter()
+        .filter_map(|input| {
+            if input.generated || input.parse_status != "ok" {
+                return None;
+            }
+            scan_file(input).map(|facts| (input, facts))
+        })
+        .collect();
+    for (input, facts) in scanned {
         for read in facts.reads {
             add_site(
                 &mut flags,
@@ -667,15 +671,19 @@ pub fn annotate_dead_guards(report: &mut FlagsReport, dead: &[(String, Span)]) {
     if dead.is_empty() {
         return;
     }
+    let mut dead_by_file: FastMap<&str, Vec<&Span>> = fast_map();
+    for (file, span) in dead {
+        dead_by_file.entry(file.as_str()).or_default().push(span);
+    }
     for flag in &mut report.flags {
         if flag.dynamic {
             continue;
         }
         let guards_dead = flag.branches.iter().any(|branch| {
-            dead.iter().any(|(file, span)| {
-                *file == branch.file
-                    && branch.span.start <= span.start
-                    && span.end <= branch.span.end
+            dead_by_file.get(branch.file.as_str()).is_some_and(|spans| {
+                spans
+                    .iter()
+                    .any(|span| branch.span.start <= span.start && span.end <= branch.span.end)
             })
         });
         if guards_dead {

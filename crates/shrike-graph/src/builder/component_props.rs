@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use shrike_core::{Diagnostic, TIMING_ENV};
+use shrike_core::{Diagnostic, FastMap, FastSet, TIMING_ENV, fast_map, fast_set};
 use shrike_core::{module_symbol_key, symbol_key};
 use shrike_syntax::ParseStatus;
 
@@ -35,7 +35,7 @@ impl<'a> Builder<'a> {
     /// never reads. `live` is the symbol-level reachable set, so a prop on a
     /// dead component is not reported twice: the component itself is already
     /// a deletion candidate.
-    pub(super) fn detect_unused_component_props(&mut self, live: &BTreeSet<String>) {
+    pub(super) fn detect_unused_component_props(&mut self, live: &FastSet<String>) {
         if !self.project_uses_react() {
             return;
         }
@@ -93,7 +93,7 @@ impl<'a> Builder<'a> {
     /// whenever the consumer set is open (a value escape, a namespace import, a
     /// spread attribute, an entry or public API surface) or when there is no
     /// known render site at all.
-    pub(super) fn detect_absent_component_props(&self, live: &BTreeSet<String>) -> Vec<Diagnostic> {
+    pub(super) fn detect_absent_component_props(&self, live: &FastSet<String>) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
         if !self.project_uses_react() {
             return diagnostics;
@@ -353,8 +353,8 @@ impl<'a> Builder<'a> {
     /// `resolve_export` returns the alias symbol itself for a barrel, so the
     /// absent-prop rule follows the same re-export edges the graph uses for
     /// reachability. A cyclic alias set resolves to nothing rather than looping.
-    fn reexport_alias_targets(&self) -> BTreeMap<String, BTreeSet<String>> {
-        let mut direct: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    fn reexport_alias_targets(&self) -> FastMap<String, FastSet<String>> {
+        let mut direct: FastMap<String, FastSet<String>> = fast_map();
         for edge in &self.edges {
             if edge.kind == "re-export" {
                 direct
@@ -363,25 +363,29 @@ impl<'a> Builder<'a> {
                     .insert(edge.target.clone());
             }
         }
-        let mut resolved = BTreeMap::new();
-        for alias in direct.keys() {
-            let mut origins = BTreeSet::new();
-            let mut seen = BTreeSet::new();
-            let mut stack = vec![alias.clone()];
-            while let Some(key) = stack.pop() {
-                if !seen.insert(key.clone()) {
-                    continue;
-                }
-                match direct.get(&key) {
-                    Some(targets) => stack.extend(targets.iter().cloned()),
-                    None => {
-                        origins.insert(key);
+        // Each alias walks its own re-export chain. The chains are independent,
+        // so resolve them in parallel; the returned map is only queried by
+        // key, and every consumer collects into a sorted set.
+        direct
+            .par_iter()
+            .map(|(alias, _)| {
+                let mut origins = fast_set();
+                let mut seen = fast_set();
+                let mut stack = vec![alias.clone()];
+                while let Some(key) = stack.pop() {
+                    if !seen.insert(key.clone()) {
+                        continue;
+                    }
+                    match direct.get(&key) {
+                        Some(targets) => stack.extend(targets.iter().cloned()),
+                        None => {
+                            origins.insert(key);
+                        }
                     }
                 }
-            }
-            resolved.insert(alias.clone(), origins);
-        }
-        resolved
+                (alias.clone(), origins)
+            })
+            .collect()
     }
 
     /// Every declaration key exposed from a public package file or an entry.
@@ -389,7 +393,7 @@ impl<'a> Builder<'a> {
     /// followed through the resolver so a barrel cannot hide a public surface.
     fn public_component_surface(
         &self,
-        aliases: &BTreeMap<String, BTreeSet<String>>,
+        aliases: &FastMap<String, FastSet<String>>,
     ) -> BTreeSet<String> {
         let mut roots: Vec<String> = self.public_files.iter().cloned().collect();
         for entry in &self.entries {
@@ -405,7 +409,7 @@ impl<'a> Builder<'a> {
     fn export_surface(
         &self,
         roots: &[String],
-        aliases: &BTreeMap<String, BTreeSet<String>>,
+        aliases: &FastMap<String, FastSet<String>>,
     ) -> BTreeSet<String> {
         let mut surface = BTreeSet::new();
         let mut queue = roots.to_vec();
@@ -439,11 +443,11 @@ impl<'a> Builder<'a> {
     }
 }
 
-fn origin_keys(aliases: &BTreeMap<String, BTreeSet<String>>, key: &str) -> BTreeSet<String> {
+fn origin_keys(aliases: &FastMap<String, FastSet<String>>, key: &str) -> Vec<String> {
     aliases
         .get(key)
-        .cloned()
-        .unwrap_or_else(|| BTreeSet::from([key.to_string()]))
+        .map(|origins| origins.iter().cloned().collect())
+        .unwrap_or_else(|| vec![key.to_string()])
 }
 
 #[cfg(test)]

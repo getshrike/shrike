@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use shrike_core::{EngineConfig, SourceTree, normalize_relative};
+use shrike_core::{EngineConfig, FastMap, SourceTree, fast_map_with_capacity, normalize_relative};
 
 use crate::path::{normalize_path, parent_dir};
 use crate::types::PackageInfo;
@@ -340,6 +340,17 @@ pub(crate) fn load_workspaces(
         }
     }
 
+    struct RawPackage {
+        name: String,
+        directory: String,
+        value: serde_json::Value,
+        conditional_root: Option<String>,
+        exports: BTreeMap<String, String>,
+        export_target_paths: Vec<String>,
+    }
+
+    let mut raw_packages = Vec::new();
+    let mut needs_stem_index = false;
     for directory in directories {
         let manifest = if directory.is_empty() {
             "package.json".to_string()
@@ -364,10 +375,6 @@ pub(crate) fn load_workspaces(
         let mut export_target_paths = Vec::new();
         let mut conditional_root = None;
         if let Some(map) = value.get("exports").and_then(serde_json::Value::as_object) {
-            // `exports` is either a subpath map (`"."`, `"./react"`, ...) or a
-            // bare conditions object (`types`, `import`, `default`, ...). The
-            // bare form describes the package root and is common in small
-            // libraries.
             if !map.keys().any(|key| key.starts_with('.')) {
                 let root = serde_json::Value::Object(map.clone());
                 conditional_root = export_target(&root);
@@ -378,14 +385,40 @@ pub(crate) fn load_workspaces(
                 if let Some(target) = export_target(target) {
                     exports.insert(key.clone(), join_package_path(&directory, &target));
                 }
-                // Every condition can name a distinct public source file
-                // (`react-server`, `worker`, `types`, ...). A package that
-                // publishes the same root through several conditions still
-                // has all of those source files as public API.
                 if key == "." || key.starts_with("./") {
                     export_target_paths.extend(targets);
                 }
             }
+        }
+        if !export_target_paths.is_empty() {
+            needs_stem_index = true;
+        }
+        raw_packages.push(RawPackage {
+            name: name.to_string(),
+            directory,
+            value,
+            conditional_root,
+            exports,
+            export_target_paths,
+        });
+    }
+
+    let stem_index = needs_stem_index.then(|| FileStemIndex::new(files));
+
+    for RawPackage {
+        name,
+        directory,
+        value,
+        conditional_root,
+        exports,
+        export_target_paths,
+    } in raw_packages
+    {
+        // A nested example may reuse the root package's name. Keep the
+        // shallowest declaration so self-references resolve to the real
+        // package, not the example that consumes it.
+        if packages.contains_key(&name) {
+            continue;
         }
         let declared_entry = exports
             .get(".")
@@ -425,22 +458,18 @@ pub(crate) fn load_workspaces(
         if let Some(entry) = &entry {
             public_sources.insert(entry.clone());
         }
-        for target in &export_target_paths {
-            let target = join_package_path(&directory, target);
-            public_sources.extend(export_source_files(&directory, &target, files));
+        if let Some(ref index) = stem_index {
+            for target in &export_target_paths {
+                let target = join_package_path(&directory, target);
+                public_sources.extend(export_source_files(&directory, &target, files, index));
+            }
         }
         let script_files = package_script_files(&directory, &value, files);
         let metro = package_uses_metro(&value);
-        // A nested example may reuse the root package's name. Keep the
-        // shallowest declaration so self-references resolve to the real
-        // package, not the example that consumes it.
-        if packages.contains_key(name) {
-            continue;
-        }
         packages.insert(
-            name.to_string(),
+            name.clone(),
             PackageInfo {
-                name: name.to_string(),
+                name,
                 directory,
                 entry,
                 exports,
@@ -510,6 +539,41 @@ fn source_entry(directory: &str, files: &BTreeSet<String>) -> Option<String> {
         .find(|candidate| files.contains(candidate))
 }
 
+struct FileStemIndex<'a> {
+    by_stem: FastMap<&'a str, Vec<&'a str>>,
+    sorted_with_stem: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> FileStemIndex<'a> {
+    fn new(files: &'a BTreeSet<String>) -> Self {
+        let mut by_stem: FastMap<&'a str, Vec<&'a str>> = fast_map_with_capacity(files.len());
+        let mut sorted_with_stem = Vec::with_capacity(files.len());
+        for file in files {
+            if let Some(stem) = code_stem(file) {
+                by_stem.entry(stem).or_default().push(file.as_str());
+                sorted_with_stem.push((file.as_str(), stem));
+            }
+        }
+        Self {
+            by_stem,
+            sorted_with_stem,
+        }
+    }
+
+    fn in_directory(&self, directory: &str) -> &[(&'a str, &'a str)] {
+        if directory.is_empty() {
+            return &self.sorted_with_stem;
+        }
+        let prefix = format!("{directory}/");
+        let start = self
+            .sorted_with_stem
+            .partition_point(|(file, _)| *file < prefix.as_str());
+        let end = start
+            + self.sorted_with_stem[start..].partition_point(|(file, _)| file.starts_with(&prefix));
+        &self.sorted_with_stem[start..end]
+    }
+}
+
 /// Map one declared `exports` target (usually build output) to the source
 /// files that implement it. Wildcard targets (`./*`) match every analyzed
 /// source file at the corresponding location.
@@ -517,6 +581,7 @@ fn export_source_files(
     directory: &str,
     target: &str,
     files: &BTreeSet<String>,
+    stem_index: &FileStemIndex<'_>,
 ) -> BTreeSet<String> {
     if !target.contains('*') && !shrike_core::is_declaration_file(target) && files.contains(target)
     {
@@ -581,12 +646,18 @@ fn export_source_files(
     let mut sources = BTreeSet::new();
     for pattern in patterns {
         let pattern = join_package_path(directory, &pattern);
-        for file in files {
-            let Some(file_stem) = code_stem(file) else {
-                continue;
-            };
-            if wildcard_match(&pattern, file_stem) {
-                sources.insert(file.clone());
+        if !pattern.contains('*') {
+            if let Some(matches) = stem_index.by_stem.get(pattern.as_str()) {
+                for &file in matches {
+                    sources.insert(file.to_string());
+                }
+            }
+            continue;
+        }
+        let parts: Vec<&str> = pattern.split('*').collect();
+        for &(file, file_stem) in stem_index.in_directory(directory) {
+            if wildcard_parts_match(&parts, file_stem) {
+                sources.insert(file.to_string());
             }
         }
     }
@@ -631,10 +702,9 @@ fn code_stem(path: &str) -> Option<&str> {
 /// Match a path against a pattern where `*` matches any substring, including
 /// `/`. Package export patterns use this broader meaning; the repository glob
 /// matcher deliberately does not.
-fn wildcard_match(pattern: &str, candidate: &str) -> bool {
-    let parts: Vec<&str> = pattern.split('*').collect();
+fn wildcard_parts_match(parts: &[&str], candidate: &str) -> bool {
     if parts.len() == 1 {
-        return pattern == candidate;
+        return parts[0] == candidate;
     }
     let Some(mut rest) = candidate.strip_prefix(parts[0]) else {
         return false;

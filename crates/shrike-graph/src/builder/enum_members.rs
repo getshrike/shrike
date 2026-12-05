@@ -16,10 +16,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use shrike_core::{Diagnostic, TIMING_ENV, symbol_key};
+use shrike_core::{Diagnostic, FastSet, TIMING_ENV, symbol_key};
 use shrike_syntax::{DynamicSpecifier, MemberAccess, ModuleRefs, ParseStatus};
 
-use super::support::resolve_alias;
+use super::support::{AliasMap, NamespaceAliasMap, resolve_alias};
 
 use super::Builder;
 
@@ -45,9 +45,9 @@ impl<'a> Builder<'a> {
     /// one deletion candidate, so its members are not reported separately.
     pub(super) fn detect_unused_enum_members(
         &self,
-        live: &BTreeSet<String>,
-        aliases: &BTreeMap<String, String>,
-        namespace_aliases: &BTreeMap<String, Vec<String>>,
+        live: &FastSet<String>,
+        aliases: &AliasMap,
+        namespace_aliases: &NamespaceAliasMap,
     ) -> Vec<Diagnostic> {
         let timing = std::env::var_os(TIMING_ENV).is_some();
         let mut diagnostics = Vec::new();
@@ -192,8 +192,8 @@ impl<'a> Builder<'a> {
         &self,
         path: &str,
         refs: &ModuleRefs,
-        aliases: &BTreeMap<String, String>,
-        namespace_aliases: &BTreeMap<String, Vec<String>>,
+        aliases: &AliasMap,
+        namespace_aliases: &NamespaceAliasMap,
         enums_by_file: &BTreeMap<String, Vec<String>>,
         usage: &mut BTreeMap<String, EnumUsage>,
     ) {
@@ -223,8 +223,8 @@ impl<'a> Builder<'a> {
         &self,
         path: &str,
         member: &MemberAccess,
-        aliases: &BTreeMap<String, String>,
-        namespace_aliases: &BTreeMap<String, Vec<String>>,
+        aliases: &AliasMap,
+        namespace_aliases: &NamespaceAliasMap,
         enums_by_file: &BTreeMap<String, Vec<String>>,
         usage: &mut BTreeMap<String, EnumUsage>,
     ) {
@@ -254,9 +254,7 @@ impl<'a> Builder<'a> {
             for target in targets {
                 match &member.property {
                     Some(property) => {
-                        if let Some(target_key) =
-                            self.resolve_export(target, property, &mut BTreeSet::new())
-                        {
+                        if let Some(target_key) = self.resolve_export(target, property) {
                             let target_key = resolve_alias(aliases, &target_key);
                             if self.is_enum_symbol(target_key.as_ref()) {
                                 usage
@@ -276,8 +274,8 @@ impl<'a> Builder<'a> {
         &self,
         path: &str,
         name: &str,
-        aliases: &BTreeMap<String, String>,
-        namespace_aliases: &BTreeMap<String, Vec<String>>,
+        aliases: &AliasMap,
+        namespace_aliases: &NamespaceAliasMap,
         enums_by_file: &BTreeMap<String, Vec<String>>,
         usage: &mut BTreeMap<String, EnumUsage>,
     ) {
@@ -308,7 +306,7 @@ impl<'a> Builder<'a> {
     fn collect_dynamic_enum_uses(
         &self,
         summary: &shrike_syntax::FileSummary,
-        aliases: &BTreeMap<String, String>,
+        aliases: &AliasMap,
         enums_by_file: &BTreeMap<String, Vec<String>>,
         usage: &mut BTreeMap<String, EnumUsage>,
     ) {
@@ -323,8 +321,7 @@ impl<'a> Builder<'a> {
             match &dynamic.imported {
                 Some(names) => {
                     for name in names {
-                        if let Some(key) = self.resolve_export(&target, name, &mut BTreeSet::new())
-                        {
+                        if let Some(key) = self.resolve_export(&target, name) {
                             let key = resolve_alias(aliases, &key);
                             if self.is_enum_symbol(key.as_ref()) {
                                 usage.entry(key.into_owned()).or_default().credit_all();

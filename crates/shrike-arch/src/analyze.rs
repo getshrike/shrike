@@ -5,8 +5,10 @@ use crate::types::{
     ZoneRule,
 };
 use globset::{Glob, GlobMatcher, GlobSet, GlobSetBuilder};
-use shrike_core::module_symbol_key;
-use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, hash_bytes};
+use shrike_core::{
+    DEFAULT_REPORT_SCHEMA_VERSION, FastMap, FastSet, fast_map, fast_map_with_capacity, fast_set,
+    hash_bytes, module_symbol_key,
+};
 use shrike_graph::GraphSnapshot;
 
 struct ZoneMatcher {
@@ -148,10 +150,6 @@ fn preset_rules(preset: &str) -> Vec<ZoneRule> {
     }
 }
 
-fn file_for_symbol<'a>(snapshot: &'a GraphSnapshot, key: &str) -> Option<&'a str> {
-    snapshot.symbol(key).map(|symbol| symbol.file.as_str())
-}
-
 fn zone_for<'a>(matchers: &'a [ZoneMatcher], file: &str) -> Option<&'a ZoneMatcher> {
     matchers
         .iter()
@@ -165,44 +163,30 @@ fn cycle_id(symbols: &BTreeSet<String>) -> String {
     format!("cyc:{}", &hex[..16])
 }
 
-fn has_self_edge(snapshot: &GraphSnapshot, symbol: &str) -> bool {
-    snapshot
-        .edges
-        .iter()
-        .any(|edge| edge.source == symbol && edge.target == symbol)
-}
-
 /// Shortest closed walk through `start` inside one cycle. The walk starts and
 /// ends at the smallest symbol key so the path is deterministic.
-fn shortest_cycle_path(snapshot: &GraphSnapshot, symbols: &BTreeSet<String>) -> Vec<String> {
+fn shortest_cycle_path(
+    cycle_edges: &FastMap<&str, Vec<&str>>,
+    symbols: &BTreeSet<String>,
+) -> Vec<String> {
     let Some(start) = symbols.iter().next().cloned() else {
         return Vec::new();
     };
-    let mut adjacency: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for edge in &snapshot.edges {
-        if symbols.contains(&edge.source) && symbols.contains(&edge.target) {
-            adjacency
-                .entry(edge.source.as_str())
-                .or_default()
-                .push(edge.target.as_str());
-        }
-    }
-    for targets in adjacency.values_mut() {
-        targets.sort_unstable();
-        targets.dedup();
-    }
 
-    let mut parent: BTreeMap<&str, &str> = BTreeMap::new();
-    let mut visited: BTreeSet<&str> = BTreeSet::new();
+    let mut parent: FastMap<&str, &str> = fast_map();
+    let mut visited: FastSet<&str> = fast_set();
     let mut queue: VecDeque<&str> = VecDeque::new();
     visited.insert(start.as_str());
     queue.push_back(start.as_str());
     while let Some(node) = queue.pop_front() {
-        let Some(targets) = adjacency.get(node) else {
+        let Some(targets) = cycle_edges.get(node) else {
             continue;
         };
-        for target in targets {
-            if *target == start {
+        for &target in targets {
+            if !symbols.contains(target) {
+                continue;
+            }
+            if target == start {
                 if node == start {
                     return vec![start.clone(), start];
                 }
@@ -250,6 +234,23 @@ pub fn analyze(snapshot: &GraphSnapshot, options: &ArchOptions) -> ArchReport {
     }
     let matchers: Vec<ZoneMatcher> = rules.iter().filter_map(build_matcher).collect();
 
+    let mut symbol_files = fast_map_with_capacity(snapshot.symbols.len());
+    for symbol in &snapshot.symbols {
+        symbol_files
+            .entry(symbol.key.as_str())
+            .or_insert(symbol.file.as_str());
+    }
+
+    let need_self_loops = snapshot.sccs.iter().any(|scc| scc.len() == 1);
+    let mut self_loops = fast_set();
+    if need_self_loops {
+        for edge in &snapshot.edges {
+            if edge.source == edge.target {
+                self_loops.insert(edge.source.as_str());
+            }
+        }
+    }
+
     // The graph reports an SCC per symbol layer: a module cycle and a function
     // cycle between the same files are two SCCs. Architecture cycles are file
     // cycles, so merge them by file set instead of reporting the same boundary
@@ -257,44 +258,75 @@ pub fn analyze(snapshot: &GraphSnapshot, options: &ArchOptions) -> ArchReport {
     let mut by_files: BTreeMap<Vec<String>, BTreeSet<String>> = BTreeMap::new();
     for scc in &snapshot.sccs {
         // A single-symbol SCC is a cycle only when it has a self-loop.
-        if scc.len() < 2 && !scc.first().is_some_and(|key| has_self_edge(snapshot, key)) {
+        if scc.len() < 2
+            && !scc
+                .first()
+                .is_some_and(|key| self_loops.contains(key.as_str()))
+        {
             continue;
         }
         let symbols: BTreeSet<String> = scc.iter().cloned().collect();
         let files: Vec<String> = symbols
             .iter()
-            .filter_map(|key| file_for_symbol(snapshot, key))
+            .filter_map(|key| symbol_files.get(key.as_str()).copied())
             .map(ToString::to_string)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
         by_files.entry(files).or_default().extend(symbols);
     }
-    let mut cycles: Vec<CycleRecord> = by_files
-        .into_iter()
-        .map(|(files, symbols)| {
-            let packages: Vec<String> = files
-                .iter()
-                .filter_map(|file| {
-                    snapshot
-                        .files
-                        .iter()
-                        .find(|record| &record.path == file)
-                        .and_then(|record| record.package.clone())
-                })
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            CycleRecord {
-                id: cycle_id(&symbols),
-                size: u32::try_from(symbols.len()).unwrap_or(u32::MAX),
-                files,
-                packages,
-                path: shortest_cycle_path(snapshot, &symbols),
-                symbols: symbols.into_iter().collect(),
+
+    let mut cycles: Vec<CycleRecord> = if by_files.is_empty() {
+        Vec::new()
+    } else {
+        let mut file_packages = fast_map_with_capacity(snapshot.files.len());
+        for file in &snapshot.files {
+            if let Some(pkg) = file.package.as_deref() {
+                file_packages.insert(file.path.as_str(), pkg);
             }
-        })
-        .collect();
+        }
+        let mut all_cycle_symbols = fast_set();
+        for symbols in by_files.values() {
+            for symbol in symbols {
+                all_cycle_symbols.insert(symbol.as_str());
+            }
+        }
+        let mut cycle_edges: FastMap<&str, Vec<&str>> = fast_map();
+        for edge in &snapshot.edges {
+            if all_cycle_symbols.contains(edge.source.as_str())
+                && all_cycle_symbols.contains(edge.target.as_str())
+            {
+                cycle_edges
+                    .entry(edge.source.as_str())
+                    .or_default()
+                    .push(edge.target.as_str());
+            }
+        }
+        for targets in cycle_edges.values_mut() {
+            targets.sort_unstable();
+            targets.dedup();
+        }
+        by_files
+            .into_iter()
+            .map(|(files, symbols)| {
+                let packages: Vec<String> = files
+                    .iter()
+                    .filter_map(|file| file_packages.get(file.as_str()).copied())
+                    .map(ToString::to_string)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                CycleRecord {
+                    id: cycle_id(&symbols),
+                    size: u32::try_from(symbols.len()).unwrap_or(u32::MAX),
+                    files,
+                    packages,
+                    path: shortest_cycle_path(&cycle_edges, &symbols),
+                    symbols: symbols.into_iter().collect(),
+                }
+            })
+            .collect()
+    };
     cycles.sort_by(|left, right| {
         right
             .size
@@ -305,42 +337,49 @@ pub fn analyze(snapshot: &GraphSnapshot, options: &ArchOptions) -> ArchReport {
 
     let mut violations = Vec::new();
     let mut unknown: BTreeMap<String, u32> = BTreeMap::new();
-    for edge in &snapshot.edges {
-        let Some(source_file) = file_for_symbol(snapshot, &edge.source) else {
-            continue;
-        };
-        let Some(target_file) = file_for_symbol(snapshot, &edge.target) else {
-            continue;
-        };
-        let source_zone = zone_for(&matchers, source_file);
-        let target_zone = zone_for(&matchers, target_file);
-        let Some(source_zone) = source_zone else {
-            *unknown.entry(source_file.to_string()).or_default() += 1;
-            continue;
-        };
-        let Some(target_zone) = target_zone else {
-            *unknown.entry(target_file.to_string()).or_default() += 1;
-            continue;
-        };
-        if source_zone.name == target_zone.name {
-            continue;
-        }
-        let denied = source_zone.deny.contains(&target_zone.name);
-        let allowed = source_zone.allow.contains(&target_zone.name);
-        if denied || !allowed {
-            violations.push(ViolationRecord {
-                source: edge.source.clone(),
-                target: edge.target.clone(),
-                source_file: source_file.to_string(),
-                target_file: target_file.to_string(),
-                source_zone: source_zone.name.clone(),
-                target_zone: target_zone.name.clone(),
-                rule: if denied {
-                    format!("{} denies {}", source_zone.name, target_zone.name)
-                } else {
-                    format!("{} may not import {}", source_zone.name, target_zone.name)
-                },
-            });
+    let mut file_zones: FastMap<&str, Option<&ZoneMatcher>> = fast_map();
+    if !matchers.is_empty() {
+        for edge in &snapshot.edges {
+            let Some(&source_file) = symbol_files.get(edge.source.as_str()) else {
+                continue;
+            };
+            let Some(&target_file) = symbol_files.get(edge.target.as_str()) else {
+                continue;
+            };
+            let source_zone = *file_zones
+                .entry(source_file)
+                .or_insert_with(|| zone_for(&matchers, source_file));
+            let target_zone = *file_zones
+                .entry(target_file)
+                .or_insert_with(|| zone_for(&matchers, target_file));
+            let Some(source_zone) = source_zone else {
+                *unknown.entry(source_file.to_string()).or_default() += 1;
+                continue;
+            };
+            let Some(target_zone) = target_zone else {
+                *unknown.entry(target_file.to_string()).or_default() += 1;
+                continue;
+            };
+            if source_zone.name == target_zone.name {
+                continue;
+            }
+            let denied = source_zone.deny.contains(&target_zone.name);
+            let allowed = source_zone.allow.contains(&target_zone.name);
+            if denied || !allowed {
+                violations.push(ViolationRecord {
+                    source: edge.source.clone(),
+                    target: edge.target.clone(),
+                    source_file: source_file.to_string(),
+                    target_file: target_file.to_string(),
+                    source_zone: source_zone.name.clone(),
+                    target_zone: target_zone.name.clone(),
+                    rule: if denied {
+                        format!("{} denies {}", source_zone.name, target_zone.name)
+                    } else {
+                        format!("{} may not import {}", source_zone.name, target_zone.name)
+                    },
+                });
+            }
         }
     }
 

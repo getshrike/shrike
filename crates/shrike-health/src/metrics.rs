@@ -11,7 +11,10 @@ use oxc_ast::ast::{
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_span::{SourceType, Span as OxcSpan};
-use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, LineIndex, is_declaration_file};
+use rayon::prelude::*;
+use shrike_core::{
+    DEFAULT_REPORT_SCHEMA_VERSION, FastMap, LineIndex, fast_map_with_capacity, is_declaration_file,
+};
 
 use crate::types::{
     FileHealth, FunctionHealth, HealthInput, HealthOptions, HealthReport, HealthSummary, Hotspot,
@@ -292,26 +295,29 @@ pub fn cyclomatic_of(source: &str) -> Vec<u32> {
 /// Compute a health report. Generated and unparsed files are excluded.
 #[must_use]
 pub fn analyze(inputs: &[HealthInput], options: &HealthOptions, graph_hash: &str) -> HealthReport {
-    let mut functions: Vec<FunctionHealth> = Vec::new();
-    for input in inputs {
-        if input.generated || input.parse_status != "ok" || is_declaration_file(&input.path) {
-            continue;
-        }
-        let allocator = oxc_allocator::Allocator::default();
-        let parsed = Parser::new(&allocator, &input.source, source_type(&input.path)).parse();
-        if !parsed.errors.is_empty() {
-            continue;
-        }
-        let line_index = LineIndex::new(&input.source);
-        let mut collector = Collector {
-            path: &input.path,
-            line_index: &line_index,
-            functions: Vec::new(),
-            seen: BTreeSet::new(),
-        };
-        collector.visit_program(&parsed.program);
-        functions.extend(collector.functions);
-    }
+    let mut functions: Vec<FunctionHealth> = inputs
+        .par_iter()
+        .filter_map(|input| {
+            if input.generated || input.parse_status != "ok" || is_declaration_file(&input.path) {
+                return None;
+            }
+            let allocator = oxc_allocator::Allocator::default();
+            let parsed = Parser::new(&allocator, &input.source, source_type(&input.path)).parse();
+            if !parsed.errors.is_empty() {
+                return None;
+            }
+            let line_index = LineIndex::new(&input.source);
+            let mut collector = Collector {
+                path: &input.path,
+                line_index: &line_index,
+                functions: Vec::new(),
+                seen: BTreeSet::new(),
+            };
+            collector.visit_program(&parsed.program);
+            Some(collector.functions)
+        })
+        .flatten()
+        .collect();
     functions.sort_by(|left, right| {
         right
             .cyclomatic
@@ -320,7 +326,7 @@ pub fn analyze(inputs: &[HealthInput], options: &HealthOptions, graph_hash: &str
             .then_with(|| left.start_line.cmp(&right.start_line))
     });
 
-    let coverage: BTreeMap<&str, u32> = options
+    let coverage: FastMap<&str, u32> = options
         .coverage
         .iter()
         .map(|entry| {
@@ -341,6 +347,13 @@ pub fn analyze(inputs: &[HealthInput], options: &HealthOptions, graph_hash: &str
         }
     }
 
+    let mut input_lines: FastMap<&str, u32> = fast_map_with_capacity(inputs.len());
+    for input in inputs {
+        input_lines
+            .entry(input.path.as_str())
+            .or_insert(input.lines);
+    }
+
     let mut by_file: BTreeMap<&str, Vec<&FunctionHealth>> = BTreeMap::new();
     for function in &functions {
         by_file
@@ -351,14 +364,11 @@ pub fn analyze(inputs: &[HealthInput], options: &HealthOptions, graph_hash: &str
     let files: Vec<FileHealth> = by_file
         .into_iter()
         .map(|(path, entries)| {
-            let input_lines = inputs
-                .iter()
-                .find(|input| input.path == path)
-                .map_or(0, |input| input.lines);
+            let lines = input_lines.get(path).copied().unwrap_or(0);
             FileHealth {
                 path: path.to_string(),
                 functions: u32::try_from(entries.len()).unwrap_or(0),
-                lines: input_lines,
+                lines,
                 max_cyclomatic: entries
                     .iter()
                     .map(|entry| entry.cyclomatic)

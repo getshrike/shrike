@@ -61,6 +61,7 @@ dependencies = [
  "cfg-if",
  "constant_time_eq",
  "cpufeatures",
+ "rayon-core",
 ]
 
 [[package]]
@@ -1561,6 +1562,7 @@ dependencies = [
 name = "shrike-css"
 version = "1.6.0"
 dependencies = [
+ "rayon",
  "serde",
  "serde_json",
  "shrike-core",
@@ -1624,6 +1626,7 @@ dependencies = [
  "oxc_ast_visit",
  "oxc_semantic",
  "oxc_span",
+ "rayon",
  "serde",
  "serde_json",
  "shrike-core",
@@ -1660,6 +1663,7 @@ dependencies = [
  "oxc_parser",
  "oxc_span",
  "oxc_syntax",
+ "rayon",
  "serde",
  "serde_json",
  "shrike-core",
@@ -1705,6 +1709,7 @@ dependencies = [
  "oxc_ast_visit",
  "oxc_semantic",
  "oxc_span",
+ "rayon",
  "serde",
  "serde_json",
  "shrike-core",

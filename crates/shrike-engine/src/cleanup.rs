@@ -5,13 +5,14 @@
 //! authority. Other analyses (duplication, coverage, type-aware, flags, CSS)
 //! add evidence through their own commands.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use shrike_core::{
     CandidateDetails, CleanupCandidate, CleanupKind, Confidence, DEFAULT_REPORT_SCHEMA_VERSION,
-    Evidence, EvidenceGap, Impact, NO_WITNESS_REASON, Risk, VerificationPlan,
-    confidence_from_evidence, evidence_summary,
+    Evidence, EvidenceGap, FastMap, FastSet, Impact, NO_WITNESS_REASON, Risk, VerificationPlan,
+    confidence_from_evidence, evidence_summary, fast_map, fast_map_with_capacity, fast_set,
+    fast_set_with_capacity,
 };
 use shrike_graph::GraphSnapshot;
 
@@ -269,38 +270,358 @@ fn dead_file_kind(path: &str, options: &CleanupOptions) -> Option<(CleanupKind, 
     }
 }
 
-fn is_framework_entry(snapshot: &GraphSnapshot, path: &str) -> bool {
-    snapshot.entries.iter().any(|entry| {
-        snapshot
-            .symbols
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum TestsCacheKey {
+    File(u32),
+    Scc(usize),
+}
+
+/// Precomputed lookup tables over a [`GraphSnapshot`] so projecting N
+/// candidates takes `O(V + E + N)` instead of scanning symbols, files, edges,
+/// unknowns, and reverse importers on every candidate.
+struct CleanupIndex<'a> {
+    snapshot: &'a GraphSnapshot,
+    files: FastMap<&'a str, &'a shrike_graph::FileRecord>,
+    symbols: FastMap<&'a str, &'a shrike_graph::SymbolRecord>,
+    file_paths: Vec<&'a str>,
+    file_ids: FastMap<&'a str, u32>,
+    in_snapshot_files: Vec<bool>,
+    file_is_test: Vec<bool>,
+    file_importers: Vec<Vec<u32>>,
+    incoming_counts: FastMap<&'a str, usize>,
+    scc_of_symbol: FastMap<&'a str, usize>,
+    scc_file_ids: Vec<Vec<u32>>,
+    unknown_files: FastSet<&'a str>,
+    unknowns_by_file: FastMap<&'a str, Vec<usize>>,
+    unknowns_by_package: FastMap<&'a str, Vec<usize>>,
+    dead_files: FastSet<&'a str>,
+    dead_symbols: FastSet<&'a str>,
+    visited_stamp: Vec<u32>,
+    stamp: u32,
+    queue: Vec<u32>,
+    matched_tests: Vec<&'a str>,
+    tests_cache: FastMap<TestsCacheKey, Vec<String>>,
+    base_plan: VerificationPlan,
+    base_plan_assert: VerificationPlan,
+}
+
+impl<'a> CleanupIndex<'a> {
+    fn new(snapshot: &'a GraphSnapshot) -> Self {
+        let mut files = fast_map_with_capacity(snapshot.files.len());
+        let mut file_paths = Vec::with_capacity(snapshot.files.len());
+        let mut file_ids = fast_map_with_capacity(snapshot.files.len());
+        let mut in_snapshot_files = Vec::with_capacity(snapshot.files.len());
+        let mut file_is_test = Vec::with_capacity(snapshot.files.len());
+
+        let ensure_file = |file_ids: &mut FastMap<&'a str, u32>,
+                           file_paths: &mut Vec<&'a str>,
+                           in_snapshot_files: &mut Vec<bool>,
+                           file_is_test: &mut Vec<bool>,
+                           path: &'a str,
+                           in_snapshot: bool|
+         -> u32 {
+            if let Some(&id) = file_ids.get(path) {
+                if in_snapshot {
+                    in_snapshot_files[id as usize] = true;
+                }
+                return id;
+            }
+            let id = file_paths.len() as u32;
+            file_ids.insert(path, id);
+            file_paths.push(path);
+            in_snapshot_files.push(in_snapshot);
+            file_is_test.push(crate::inputs::is_test_file(path));
+            id
+        };
+
+        for file in &snapshot.files {
+            files.insert(file.path.as_str(), file);
+            ensure_file(
+                &mut file_ids,
+                &mut file_paths,
+                &mut in_snapshot_files,
+                &mut file_is_test,
+                file.path.as_str(),
+                true,
+            );
+        }
+
+        let mut symbols = fast_map_with_capacity(snapshot.symbols.len());
+        let mut symbol_file_id = fast_map_with_capacity(snapshot.symbols.len());
+        for symbol in &snapshot.symbols {
+            symbols.insert(symbol.key.as_str(), symbol);
+            let fid = ensure_file(
+                &mut file_ids,
+                &mut file_paths,
+                &mut in_snapshot_files,
+                &mut file_is_test,
+                symbol.file.as_str(),
+                false,
+            );
+            symbol_file_id.insert(symbol.key.as_str(), fid);
+        }
+
+        let mut incoming_counts = fast_map_with_capacity(snapshot.symbols.len());
+        let mut file_importers = vec![Vec::new(); file_paths.len()];
+        for edge in &snapshot.edges {
+            *incoming_counts.entry(edge.target.as_str()).or_default() += 1;
+            if let (Some(&src), Some(&dst)) = (
+                symbol_file_id.get(edge.source.as_str()),
+                symbol_file_id.get(edge.target.as_str()),
+            ) && src != dst
+            {
+                file_importers[dst as usize].push(src);
+            }
+        }
+        for importers in &mut file_importers {
+            if importers.len() > 1 {
+                importers.sort_unstable();
+                importers.dedup();
+            }
+        }
+
+        let mut scc_of_symbol = fast_map();
+        let mut scc_file_ids = Vec::with_capacity(snapshot.sccs.len());
+        for (idx, scc) in snapshot.sccs.iter().enumerate() {
+            let mut fids = Vec::with_capacity(scc.len());
+            for key in scc {
+                scc_of_symbol.entry(key.as_str()).or_insert(idx);
+                if let Some(&fid) = symbol_file_id.get(key.as_str()) {
+                    fids.push(fid);
+                }
+            }
+            if fids.len() > 1 {
+                fids.sort_unstable();
+                fids.dedup();
+            }
+            scc_file_ids.push(fids);
+        }
+
+        let mut unknown_files = fast_set();
+        let mut unknowns_by_file: FastMap<&'a str, Vec<usize>> = fast_map();
+        let mut unknowns_by_package: FastMap<&'a str, Vec<usize>> = fast_map();
+        for (idx, unknown) in snapshot.unknowns.iter().enumerate() {
+            unknown_files.insert(unknown.file.as_str());
+            unknowns_by_file
+                .entry(unknown.file.as_str())
+                .or_default()
+                .push(idx);
+            if let Some(pkg) = unknown.package.as_deref() {
+                unknowns_by_package.entry(pkg).or_default().push(idx);
+            }
+        }
+
+        let mut dead_files = fast_set_with_capacity(snapshot.unused_files.len());
+        for path in &snapshot.unused_files {
+            dead_files.insert(path.as_str());
+        }
+        let mut dead_symbols = fast_set_with_capacity(snapshot.candidates.len());
+        for key in &snapshot.candidates {
+            dead_symbols.insert(key.as_str());
+        }
+
+        let visited_stamp = vec![0; file_paths.len()];
+
+        Self {
+            snapshot,
+            files,
+            symbols,
+            file_paths,
+            file_ids,
+            in_snapshot_files,
+            file_is_test,
+            file_importers,
+            incoming_counts,
+            scc_of_symbol,
+            scc_file_ids,
+            unknown_files,
+            unknowns_by_file,
+            unknowns_by_package,
+            dead_files,
+            dead_symbols,
+            visited_stamp,
+            stamp: 0,
+            queue: Vec::new(),
+            matched_tests: Vec::new(),
+            tests_cache: fast_map(),
+            base_plan: verification(false),
+            base_plan_assert: verification(true),
+        }
+    }
+
+    #[inline]
+    fn symbol_package(&self, file: &str) -> Option<&'a str> {
+        self.files
+            .get(file)
+            .and_then(|record| record.package.as_deref())
+    }
+
+    #[inline]
+    fn incoming_count(&self, key: &str) -> usize {
+        self.incoming_counts.get(key).copied().unwrap_or(0)
+    }
+
+    fn gap_for_unknowns(&self, file: &str, package: Option<&str>) -> Vec<EvidenceGap> {
+        if self.snapshot.unknowns.is_empty() {
+            return Vec::new();
+        }
+        let by_file = self
+            .unknowns_by_file
+            .get(file)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let by_pkg = package
+            .and_then(|pkg| self.unknowns_by_package.get(pkg))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if by_file.is_empty() && by_pkg.is_empty() {
+            return Vec::new();
+        }
+        let mut gaps = Vec::with_capacity(by_file.len() + by_pkg.len());
+        let mut i = 0;
+        let mut j = 0;
+        while i < by_file.len() || j < by_pkg.len() {
+            let idx = match (by_file.get(i), by_pkg.get(j)) {
+                (Some(&a), Some(&b)) if a < b => {
+                    i += 1;
+                    a
+                }
+                (Some(&a), Some(&b)) if b < a => {
+                    j += 1;
+                    b
+                }
+                (Some(&a), Some(_)) => {
+                    i += 1;
+                    j += 1;
+                    a
+                }
+                (Some(&a), None) => {
+                    i += 1;
+                    a
+                }
+                (None, Some(&b)) => {
+                    j += 1;
+                    b
+                }
+                (None, None) => break,
+            };
+            let unknown = &self.snapshot.unknowns[idx];
+            gaps.push(EvidenceGap::new(
+                "dynamic-import",
+                format!(
+                    "{} in {} makes an edge from this scope unknown",
+                    unknown.reason, unknown.file
+                ),
+                "replace the dynamic access with a static import or add a suppression with a reason",
+            ));
+        }
+        gaps
+    }
+
+    fn select_tests(&mut self, subject: &str) -> Vec<String> {
+        let key = if let Some(symbol) = self.symbols.get(subject) {
+            if let Some(&scc_idx) = self.scc_of_symbol.get(subject) {
+                TestsCacheKey::Scc(scc_idx)
+            } else if let Some(&fid) = self.file_ids.get(symbol.file.as_str()) {
+                TestsCacheKey::File(fid)
+            } else {
+                return Vec::new();
+            }
+        } else if let Some(&fid) = self.file_ids.get(subject)
+            && self.in_snapshot_files[fid as usize]
+        {
+            TestsCacheKey::File(fid)
+        } else {
+            return Vec::new();
+        };
+
+        if let Some(cached) = self.tests_cache.get(&key) {
+            return cached.clone();
+        }
+
+        let single_buf;
+        let targets: &[u32] = match key {
+            TestsCacheKey::File(fid) => {
+                single_buf = [fid];
+                &single_buf
+            }
+            TestsCacheKey::Scc(scc_idx) => &self.scc_file_ids[scc_idx],
+        };
+
+        if targets.iter().all(|&fid| {
+            self.file_importers[fid as usize].is_empty() && !self.file_is_test[fid as usize]
+        }) {
+            return Vec::new();
+        }
+
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.visited_stamp.fill(0);
+            self.stamp = 1;
+        }
+        let stamp = self.stamp;
+        self.queue.clear();
+        self.matched_tests.clear();
+
+        for &fid in targets {
+            let idx = fid as usize;
+            if self.visited_stamp[idx] != stamp {
+                self.visited_stamp[idx] = stamp;
+                if self.file_is_test[idx] {
+                    self.matched_tests.push(self.file_paths[idx]);
+                }
+                self.queue.push(fid);
+            }
+        }
+        while let Some(fid) = self.queue.pop() {
+            for &parent in &self.file_importers[fid as usize] {
+                let idx = parent as usize;
+                if self.visited_stamp[idx] != stamp {
+                    self.visited_stamp[idx] = stamp;
+                    if self.file_is_test[idx] {
+                        self.matched_tests.push(self.file_paths[idx]);
+                    }
+                    self.queue.push(parent);
+                }
+            }
+        }
+        self.matched_tests.sort_unstable();
+        let result: Vec<String> = self
+            .matched_tests
             .iter()
-            .any(|symbol| symbol.key == entry.symbol && symbol.file == path)
-    })
+            .map(|path| (*path).to_string())
+            .collect();
+        self.tests_cache.insert(key, result.clone());
+        result
+    }
+
+    fn verification_for(&mut self, subject: &str, removal_assertion: bool) -> VerificationPlan {
+        let mut plan = if removal_assertion {
+            self.base_plan_assert.clone()
+        } else {
+            self.base_plan.clone()
+        };
+        plan.tests = self.select_tests(subject);
+        plan
+    }
 }
 
 fn live_reachable<'a>(
     starts: impl Iterator<Item = &'a str>,
-    edges: &'a [shrike_graph::EdgeRecord],
-    live: &BTreeSet<&'a str>,
-) -> BTreeSet<String> {
-    let mut adjacency: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for edge in edges {
-        adjacency
-            .entry(edge.source.as_str())
-            .or_default()
-            .push(edge.target.as_str());
-    }
-    let mut seen = BTreeSet::new();
-    let mut queue: Vec<&str> = Vec::new();
+    adjacency: &FastMap<&'a str, Vec<&'a str>>,
+    live: &FastSet<&'a str>,
+) -> FastSet<&'a str> {
+    let mut seen = shrike_core::fast_set();
+    let mut queue: Vec<&'a str> = Vec::new();
     for start in starts {
-        if live.contains(start) && seen.insert(start.to_string()) {
+        if live.contains(start) && seen.insert(start) {
             queue.push(start);
         }
     }
     while let Some(key) = queue.pop() {
         if let Some(targets) = adjacency.get(key) {
-            for target in targets {
-                if live.contains(target) && seen.insert((*target).to_string()) {
+            for &target in targets {
+                if live.contains(target) && seen.insert(target) {
                     queue.push(target);
                 }
             }
@@ -315,52 +636,21 @@ fn live_reachable<'a>(
 /// reachability proof: the candidate stays `Probable` and the verifier still
 /// runs the remaining checks.
 fn project_dead_files(
-    snapshot: &GraphSnapshot,
+    index: &mut CleanupIndex<'_>,
     options: &CleanupOptions,
     candidates: &mut Vec<CleanupCandidate>,
 ) {
     if !options.dead_tests && !options.dead_stories && !options.dead_fixtures {
         return;
     }
-    let dead_symbols: BTreeSet<&str> = snapshot.candidates.iter().map(String::as_str).collect();
-    let dead_files: BTreeSet<&str> = snapshot.unused_files.iter().map(String::as_str).collect();
-    let symbol_file: BTreeMap<&str, &str> = snapshot
-        .symbols
-        .iter()
-        .map(|symbol| (symbol.key.as_str(), symbol.file.as_str()))
-        .collect();
-    let live: BTreeSet<&str> = snapshot.live.iter().map(String::as_str).collect();
-    let entry_file = |entry: &shrike_graph::EntryRecord| {
-        symbol_file
-            .get(entry.symbol.as_str())
-            .copied()
-            .unwrap_or("")
-    };
-    let is_test_entry = |entry: &shrike_graph::EntryRecord| {
-        entry.framework == "tests" || crate::inputs::is_test_file(entry_file(entry))
-    };
-    let production_entries: Vec<&str> = snapshot
-        .entries
-        .iter()
-        .filter(|entry| !is_test_entry(entry))
-        .map(|entry| entry.symbol.as_str())
-        .collect();
-    let entry_reachable = live_reachable(
-        snapshot.entries.iter().map(|entry| entry.symbol.as_str()),
-        &snapshot.edges,
-        &live,
-    );
-    // Symbols live without any entry (public API, config, dynamic roots) are
-    // production roots. Only code reachable exclusively from test entries is
-    // test-only.
-    let non_entry_live: BTreeSet<String> = live
-        .iter()
-        .filter(|key| !entry_reachable.contains(**key))
-        .map(|key| (*key).to_string())
-        .collect();
-    let mut production_live =
-        live_reachable(production_entries.iter().copied(), &snapshot.edges, &live);
-    production_live.extend(non_entry_live);
+    let snapshot = index.snapshot;
+    let mut framework_entry_files = fast_set();
+    for entry in &snapshot.entries {
+        if let Some(symbol) = index.symbols.get(entry.symbol.as_str()) {
+            framework_entry_files.insert(symbol.file.as_str());
+        }
+    }
+
     // Tests first: a fixture or story imported only by a dead test can follow
     // it. Then stories, then fixtures. Sorting keeps the output deterministic.
     let rank = |kind: CleanupKind| match kind {
@@ -376,71 +666,155 @@ fn project_dead_files(
             if !kind_allowed(kind, options) {
                 return None;
             }
-            if dead_files.contains(file.path.as_str()) {
+            if index.dead_files.contains(file.path.as_str()) {
                 // The unused-file candidate already covers the whole file.
                 return None;
             }
-            if kind != CleanupKind::DeadTest && is_framework_entry(snapshot, &file.path) {
+            if kind != CleanupKind::DeadTest && framework_entry_files.contains(file.path.as_str()) {
                 return None;
             }
             Some((file, kind, action))
         })
         .collect();
+    if targets.is_empty() {
+        return;
+    }
     targets.sort_by(|left, right| {
         rank(left.1)
             .cmp(&rank(right.1))
             .then_with(|| left.0.path.cmp(&right.0.path))
     });
-    let mut whole_files: BTreeSet<String> =
-        dead_files.iter().map(|file| (*file).to_string()).collect();
+
+    let mut target_paths = fast_set_with_capacity(targets.len());
+    for (file, _, _) in &targets {
+        target_paths.insert(file.path.as_str());
+    }
+
+    let mut live = fast_set_with_capacity(snapshot.live.len());
+    for key in &snapshot.live {
+        live.insert(key.as_str());
+    }
+    let mut adjacency: FastMap<&str, Vec<&str>> = fast_map();
+    let mut incoming_by_target: FastMap<&str, Vec<&shrike_graph::EdgeRecord>> = fast_map();
+    let mut outgoing_by_target: FastMap<&str, Vec<&shrike_graph::EdgeRecord>> = fast_map();
+    let mut unknown_source_importer = fast_set();
+    for edge in &snapshot.edges {
+        adjacency
+            .entry(edge.source.as_str())
+            .or_default()
+            .push(edge.target.as_str());
+        let src_file = index
+            .symbols
+            .get(edge.source.as_str())
+            .map(|s| s.file.as_str());
+        let dst_file = index
+            .symbols
+            .get(edge.target.as_str())
+            .map(|s| s.file.as_str());
+        if let Some(dst) = dst_file
+            && target_paths.contains(dst)
+        {
+            if src_file.is_none() {
+                unknown_source_importer.insert(dst);
+            } else {
+                incoming_by_target.entry(dst).or_default().push(edge);
+            }
+        }
+        if let Some(src) = src_file
+            && target_paths.contains(src)
+        {
+            outgoing_by_target.entry(src).or_default().push(edge);
+        }
+    }
+
+    let entry_file = |entry: &shrike_graph::EntryRecord| {
+        index
+            .symbols
+            .get(entry.symbol.as_str())
+            .map_or("", |s| s.file.as_str())
+    };
+    let is_test_entry = |entry: &shrike_graph::EntryRecord| {
+        entry.framework == "tests" || crate::inputs::is_test_file(entry_file(entry))
+    };
+    let production_entries: Vec<&str> = snapshot
+        .entries
+        .iter()
+        .filter(|entry| !is_test_entry(entry))
+        .map(|entry| entry.symbol.as_str())
+        .collect();
+    let entry_reachable = live_reachable(
+        snapshot.entries.iter().map(|entry| entry.symbol.as_str()),
+        &adjacency,
+        &live,
+    );
+    let mut production_live = live_reachable(production_entries.into_iter(), &adjacency, &live);
+    // Symbols live without any entry (public API, config, dynamic roots) are
+    // production roots. Only code reachable exclusively from test entries is
+    // test-only.
+    for &key in &live {
+        if !entry_reachable.contains(key) {
+            production_live.insert(key);
+        }
+    }
+
+    let mut whole_files: FastSet<&str> = index.dead_files.clone();
     for (file, kind, action) in targets {
         if kind != CleanupKind::DeadTest {
+            if unknown_source_importer.contains(file.path.as_str()) {
+                continue;
+            }
             // A fixture or story whose consumer is still live must stay. A
             // consumer that is itself a dead file or a dead symbol is part of
             // the cascade.
-            let used_by_live = snapshot.edges.iter().any(|edge| {
-                if symbol_file.get(edge.target.as_str()).copied() != Some(file.path.as_str()) {
-                    return false;
-                }
-                let Some(source_file) = symbol_file.get(edge.source.as_str()).copied() else {
-                    return true;
-                };
-                source_file != file.path
-                    && !whole_files.contains(source_file)
-                    && !dead_symbols.contains(edge.source.as_str())
-            });
+            let used_by_live = incoming_by_target
+                .get(file.path.as_str())
+                .is_some_and(|edges| {
+                    edges.iter().any(|edge| {
+                        let source_file = index
+                            .symbols
+                            .get(edge.source.as_str())
+                            .map(|s| s.file.as_str())
+                            .unwrap_or("");
+                        source_file != file.path
+                            && !whole_files.contains(source_file)
+                            && !index.dead_symbols.contains(edge.source.as_str())
+                    })
+                });
             if used_by_live {
                 continue;
             }
         }
         let mut imports = 0_usize;
         let mut all_dead = true;
-        for edge in &snapshot.edges {
-            if symbol_file.get(edge.source.as_str()).copied() != Some(file.path.as_str()) {
-                continue;
-            }
-            if edge.source == edge.target {
-                continue;
-            }
-            imports += 1;
-            let target_file = symbol_file.get(edge.target.as_str()).copied();
-            let target_dead = target_file.is_some_and(|target_file| {
-                dead_symbols.contains(edge.target.as_str()) || dead_files.contains(target_file)
-            }) || edge
-                .target
-                .strip_suffix("#__module__")
-                .is_some_and(|target_file| dead_files.contains(target_file));
-            let target_test_only = live.contains(edge.target.as_str())
-                && !production_live.contains(edge.target.as_str());
-            if !target_dead && !target_test_only {
-                all_dead = false;
-                break;
+        if let Some(edges) = outgoing_by_target.get(file.path.as_str()) {
+            for edge in edges {
+                if edge.source == edge.target {
+                    continue;
+                }
+                imports += 1;
+                let target_file = index
+                    .symbols
+                    .get(edge.target.as_str())
+                    .map(|s| s.file.as_str());
+                let target_dead = target_file.is_some_and(|target_file| {
+                    index.dead_symbols.contains(edge.target.as_str())
+                        || index.dead_files.contains(target_file)
+                }) || edge
+                    .target
+                    .strip_suffix("#__module__")
+                    .is_some_and(|target_file| index.dead_files.contains(target_file));
+                let target_test_only = live.contains(edge.target.as_str())
+                    && !production_live.contains(edge.target.as_str());
+                if !target_dead && !target_test_only {
+                    all_dead = false;
+                    break;
+                }
             }
         }
         if imports == 0 || !all_dead {
             continue;
         }
-        let gaps = gap_for_unknowns(snapshot, &file.path, file.package.as_deref());
+        let gaps = index.gap_for_unknowns(&file.path, file.package.as_deref());
         let evidence = vec![
             Evidence::supporting(
                 "cascade",
@@ -475,18 +849,14 @@ fn project_dead_files(
             CandidateDetails {
                 impact,
                 risk: risk(file.public_api, false),
-                verification: verification_for(
-                    snapshot,
-                    &file.path,
-                    options.require_removal_assertion,
-                ),
+                verification: index.verification_for(&file.path, options.require_removal_assertion),
             },
         );
         // No reachability proof: the cascade can only support a probable
         // deletion, even when every import is dead.
         if candidate.confidence != Confidence::Blocked {
             candidate.confidence = Confidence::Probable;
-            whole_files.insert(file.path.clone());
+            whole_files.insert(file.path.as_str());
         }
         candidates.push(candidate);
     }
@@ -499,9 +869,8 @@ fn project_dead_files(
 /// a product decision: the candidate carries a blocking `route` gap and can
 /// never enter a deletion batch.
 fn project_routes(
-    snapshot: &GraphSnapshot,
+    index: &mut CleanupIndex<'_>,
     options: &CleanupOptions,
-    files: &BTreeMap<&str, &shrike_graph::FileRecord>,
     candidates: &mut Vec<CleanupCandidate>,
 ) {
     if !options.routes {
@@ -512,23 +881,21 @@ fn project_routes(
         // unreferenced.
         return;
     }
-    let built_routes: BTreeSet<&str> = options.built_routes.iter().map(String::as_str).collect();
-    let built_files: BTreeSet<&str> = options
-        .built_route_files
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let symbols: BTreeMap<&str, &shrike_graph::SymbolRecord> = snapshot
-        .symbols
-        .iter()
-        .map(|symbol| (symbol.key.as_str(), symbol))
-        .collect();
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let snapshot = index.snapshot;
+    let mut built_routes = fast_set_with_capacity(options.built_routes.len());
+    for route in &options.built_routes {
+        built_routes.insert(route.as_str());
+    }
+    let mut built_files = fast_set_with_capacity(options.built_route_files.len());
+    for file in &options.built_route_files {
+        built_files.insert(file.as_str());
+    }
+    let mut seen = fast_set();
     for entry in &snapshot.entries {
         let Some(route) = entry.route.as_deref() else {
             continue;
         };
-        let Some(symbol) = symbols.get(entry.symbol.as_str()) else {
+        let Some(&symbol) = index.symbols.get(entry.symbol.as_str()) else {
             continue;
         };
         if built_routes.contains(route) || built_files.contains(symbol.file.as_str()) {
@@ -537,7 +904,7 @@ fn project_routes(
         if !seen.insert(symbol.file.as_str()) {
             continue;
         }
-        let Some(file) = files.get(symbol.file.as_str()) else {
+        let Some(&file) = index.files.get(symbol.file.as_str()) else {
             continue;
         };
         let gaps = vec![
@@ -572,6 +939,7 @@ fn project_routes(
             routes: 1,
             ..Impact::from_lines(file.lines)
         };
+        let verification = index.verification_for(&file.path, options.require_removal_assertion);
         candidates.push(CleanupCandidate::new(
             CleanupKind::UnusedRoute,
             file.path.clone(),
@@ -581,11 +949,7 @@ fn project_routes(
             CandidateDetails {
                 impact,
                 risk: risk(file.public_api, false),
-                verification: verification_for(
-                    snapshot,
-                    &file.path,
-                    options.require_removal_assertion,
-                ),
+                verification,
             },
         ));
     }
@@ -600,7 +964,7 @@ fn project_routes(
 /// gap blocks deletion, and the host removes candidates entirely when a
 /// dynamic access makes the search incomplete.
 fn project_surface(
-    snapshot: &GraphSnapshot,
+    index: &mut CleanupIndex<'_>,
     options: &CleanupOptions,
     candidates: &mut Vec<CleanupCandidate>,
 ) {
@@ -644,6 +1008,7 @@ fn project_surface(
             files: 1,
             ..Impact::from_lines(surface.lines.max(1))
         };
+        let verification = index.verification_for(&surface.file, options.require_removal_assertion);
         candidates.push(CleanupCandidate::new(
             kind,
             subject,
@@ -653,92 +1018,10 @@ fn project_surface(
             CandidateDetails {
                 impact,
                 risk: risk(false, false),
-                verification: verification_for(
-                    snapshot,
-                    &surface.file,
-                    options.require_removal_assertion,
-                ),
+                verification,
             },
         ));
     }
-}
-
-/// Files that carry the candidate: the subject's own file and every file in
-/// its strongly connected component. A cycle is deleted as a unit, so tests
-/// that import any member of it are relevant.
-fn candidate_files(snapshot: &GraphSnapshot, subject: &str) -> BTreeSet<String> {
-    let mut files = BTreeSet::new();
-    if let Some(symbol) = snapshot.symbols.iter().find(|symbol| symbol.key == subject) {
-        files.insert(symbol.file.clone());
-        if let Some(scc) = snapshot
-            .sccs
-            .iter()
-            .find(|scc| scc.iter().any(|key| key == subject))
-        {
-            for key in scc {
-                if let Some(member) = snapshot.symbols.iter().find(|symbol| &symbol.key == key) {
-                    files.insert(member.file.clone());
-                }
-            }
-        }
-    } else if snapshot.files.iter().any(|file| file.path == subject) {
-        files.insert(subject.to_string());
-    }
-    files
-}
-
-/// Deterministic test impact selection: test files that import the candidate
-/// file or any reverse dependency of it. An empty list means the caller must
-/// run the project's full test suite; it never means "no tests needed".
-fn select_tests(snapshot: &GraphSnapshot, subject: &str) -> Vec<String> {
-    let targets = candidate_files(snapshot, subject);
-    if targets.is_empty() {
-        return Vec::new();
-    }
-    let symbol_files: BTreeMap<&str, &str> = snapshot
-        .symbols
-        .iter()
-        .map(|symbol| (symbol.key.as_str(), symbol.file.as_str()))
-        .collect();
-    let mut importers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for edge in &snapshot.edges {
-        let (Some(source), Some(target)) = (
-            symbol_files.get(edge.source.as_str()),
-            symbol_files.get(edge.target.as_str()),
-        ) else {
-            continue;
-        };
-        if source != target {
-            importers
-                .entry((*target).to_string())
-                .or_default()
-                .insert((*source).to_string());
-        }
-    }
-    let mut seen = targets.clone();
-    let mut queue: Vec<String> = targets.into_iter().collect();
-    while let Some(file) = queue.pop() {
-        if let Some(parents) = importers.get(&file) {
-            for parent in parents {
-                if seen.insert(parent.clone()) {
-                    queue.push(parent.clone());
-                }
-            }
-        }
-    }
-    seen.into_iter()
-        .filter(|file| crate::inputs::is_test_file(file))
-        .collect()
-}
-
-fn verification_for(
-    snapshot: &GraphSnapshot,
-    subject: &str,
-    removal_assertion: bool,
-) -> VerificationPlan {
-    let mut plan = verification(removal_assertion);
-    plan.tests = select_tests(snapshot, subject);
-    plan
 }
 
 fn risk(public_api: bool, dynamic: bool) -> Risk {
@@ -749,32 +1032,6 @@ fn risk(public_api: bool, dynamic: bool) -> Risk {
         churn: None,
         dynamic,
     }
-}
-
-fn gap_for_unknowns(
-    snapshot: &GraphSnapshot,
-    file: &str,
-    package: Option<&str>,
-) -> Vec<EvidenceGap> {
-    let mut gaps = Vec::new();
-    for unknown in &snapshot.unknowns {
-        let same_file = unknown.file == file;
-        let same_package = match (package, unknown.package.as_deref()) {
-            (Some(left), Some(right)) => left == right,
-            _ => false,
-        };
-        if same_file || same_package {
-            gaps.push(EvidenceGap::new(
-                "dynamic-import",
-                format!(
-                    "{} in {} makes an edge from this scope unknown",
-                    unknown.reason, unknown.file
-                ),
-                "replace the dynamic access with a static import or add a suppression with a reason",
-            ));
-        }
-    }
-    gaps
 }
 
 fn kind_allowed(kind: CleanupKind, options: &CleanupOptions) -> bool {
@@ -789,43 +1046,30 @@ fn kind_allowed(kind: CleanupKind, options: &CleanupOptions) -> bool {
 /// Project a snapshot into cleanup candidates.
 #[must_use]
 pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupProjection {
+    let mut index = CleanupIndex::new(snapshot);
+    project_with_index(&mut index, options)
+}
+
+fn project_with_index(index: &mut CleanupIndex<'_>, options: &CleanupOptions) -> CleanupProjection {
+    let snapshot = index.snapshot;
     let mut candidates = Vec::new();
-    let symbols: BTreeMap<&str, &shrike_graph::SymbolRecord> = snapshot
-        .symbols
-        .iter()
-        .map(|symbol| (symbol.key.as_str(), symbol))
-        .collect();
-    let files: BTreeMap<&str, &shrike_graph::FileRecord> = snapshot
-        .files
-        .iter()
-        .map(|file| (file.path.as_str(), file))
-        .collect();
-    let unknown_files: BTreeSet<&str> = snapshot
-        .unknowns
-        .iter()
-        .map(|unknown| unknown.file.as_str())
-        .collect();
     if kind_allowed(CleanupKind::UnusedExport, options) {
         for key in &snapshot.candidates {
-            let Some(symbol) = symbols.get(key.as_str()) else {
+            let Some(&symbol) = index.symbols.get(key.as_str()) else {
                 continue;
             };
             if symbol.kind == "re-export" {
                 // A dead alias is a real candidate: the patch removes the
                 // specifier while keeping live siblings.
             }
-            let gaps = gap_for_unknowns(
-                snapshot,
-                &symbol.file,
-                symbol_package(snapshot, &symbol.file),
-            );
+            let gaps = index.gap_for_unknowns(&symbol.file, index.symbol_package(&symbol.file));
             let evidence = vec![
                 Evidence::supporting("reachability", "engine", "complete", NO_WITNESS_REASON),
                 Evidence::supporting(
                     "graph",
                     "engine",
                     "complete",
-                    format!("{} incoming edge(s)", incoming_count(snapshot, key)),
+                    format!("{} incoming edge(s)", index.incoming_count(key)),
                 ),
             ];
             let impact = Impact {
@@ -833,6 +1077,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 files: 1,
                 ..Impact::from_lines(symbol.lines)
             };
+            let verification = index.verification_for(key, options.require_removal_assertion);
             candidates.push(CleanupCandidate::new(
                 CleanupKind::UnusedExport,
                 key.clone(),
@@ -843,13 +1088,9 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                     impact,
                     risk: risk(
                         symbol.public_api,
-                        unknown_files.contains(symbol.file.as_str()),
+                        index.unknown_files.contains(symbol.file.as_str()),
                     ),
-                    verification: verification_for(
-                        snapshot,
-                        key,
-                        options.require_removal_assertion,
-                    ),
+                    verification,
                 },
             ));
         }
@@ -857,10 +1098,10 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
 
     if kind_allowed(CleanupKind::UnusedFile, options) {
         for path in &snapshot.unused_files {
-            let Some(file) = files.get(path.as_str()) else {
+            let Some(&file) = index.files.get(path.as_str()) else {
                 continue;
             };
-            let gaps = gap_for_unknowns(snapshot, path, file.package.as_deref());
+            let gaps = index.gap_for_unknowns(path, file.package.as_deref());
             let evidence = vec![
                 Evidence::supporting(
                     "reachability",
@@ -880,6 +1121,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 files: 1,
                 ..Impact::from_lines(file.lines)
             };
+            let verification = index.verification_for(path, options.require_removal_assertion);
             candidates.push(CleanupCandidate::new(
                 CleanupKind::UnusedFile,
                 path.clone(),
@@ -888,12 +1130,8 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 gaps,
                 CandidateDetails {
                     impact,
-                    risk: risk(file.public_api, unknown_files.contains(path.as_str())),
-                    verification: verification_for(
-                        snapshot,
-                        path,
-                        options.require_removal_assertion,
-                    ),
+                    risk: risk(file.public_api, index.unknown_files.contains(path.as_str())),
+                    verification,
                 },
             ));
         }
@@ -903,15 +1141,15 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
         || kind_allowed(CleanupKind::UnusedStory, options)
         || kind_allowed(CleanupKind::UnusedFixture, options)
     {
-        project_dead_files(snapshot, options, &mut candidates);
+        project_dead_files(index, options, &mut candidates);
     }
     if kind_allowed(CleanupKind::UnusedRoute, options) {
-        project_routes(snapshot, options, &files, &mut candidates);
+        project_routes(index, options, &mut candidates);
     }
     // A whole-file candidate subsumes the exports and members in that file.
     // Keep them only when the whole-file candidate is blocked, so a symbol
     // that is independently removable is not hidden by an unsafe file delete.
-    let whole_files: BTreeSet<String> = candidates
+    let whole_files: FastSet<String> = candidates
         .iter()
         .filter(|candidate| {
             candidate.confidence != Confidence::Blocked
@@ -922,17 +1160,19 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
         })
         .map(|candidate| candidate.subject.clone())
         .collect();
-    candidates.retain(|candidate| {
-        if whole_files.contains(&candidate.subject) {
-            return true;
-        }
-        let file = candidate
-            .subject
-            .split('#')
-            .next()
-            .unwrap_or(candidate.subject.as_str());
-        !whole_files.contains(file)
-    });
+    if !whole_files.is_empty() {
+        candidates.retain(|candidate| {
+            if whole_files.contains(&candidate.subject) {
+                return true;
+            }
+            let file = candidate
+                .subject
+                .split('#')
+                .next()
+                .unwrap_or(candidate.subject.as_str());
+            !whole_files.contains(file)
+        });
+    }
 
     if kind_allowed(CleanupKind::UnusedMember, options) {
         for diagnostic in &snapshot.diagnostics {
@@ -981,8 +1221,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 bundle_bytes: None,
                 routes: 0,
             };
-            let verification =
-                verification_for(snapshot, &subject, options.require_removal_assertion);
+            let verification = index.verification_for(&subject, options.require_removal_assertion);
             candidates.push(CleanupCandidate::new(
                 CleanupKind::UnusedMember,
                 subject,
@@ -991,7 +1230,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 gaps,
                 CandidateDetails {
                     impact,
-                    risk: risk(false, unknown_files.contains(file)),
+                    risk: risk(false, index.unknown_files.contains(file)),
                     verification,
                 },
             ));
@@ -1138,6 +1377,8 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 files: 1,
                 ..Impact::from_lines(flag.lines.max(1))
             };
+            let verification =
+                index.verification_for(&flag.file, options.require_removal_assertion);
             candidates.push(CleanupCandidate::new(
                 CleanupKind::StaleFlag,
                 subject,
@@ -1147,11 +1388,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 CandidateDetails {
                     impact,
                     risk: risk(false, flag.dynamic),
-                    verification: verification_for(
-                        snapshot,
-                        &flag.file,
-                        options.require_removal_assertion,
-                    ),
+                    verification,
                 },
             ));
         }
@@ -1161,7 +1398,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
         for file in &snapshot.files {
             // A dead file subsumes its branches; the file candidate is the
             // removal action. Generated files are excluded by default.
-            if file.generated || snapshot.unused_files.contains(&file.path) {
+            if file.generated || index.dead_files.contains(file.path.as_str()) {
                 continue;
             }
             for branch in &file.dead_branches {
@@ -1201,6 +1438,8 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                     files: 1,
                     ..Impact::from_lines(lines)
                 };
+                let verification =
+                    index.verification_for(&file.path, options.require_removal_assertion);
                 candidates.push(CleanupCandidate::new(
                     CleanupKind::DeadBranch,
                     subject,
@@ -1210,11 +1449,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                     CandidateDetails {
                         impact,
                         risk: risk(false, false),
-                        verification: verification_for(
-                            snapshot,
-                            &file.path,
-                            options.require_removal_assertion,
-                        ),
+                        verification,
                     },
                 ));
             }
@@ -1222,7 +1457,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
     }
 
     if options.guard_and_go && kind_allowed(CleanupKind::GuardAndGo, options) {
-        let guarded: BTreeSet<&str> = options
+        let guarded: FastSet<&str> = options
             .guards
             .iter()
             .map(|guard| guard.symbol.as_str())
@@ -1252,6 +1487,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                 files: 1,
                 ..Impact::from_lines(guard.lines.max(1))
             };
+            let verification = index.verification_for(&guard.symbol, true);
             candidates.push(CleanupCandidate::new(
                 CleanupKind::GuardAndGo,
                 guard.symbol.clone(),
@@ -1264,7 +1500,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
                     // Guard removal always requires deletion coverage and a
                     // removal assertion, even when the caller relaxed the
                     // generic plan.
-                    verification: verification_for(snapshot, &guard.symbol, true),
+                    verification,
                 },
             ));
         }
@@ -1276,7 +1512,7 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
         });
     }
 
-    project_surface(snapshot, options, &mut candidates);
+    project_surface(index, options, &mut candidates);
 
     apply_coverage(&mut candidates, &options.coverage);
     apply_type_aware(&mut candidates, &options.type_aware);
@@ -1315,45 +1551,69 @@ pub fn project(snapshot: &GraphSnapshot, options: &CleanupOptions) -> CleanupPro
 /// candidate aggregates every symbol in the file, because deleting the file
 /// deletes all of them; any positive coverage blocks the whole file. Kinds
 /// with no symbol mapping stay `None` rather than pretending to be uncovered.
-fn coverage_status<'a>(
-    candidate: &CleanupCandidate,
-    coverage: &'a [CoverageEvidence],
-) -> Option<&'a str> {
-    // An empty list means coverage was not requested, not that every symbol
-    // is unknown. The host emits a record for every snapshot symbol when the
-    // analysis runs, including `unknown`.
-    if coverage.is_empty() {
-        return None;
-    }
-    if let Some(evidence) = coverage
-        .iter()
-        .find(|evidence| evidence.symbol == candidate.subject)
-    {
-        return Some(evidence.status.as_str());
-    }
-    match candidate.kind {
-        CleanupKind::UnusedFile
-        | CleanupKind::DeadTest
-        | CleanupKind::UnusedStory
-        | CleanupKind::UnusedFixture => {
-            let prefix = format!("{}#", candidate.subject);
-            let statuses: Vec<&str> = coverage
-                .iter()
-                .filter(|evidence| evidence.symbol.starts_with(&prefix))
-                .map(|evidence| evidence.status.as_str())
-                .collect();
-            if statuses.contains(&"covered") {
-                Some("covered")
-            } else if statuses.contains(&"partial") {
-                Some("partial")
-            } else if !statuses.is_empty() && statuses.iter().all(|status| *status == "uncovered") {
-                Some("uncovered")
-            } else {
-                Some("unknown")
+struct CoverageIndex<'a> {
+    exact: FastMap<&'a str, &'a str>,
+    file_flags: FastMap<&'a str, u8>,
+}
+
+impl<'a> CoverageIndex<'a> {
+    const COVERED: u8 = 1;
+    const PARTIAL: u8 = 2;
+    const UNCOVERED: u8 = 4;
+    const OTHER: u8 = 8;
+
+    fn new(coverage: &'a [CoverageEvidence]) -> Self {
+        let mut exact = fast_map_with_capacity(coverage.len());
+        let mut file_flags = fast_map();
+        for item in coverage {
+            exact
+                .entry(item.symbol.as_str())
+                .or_insert(item.status.as_str());
+            let flag = match item.status.as_str() {
+                "covered" => Self::COVERED,
+                "partial" => Self::PARTIAL,
+                "uncovered" => Self::UNCOVERED,
+                _ => Self::OTHER,
+            };
+            if let Some((file, rest)) = item.symbol.split_once('#') {
+                *file_flags.entry(file).or_insert(0) |= flag;
+                if rest.contains('#') {
+                    for (idx, _) in item.symbol.match_indices('#') {
+                        *file_flags.entry(&item.symbol[..idx]).or_insert(0) |= flag;
+                    }
+                }
             }
         }
-        CleanupKind::UnusedExport | CleanupKind::UnusedMember => Some("unknown"),
-        _ => None,
+        Self { exact, file_flags }
+    }
+
+    fn status(&self, candidate: &CleanupCandidate) -> Option<&'a str> {
+        if let Some(&status) = self.exact.get(candidate.subject.as_str()) {
+            return Some(status);
+        }
+        match candidate.kind {
+            CleanupKind::UnusedFile
+            | CleanupKind::DeadTest
+            | CleanupKind::UnusedStory
+            | CleanupKind::UnusedFixture => {
+                let flags = self
+                    .file_flags
+                    .get(candidate.subject.as_str())
+                    .copied()
+                    .unwrap_or(0);
+                if (flags & Self::COVERED) != 0 {
+                    Some("covered")
+                } else if (flags & Self::PARTIAL) != 0 {
+                    Some("partial")
+                } else if flags == Self::UNCOVERED {
+                    Some("uncovered")
+                } else {
+                    Some("unknown")
+                }
+            }
+            CleanupKind::UnusedExport | CleanupKind::UnusedMember => Some("unknown"),
+            _ => None,
+        }
     }
 }
 
@@ -1367,8 +1627,12 @@ fn cap_confidence(candidate: &mut CleanupCandidate, ceiling: Confidence) {
 }
 
 fn apply_coverage(candidates: &mut [CleanupCandidate], coverage: &[CoverageEvidence]) {
+    if coverage.is_empty() || candidates.is_empty() {
+        return;
+    }
+    let index = CoverageIndex::new(coverage);
     for candidate in candidates {
-        let Some(status) = coverage_status(candidate, coverage) else {
+        let Some(status) = index.status(candidate) else {
             continue;
         };
         candidate.risk.test_coverage = status.to_string();
@@ -1431,11 +1695,15 @@ fn apply_coverage(candidates: &mut [CleanupCandidate], coverage: &[CoverageEvide
 }
 
 fn apply_type_aware(candidates: &mut [CleanupCandidate], evidence: &[TypeAwareEvidence]) {
+    if evidence.is_empty() || candidates.is_empty() {
+        return;
+    }
+    let mut by_symbol = fast_map_with_capacity(evidence.len());
+    for item in evidence {
+        by_symbol.entry(item.symbol.as_str()).or_insert(item);
+    }
     for candidate in candidates {
-        let Some(item) = evidence
-            .iter()
-            .find(|item| item.symbol == candidate.subject)
-        else {
+        let Some(&item) = by_symbol.get(candidate.subject.as_str()) else {
             continue;
         };
         match item.status.as_str() {
@@ -1529,48 +1797,57 @@ pub fn project_with_duplicates(
     options: &CleanupOptions,
     duplicates: &shrike_clones::DuplicationReport,
 ) -> CleanupProjection {
-    let mut projection = project(snapshot, options);
+    let mut index = CleanupIndex::new(snapshot);
+    let mut projection = project_with_index(&mut index, options);
     let graph_candidates = projection.candidates.len();
-    if !kind_allowed(CleanupKind::DuplicateCode, options) {
+    if !kind_allowed(CleanupKind::DuplicateCode, options) || duplicates.clone_groups.is_empty() {
         return projection;
     }
-    let files: BTreeMap<&str, &shrike_graph::FileRecord> = snapshot
-        .files
-        .iter()
-        .map(|file| (file.path.as_str(), file))
-        .collect();
-    let dead_symbols: BTreeMap<&str, &shrike_graph::SymbolRecord> = snapshot
-        .symbols
-        .iter()
-        .filter(|symbol| snapshot.candidates.iter().any(|key| key == &symbol.key))
-        .map(|symbol| (symbol.key.as_str(), symbol))
-        .collect();
-    let unused_files: BTreeSet<&str> = snapshot.unused_files.iter().map(String::as_str).collect();
+    let mut dead_symbols_by_file: FastMap<&str, Vec<&shrike_graph::SymbolRecord>> = fast_map();
+    for key in &snapshot.candidates {
+        if let Some(&symbol) = index.symbols.get(key.as_str()) {
+            dead_symbols_by_file
+                .entry(symbol.file.as_str())
+                .or_default()
+                .push(symbol);
+        }
+    }
+    for symbols in dead_symbols_by_file.values_mut() {
+        symbols.sort_by(|left, right| left.key.cmp(&right.key));
+    }
+    let mut symbols_by_file: FastMap<&str, Vec<&shrike_graph::SymbolRecord>> =
+        fast_map_with_capacity(snapshot.files.len());
+    for symbol in &snapshot.symbols {
+        symbols_by_file
+            .entry(symbol.file.as_str())
+            .or_default()
+            .push(symbol);
+    }
 
     let dead_instance = |instance: &shrike_clones::CloneInstance| -> Option<String> {
-        if unused_files.contains(instance.file.as_str()) {
+        if index.dead_files.contains(instance.file.as_str()) {
             return Some(instance.file.clone());
         }
-        dead_symbols
-            .values()
-            .find(|symbol| {
-                symbol.file == instance.file
-                    && symbol.span.start < instance.end
-                    && instance.start < symbol.span.end
+        dead_symbols_by_file
+            .get(instance.file.as_str())
+            .and_then(|symbols| {
+                symbols.iter().find(|symbol| {
+                    symbol.span.start < instance.end && instance.start < symbol.span.end
+                })
             })
             .map(|symbol| symbol.key.clone())
     };
 
     // A family with three or more groups between the same files becomes one
     // merge candidate instead of one candidate per group.
-    let mut family_groups: BTreeMap<&str, Vec<&shrike_clones::CloneGroup>> = BTreeMap::new();
+    let mut family_groups: FastMap<&str, Vec<&shrike_clones::CloneGroup>> = fast_map();
     for group in &duplicates.clone_groups {
         family_groups
             .entry(group.family.as_str())
             .or_default()
             .push(group);
     }
-    let mut consumed_families: BTreeSet<&str> = BTreeSet::new();
+    let mut consumed_families: FastSet<&str> = fast_set();
 
     for group in &duplicates.clone_groups {
         let family = group.family.as_str();
@@ -1595,13 +1872,16 @@ pub fn project_with_duplicates(
                     // for the same work twice.
                     continue;
                 }
-                let instance_files: BTreeSet<&str> = instances
-                    .iter()
-                    .map(|instance| instance.file.as_str())
-                    .collect();
-                let public_api = instance_files
-                    .iter()
-                    .any(|file| files.get(file).is_some_and(|record| record.public_api));
+                let mut instance_files: FastSet<&str> = fast_set();
+                for instance in &instances {
+                    instance_files.insert(instance.file.as_str());
+                }
+                let public_api = instance_files.iter().any(|file| {
+                    index
+                        .files
+                        .get(file)
+                        .is_some_and(|record| record.public_api)
+                });
                 let lines = groups.iter().map(|group| group.lines).min().unwrap_or(0);
                 let evidence = vec![Evidence::supporting(
                     "duplication",
@@ -1655,7 +1935,8 @@ pub fn project_with_duplicates(
             continue;
         }
         let public_api = group.instances.iter().any(|instance| {
-            files
+            index
+                .files
                 .get(instance.file.as_str())
                 .is_some_and(|record| record.public_api)
         });
@@ -1700,11 +1981,14 @@ pub fn project_with_duplicates(
         }
 
         let first = &group.instances[0];
-        let containing = snapshot.symbols.iter().find(|symbol| {
-            symbol.file == first.file
-                && symbol.span.start <= first.start
-                && symbol.span.end >= first.end
-        });
+        let containing = symbols_by_file
+            .get(first.file.as_str())
+            .and_then(|symbols| {
+                symbols
+                    .iter()
+                    .copied()
+                    .find(|symbol| symbol.span.start <= first.start && symbol.span.end >= first.end)
+            });
         let single_symbol = containing.is_some_and(|symbol| {
             group.instances.iter().all(|instance| {
                 instance.file == first.file
@@ -1717,6 +2001,10 @@ pub fn project_with_duplicates(
         } else {
             "merge-duplicate"
         };
+        let mut group_files: FastSet<&str> = fast_set();
+        for instance in &group.instances {
+            group_files.insert(instance.file.as_str());
+        }
         let evidence = vec![Evidence::supporting(
             "duplication",
             "clones",
@@ -1724,12 +2012,7 @@ pub fn project_with_duplicates(
             format!(
                 "{} identical instances across {} files; {} lines, {} tokens",
                 group.instances.len(),
-                group
-                    .instances
-                    .iter()
-                    .map(|instance| instance.file.as_str())
-                    .collect::<BTreeSet<_>>()
-                    .len(),
+                group_files.len(),
                 group.lines,
                 group.tokens
             ),
@@ -1789,22 +2072,6 @@ fn verification_with(removal_assertion: bool, extra: &str) -> VerificationPlan {
     let mut plan = verification(removal_assertion);
     plan.require_evidence.push(extra.to_string());
     plan
-}
-
-fn symbol_package<'a>(snapshot: &'a GraphSnapshot, file: &str) -> Option<&'a str> {
-    snapshot
-        .files
-        .iter()
-        .find(|record| record.path == file)
-        .and_then(|record| record.package.as_deref())
-}
-
-fn incoming_count(snapshot: &GraphSnapshot, key: &str) -> usize {
-    snapshot
-        .edges
-        .iter()
-        .filter(|edge| edge.target == key)
-        .count()
 }
 
 fn member_kind(code: &str) -> Option<&'static str> {

@@ -9,7 +9,7 @@ use shrike_core::{
 use shrike_protocol::Request;
 use shrike_syntax::ParseStatus;
 
-use crate::analyze::{Analysis, Analyzed, analyze_payload, analyze_scan};
+use crate::analyze::{Analysis, Analyzed, analyze_command, analyze_scan};
 use crate::inputs::SOURCE_EXTENSIONS;
 use crate::payloads::{
     AnalyzePayload, ArchPayload, BuildPayload, CleanupPayload, DeltaPayload, DupesPayload,
@@ -31,6 +31,8 @@ pub enum DispatchResult {
     CachedScan {
         result: Vec<u8>,
     },
+    /// A command result body served verbatim from a derived-result cache.
+    CachedJson(Vec<u8>),
     Json(Value),
 }
 
@@ -118,15 +120,35 @@ pub fn write_response<W: std::io::Write>(
 ) -> std::io::Result<()> {
     match result {
         DispatchResult::Analyze(result) => {
-            write_envelope_start(writer, id)?;
+            if let Some(cache_path) = &result.analyzed.cache_path {
+                let sidecar = crate::snapshot::result_sidecar_path(cache_path);
+                if let Ok(bytes) = std::fs::read(&sidecar)
+                    && let Some(body) = crate::snapshot::decode_lean_result_owned(bytes)
+                {
+                    write_envelope_start(writer, id)?;
+                    writer.write_all(&body)?;
+                    return write_envelope_end(writer);
+                }
+            }
+            let mut body = Vec::new();
             write_scan_body(
-                writer,
+                &mut body,
                 &result.analyzed,
                 None,
                 None,
                 None,
                 result.analyzed.snapshot_key.as_deref(),
             )?;
+            if let Some(cache_path) = &result.analyzed.cache_path
+                && let Ok(bytes) = crate::snapshot::encode_lean_result(&body)
+            {
+                let _ = crate::cache::write_cache_bytes(
+                    &crate::snapshot::result_sidecar_path(cache_path),
+                    &bytes,
+                );
+            }
+            write_envelope_start(writer, id)?;
+            writer.write_all(&body)?;
             write_envelope_end(writer)
         }
         DispatchResult::Scan(result) => {
@@ -171,6 +193,11 @@ pub fn write_response<W: std::io::Write>(
             }
         }
         DispatchResult::CachedScan { result } => {
+            write_envelope_start(writer, id)?;
+            writer.write_all(result)?;
+            write_envelope_end(writer)
+        }
+        DispatchResult::CachedJson(result) => {
             write_envelope_start(writer, id)?;
             writer.write_all(result)?;
             write_envelope_end(writer)
@@ -453,8 +480,15 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
         "shutdown" => Ok(DispatchResult::Json(json!({"shutdown": true}))),
         "analyze" => {
             let payload: AnalyzePayload = parse(&request.payload)?;
-            let analyzed = analyze_payload(&payload)?;
-            Ok(DispatchResult::Analyze(AnalyzeResult { analyzed }))
+            match analyze_command(&payload)? {
+                Analysis::Analyzed(analyzed) => Ok(DispatchResult::Analyze(AnalyzeResult {
+                    analyzed: *analyzed,
+                })),
+                Analysis::CachedFull { result } => Ok(DispatchResult::CachedJson(result)),
+                Analysis::CachedLean { .. } => {
+                    unreachable!("analyze never requests the lean scan sidecar")
+                }
+            }
         }
         "scan" => {
             let payload: AnalyzePayload = parse(&request.payload)?;
@@ -462,6 +496,9 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                 Analysis::Analyzed(analyzed) => *analyzed,
                 Analysis::CachedLean { result } => {
                     return Ok(DispatchResult::CachedScan { result });
+                }
+                Analysis::CachedFull { .. } => {
+                    unreachable!("scan never requests the full analyze sidecar")
                 }
             };
             // Candidate keys are a subset of the symbol keys. Index them once
@@ -515,6 +552,20 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                 head_commit,
                 dirty,
             } = payload;
+            let delta_sidecar = delta_sidecar_path(
+                base_snapshot_key.as_ref(),
+                head_snapshot_key.as_ref(),
+                base_ref.as_deref(),
+                &base_commit,
+                &head_commit,
+                dirty,
+            );
+            if let Some(path) = &delta_sidecar
+                && let Ok(bytes) = std::fs::read(path)
+                && let Some(body) = crate::snapshot::decode_lean_result_owned(bytes)
+            {
+                return Ok(DispatchResult::CachedJson(body));
+            }
             let load_start = std::time::Instant::now();
             let (base, head) = rayon::join(
                 || delta_snapshot(base_snapshot, base_snapshot_key, "base"),
@@ -534,7 +585,12 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
             );
             let computed = compute_start.elapsed();
             let encode_start = std::time::Instant::now();
-            let value = serde_json::to_value(report)?;
+            let body = serde_json::to_vec(&report)?;
+            if let Some(path) = &delta_sidecar
+                && let Ok(bytes) = crate::snapshot::encode_lean_result(&body)
+            {
+                let _ = crate::cache::write_cache_bytes(path, &bytes);
+            }
             if timing {
                 eprintln!(
                     "shrike timing: delta_decode={}ms delta_load={}ms delta_compute={}ms delta_encode={}ms",
@@ -544,7 +600,7 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                     encode_start.elapsed().as_millis()
                 );
             }
-            Ok(DispatchResult::Json(value))
+            Ok(DispatchResult::CachedJson(body))
         }
         "guard" => {
             let payload: GuardPayload = parse(&request.payload)?;
@@ -726,6 +782,34 @@ fn parse<T: serde::de::DeserializeOwned>(payload: &RawValue) -> ShrikeResult<T> 
 /// both a handle and an inline snapshot are present, the handle wins and a miss
 /// falls back to the inline copy. A handle-only miss is a retryable snapshot
 /// error so the host can resend the snapshot it still holds in memory.
+fn delta_sidecar_path(
+    base: Option<&SnapshotHandle>,
+    head: Option<&SnapshotHandle>,
+    base_ref: Option<&str>,
+    base_commit: &str,
+    head_commit: &str,
+    dirty: bool,
+) -> Option<std::path::PathBuf> {
+    let base = base?;
+    let head = head?;
+    let meta = format!(
+        "{}\0{}\0{}\0{}\0{}\0{}",
+        shrike_core::TOOL_VERSION,
+        base.key,
+        head.key,
+        base_ref.unwrap_or(""),
+        base_commit,
+        head_commit
+    );
+    let meta = format!("{meta}\0{dirty}");
+    let digest = shrike_core::hash_bytes(meta.as_bytes());
+    Some(
+        Path::new(&head.cache_dir)
+            .join("delta")
+            .join(format!("{}.json", digest.trim_start_matches("blake3:"))),
+    )
+}
+
 fn delta_snapshot(
     inline: Option<shrike_graph::GraphSnapshot>,
     handle: Option<SnapshotHandle>,
@@ -1041,6 +1125,75 @@ mod envelope_tests {
         );
     }
 
+    /// A warm full analyze must serve the exact body the cold run produced,
+    /// without decoding the snapshot. A damaged sidecar falls back to the
+    /// snapshot cache and is rewritten.
+    #[test]
+    fn analyze_result_sidecar_serves_exact_body_and_recovers_from_corruption() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        fs::create_dir_all(&root).expect("repo dir");
+        fs::write(root.join("package.json"), r#"{"name":"analyze-sidecar"}"#).expect("manifest");
+        fs::write(
+            root.join("a.ts"),
+            "export const dead = 1;\nexport const live = 2;\n",
+        )
+        .expect("source");
+        fs::write(
+            root.join("b.ts"),
+            "import { live } from \"./a\";\nconsole.log(live);\n",
+        )
+        .expect("consumer");
+        let cache = temp.path().join("cache");
+        let request = shrike_protocol::Request::new(
+            "req_analyze",
+            "analyze",
+            serde_json::json!({
+                "root": root.to_string_lossy(),
+                "config": EngineConfig::default(),
+                "cacheDir": cache.to_string_lossy(),
+                "includeGraph": true,
+            }),
+        );
+
+        let cold = dispatch(&request).expect("cold dispatch");
+        assert!(matches!(cold, DispatchResult::Analyze(_)));
+        let mut cold_bytes = Vec::new();
+        write_response(&mut cold_bytes, "req_analyze", &cold).expect("cold response");
+        let envelope: serde_json::Value =
+            serde_json::from_slice(cold_bytes.strip_suffix(b"\n").unwrap_or(&cold_bytes))
+                .expect("envelope json");
+        assert!(envelope["result"]["snapshotKey"].is_string());
+
+        let warm = dispatch(&request).expect("warm dispatch");
+        assert!(matches!(warm, DispatchResult::CachedJson(_)));
+        let mut warm_bytes = Vec::new();
+        write_response(&mut warm_bytes, "req_analyze", &warm).expect("warm response");
+        assert_eq!(warm_bytes, cold_bytes);
+
+        let sidecar = fs::read_dir(cache.join("snapshots"))
+            .expect("snapshots")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().ends_with(".result.json"))
+            })
+            .expect("result sidecar");
+        fs::write(&sidecar, b"not a lean result").expect("corrupt sidecar");
+
+        let recovered = dispatch(&request).expect("fallback dispatch");
+        assert!(matches!(recovered, DispatchResult::Analyze(_)));
+        let mut recovered_bytes = Vec::new();
+        write_response(&mut recovered_bytes, "req_analyze", &recovered)
+            .expect("recovered response");
+        assert_eq!(recovered_bytes, cold_bytes);
+        assert!(
+            crate::snapshot::decode_lean_result(&fs::read(&sidecar).expect("repaired sidecar"))
+                .is_some()
+        );
+    }
+
     /// Delta can reload persisted snapshots by cache handle. The handle path
     /// must produce the same report as inline snapshots so the faster wire
     /// format cannot change analysis output.
@@ -1113,11 +1266,15 @@ mod envelope_tests {
         ))
         .expect("cached delta");
 
-        let DispatchResult::Json(inline) = inline else {
-            panic!("inline delta returned a non-JSON result");
+        let inline: serde_json::Value = match inline {
+            DispatchResult::Json(value) => value,
+            DispatchResult::CachedJson(bytes) => serde_json::from_slice(&bytes).expect("body"),
+            other => panic!("inline delta returned {other:?}"),
         };
-        let DispatchResult::Json(cached) = cached else {
-            panic!("cached delta returned a non-JSON result");
+        let cached: serde_json::Value = match cached {
+            DispatchResult::Json(value) => value,
+            DispatchResult::CachedJson(bytes) => serde_json::from_slice(&bytes).expect("body"),
+            other => panic!("cached delta returned {other:?}"),
         };
         assert_eq!(inline, cached);
         assert!(
@@ -1152,8 +1309,10 @@ mod envelope_tests {
             }),
         ))
         .expect("inline fallback delta");
-        let DispatchResult::Json(mixed) = mixed else {
-            panic!("fallback delta returned a non-JSON result");
+        let mixed: serde_json::Value = match mixed {
+            DispatchResult::Json(value) => value,
+            DispatchResult::CachedJson(bytes) => serde_json::from_slice(&bytes).expect("body"),
+            other => panic!("fallback delta returned {other:?}"),
         };
         assert_eq!(inline, mixed);
 

@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use shrike_core::{
-    EngineConfig, PROTOCOL_VERSION, SNAPSHOT_SCHEMA_VERSION, ShrikeResult, TOOL_VERSION,
+    EngineConfig, FastMap, PROTOCOL_VERSION, SNAPSHOT_SCHEMA_VERSION, ShrikeResult, TOOL_VERSION,
+    fast_map,
 };
 use shrike_syntax::FileSummary;
 
@@ -20,7 +21,7 @@ use crate::payloads::CacheManifest;
 // by older logic. After a bump, clear `.shrike/cache/` locally. Reviewers:
 // a changed graph-hash fixture without a version bump in the same PR is a
 // blocker (a manual checklist item, deliberately not a git-diff gate).
-const ANALYSIS_VERSION: &str = "105";
+pub(crate) const ANALYSIS_VERSION: &str = "105";
 
 // Wire layout of one cached `FileSummary`. Change it when a `FileSummary`
 // field changes shape without an analysis change (for example a pure serde
@@ -37,45 +38,39 @@ pub(crate) fn default_cache_dir(root: &Path) -> PathBuf {
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// In-memory Tier-0 shards for a long-lived process.
-///
-/// The postcard shards already make a second CLI invocation warm. A persistent
-/// engine session (`serve`) also serves consecutive commands for the same
-/// checkout, and rereading and decoding thousands of shards between those
-/// commands is pure overhead. Entries are keyed by the cache directory and the
-/// same content-addressed shard key, so a different checkout or cache root
-/// cannot observe another session's summaries.
 const MEMORY_SHARD_LIMIT: usize = 65_536;
 
-fn memory_shards() -> &'static Mutex<BTreeMap<String, FileSummary>> {
-    static SHARDS: OnceLock<Mutex<BTreeMap<String, FileSummary>>> = OnceLock::new();
-    SHARDS.get_or_init(|| Mutex::new(BTreeMap::new()))
+fn dir_fingerprint(directory: &Path) -> u64 {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(directory.as_os_str().as_encoded_bytes());
+    let digest = hasher.finalize();
+    u64::from_le_bytes(digest.as_bytes()[..8].try_into().unwrap_or([0; 8]))
 }
 
-fn memory_key(directory: &Path, shard: &str) -> String {
-    format!("{}\0{shard}", directory.display())
+type MemoryShardMap = FastMap<(u64, [u8; 32]), Arc<[u8]>>;
+type PendingShards = Vec<([u8; 32], Arc<[u8]>)>;
+
+fn memory_shards() -> &'static Mutex<MemoryShardMap> {
+    static SHARDS: OnceLock<Mutex<MemoryShardMap>> = OnceLock::new();
+    SHARDS.get_or_init(|| Mutex::new(fast_map()))
 }
 
-fn memory_take(directory: &Path, shard: &str) -> Option<FileSummary> {
-    let key = memory_key(directory, shard);
+fn memory_take(dir_id: u64, key: &[u8; 32]) -> Option<Arc<[u8]>> {
     let shards = memory_shards().lock().ok()?;
-    shards.get(&key).cloned()
+    shards.get(&(dir_id, *key)).cloned()
 }
 
-fn memory_store(directory: &Path, shard: &str, summary: &FileSummary) {
+fn memory_store_batch(dir_id: u64, entries: &[([u8; 32], Arc<[u8]>)]) {
     let Ok(mut shards) = memory_shards().lock() else {
         return;
     };
-    if !shards.contains_key(&memory_key(directory, shard)) && shards.len() >= MEMORY_SHARD_LIMIT {
-        // Bound a long-lived editor session. Eviction order is deterministic;
-        // an evicted shard simply falls back to the disk cache.
-        let keep_from = shards.len() / 4;
-        let evicted: Vec<String> = shards.keys().take(keep_from).cloned().collect();
-        for key in evicted {
-            shards.remove(&key);
-        }
+    if shards.len() + entries.len() > MEMORY_SHARD_LIMIT {
+        // Bound long-lived editor sessions without quadratic eviction overhead.
+        shards.clear();
     }
-    shards.insert(memory_key(directory, shard), summary.clone());
+    for (key, bytes) in entries {
+        shards.insert((dir_id, *key), Arc::clone(bytes));
+    }
 }
 
 /// Content-addressed per-file summary cache.
@@ -86,63 +81,165 @@ fn memory_store(directory: &Path, shard: &str, summary: &FileSummary) {
 /// same shard. `FileSummary` embeds its path in the file and its diagnostics,
 /// so the cached copy is canonicalized to an empty path and relocated on load.
 ///
-/// Shards are packed into one file per analysis version. Writing one file per
-/// source file cost hundreds of milliseconds of temp-file and rename syscalls
-/// on a cold run; a single pack is a few milliseconds and decodes once into an
-/// in-memory index for the hydration pass.
+/// Shards are packed into one sorted flat binary file per analysis version:
+/// `[magic][version][count][sorted (32B key, u64 offset, u32 len) * count][blob]`.
+/// Reading performs one `fs::read` and zero per-entry heap allocations; misses
+/// decode directly via binary search on the raw sorted index table.
 const SUMMARY_PACK_MAGIC: &[u8] = b"shrike-summary-pack\0";
-const SUMMARY_PACK_VERSION: u32 = 1;
+const SUMMARY_PACK_VERSION: u32 = 2;
+const PACK_HEADER_LEN: usize = SUMMARY_PACK_MAGIC.len() + 8;
+const PACK_ENTRY_LEN: usize = 32 + 8 + 4;
+
+struct SummaryPack {
+    bytes: Vec<u8>,
+    count: usize,
+    blob_start: usize,
+}
+
+impl SummaryPack {
+    fn empty() -> Self {
+        Self {
+            bytes: Vec::new(),
+            count: 0,
+            blob_start: 0,
+        }
+    }
+
+    fn from_bytes(bytes: Vec<u8>) -> Option<Self> {
+        if bytes.len() < PACK_HEADER_LEN || !bytes.starts_with(SUMMARY_PACK_MAGIC) {
+            return None;
+        }
+        let ver_start = SUMMARY_PACK_MAGIC.len();
+        let version = u32::from_le_bytes(bytes[ver_start..ver_start + 4].try_into().ok()?);
+        if version != SUMMARY_PACK_VERSION {
+            return None;
+        }
+        let count =
+            u32::from_le_bytes(bytes[ver_start + 4..ver_start + 8].try_into().ok()?) as usize;
+        let table_len = count.checked_mul(PACK_ENTRY_LEN)?;
+        let blob_start = PACK_HEADER_LEN.checked_add(table_len)?;
+        if bytes.len() < blob_start {
+            return None;
+        }
+        Some(Self {
+            bytes,
+            count,
+            blob_start,
+        })
+    }
+
+    #[inline]
+    fn entry_at(&self, index: usize) -> Option<(&[u8; 32], usize, usize)> {
+        let base = PACK_HEADER_LEN + index * PACK_ENTRY_LEN;
+        let key: &[u8; 32] = self.bytes[base..base + 32].try_into().ok()?;
+        let offset = u64::from_le_bytes(self.bytes[base + 32..base + 40].try_into().ok()?) as usize;
+        let len = u32::from_le_bytes(self.bytes[base + 40..base + 44].try_into().ok()?) as usize;
+        let start = self.blob_start.checked_add(offset)?;
+        let end = start.checked_add(len)?;
+        if end > self.bytes.len() {
+            return None;
+        }
+        Some((key, start, end))
+    }
+
+    #[inline]
+    fn get(&self, target: &[u8; 32]) -> Option<&[u8]> {
+        let mut low = 0usize;
+        let mut high = self.count;
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let base = PACK_HEADER_LEN + mid * PACK_ENTRY_LEN;
+            let mid_key = &self.bytes[base..base + 32];
+            match mid_key.cmp(target.as_slice()) {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+                std::cmp::Ordering::Equal => {
+                    let (_, start, end) = self.entry_at(mid)?;
+                    return Some(&self.bytes[start..end]);
+                }
+            }
+        }
+        None
+    }
+}
 
 pub(crate) struct SummaryCache {
-    directory: PathBuf,
+    dir_id: u64,
     pack_path: PathBuf,
-    /// Decoded pack, loaded lazily so a whole-snapshot cache hit never reads it.
-    pack: OnceLock<BTreeMap<String, Vec<u8>>>,
-    /// Shards written during this run, flushed once after hydration.
-    pending: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// Raw sorted pack, loaded lazily so a whole-snapshot cache hit never reads it.
+    pack: OnceLock<SummaryPack>,
+    /// Shards encoded during this run, flushed once after hydration.
+    pending: Mutex<PendingShards>,
 }
 
 impl SummaryCache {
     pub(crate) fn new(cache_dir: &Path) -> Self {
         let directory = cache_dir.join(format!("v{ANALYSIS_VERSION}"));
+        let dir_id = dir_fingerprint(&directory);
         let pack_path = directory.join("summaries.pack");
         Self {
-            directory,
+            dir_id,
             pack_path,
             pack: OnceLock::new(),
-            pending: Mutex::new(BTreeMap::new()),
+            pending: Mutex::new(Vec::new()),
         }
     }
 
     pub(crate) fn load(&self, path: &str, content_hash: &str) -> Option<FileSummary> {
         let key = summary_cache_key(path, content_hash);
-        if let Some(mut summary) = memory_take(&self.directory, &key) {
-            relocate_summary(&mut summary, path);
-            return Some(summary);
-        }
-        let bytes = self.pack().get(&key)?;
-        let Ok(mut summary) = postcard::from_bytes::<FileSummary>(bytes) else {
-            // A truncated or old shard must never poison a run. The miss path
-            // rewrites the entry on the next flush.
-            return None;
+        let decoded = if let Some(bytes) = self.pack().get(&key) {
+            postcard::from_bytes::<FileSummary>(bytes).ok()
+        } else {
+            let mem = memory_take(self.dir_id, &key)?;
+            postcard::from_bytes::<FileSummary>(&mem).ok()
         };
+        let mut summary = decoded?;
         if summary.content_hash != content_hash {
             return None;
         }
-        memory_store(&self.directory, &key, &summary);
         relocate_summary(&mut summary, path);
         Some(summary)
     }
 
+    pub(crate) fn encode_canonical(summary: &mut FileSummary) -> Option<([u8; 32], Vec<u8>)> {
+        let key = summary_cache_key(&summary.path, &summary.content_hash);
+        let bytes = if summary.diagnostics.is_empty() {
+            // Fast path: 99.9% of summaries have no diagnostics; clearing `path`
+            // temporarily avoids cloning exports/imports/declarations.
+            let original_path = std::mem::take(&mut summary.path);
+            let encoded = postcard::to_stdvec(&*summary).ok();
+            summary.path = original_path;
+            encoded?
+        } else {
+            postcard::to_stdvec(&canonical_summary(summary)).ok()?
+        };
+        Some((key, bytes))
+    }
+
+    pub(crate) fn store_batch(&self, entries: Vec<([u8; 32], Vec<u8>)>) {
+        if entries.is_empty() {
+            return;
+        }
+        let arc_entries: Vec<([u8; 32], Arc<[u8]>)> = entries
+            .into_iter()
+            .map(|(k, v)| (k, Arc::<[u8]>::from(v)))
+            .collect();
+        memory_store_batch(self.dir_id, &arc_entries);
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.extend(arc_entries);
+        }
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn store(&self, path: &str, summary: &FileSummary) {
         let key = summary_cache_key(path, &summary.content_hash);
-        let canonical = canonical_summary(summary);
-        memory_store(&self.directory, &key, &canonical);
-        let Ok(bytes) = postcard::to_stdvec(&canonical) else {
+        let Ok(bytes) = postcard::to_stdvec(&canonical_summary(summary)) else {
             return;
         };
+        let shared = Arc::<[u8]>::from(bytes);
+        memory_store_batch(self.dir_id, &[(key, Arc::clone(&shared))]);
         if let Ok(mut pending) = self.pending.lock() {
-            pending.insert(key, bytes);
+            pending.push((key, shared));
         }
     }
 
@@ -150,52 +247,104 @@ impl SummaryCache {
     /// concurrent writer must not fail the analysis; cache writes are an
     /// optimization.
     pub(crate) fn flush(&self) {
-        let Ok(mut pending) = self.pending.lock() else {
+        let Ok(mut guard) = self.pending.lock() else {
             return;
         };
-        if pending.is_empty() {
+        if guard.is_empty() {
             return;
         }
-        let mut merged = self.pack().clone();
-        merged.append(&mut pending);
-        let Some(bytes) = encode_pack(&merged) else {
+        let mut pending = std::mem::take(&mut *guard);
+        drop(guard);
+        pending.sort_by_key(|left| left.0);
+        // Keep the newest entry if duplicate keys were stored in one run.
+        pending.dedup_by(|left, right| left.0 == right.0);
+
+        let old = self.pack();
+        let Some(bytes) = merge_pack(old, &pending) else {
             return;
         };
         let _ = atomic_write(&self.pack_path, &bytes);
     }
 
-    fn pack(&self) -> &BTreeMap<String, Vec<u8>> {
+    fn pack(&self) -> &SummaryPack {
         self.pack.get_or_init(|| {
-            let Ok(bytes) = fs::read(&self.pack_path) else {
-                return BTreeMap::new();
-            };
-            decode_pack(&bytes).unwrap_or_default()
+            fs::read(&self.pack_path)
+                .ok()
+                .and_then(SummaryPack::from_bytes)
+                .unwrap_or_else(SummaryPack::empty)
         })
     }
 }
 
-fn encode_pack(shards: &BTreeMap<String, Vec<u8>>) -> Option<Vec<u8>> {
-    let body = postcard::to_stdvec(shards).ok()?;
-    let mut output = Vec::with_capacity(SUMMARY_PACK_MAGIC.len() + 4 + body.len());
-    output.extend_from_slice(SUMMARY_PACK_MAGIC);
-    output.extend_from_slice(&SUMMARY_PACK_VERSION.to_le_bytes());
-    output.extend_from_slice(&body);
-    Some(output)
+fn merge_pack(old: &SummaryPack, pending: &[([u8; 32], Arc<[u8]>)]) -> Option<Vec<u8>> {
+    // Pass 1: count merged entries and total blob bytes so one buffer holds the pack.
+    let mut entries: Vec<([u8; 32], &[u8])> = Vec::with_capacity(old.count + pending.len());
+    let mut blob_len = 0usize;
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < old.count || j < pending.len() {
+        match (
+            (i < old.count).then(|| old.entry_at(i)).flatten(),
+            pending.get(j),
+        ) {
+            (Some((old_key, old_start, old_end)), Some((new_key, new_data))) => {
+                match old_key.cmp(new_key) {
+                    std::cmp::Ordering::Less => {
+                        let slice = &old.bytes[old_start..old_end];
+                        blob_len += slice.len();
+                        entries.push((*old_key, slice));
+                        i += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        blob_len += new_data.len();
+                        entries.push((*new_key, new_data.as_ref()));
+                        j += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        blob_len += new_data.len();
+                        entries.push((*new_key, new_data.as_ref()));
+                        i += 1;
+                        j += 1;
+                    }
+                }
+            }
+            (Some((old_key, old_start, old_end)), None) => {
+                let slice = &old.bytes[old_start..old_end];
+                blob_len += slice.len();
+                entries.push((*old_key, slice));
+                i += 1;
+            }
+            (None, Some((new_key, new_data))) => {
+                blob_len += new_data.len();
+                entries.push((*new_key, new_data.as_ref()));
+                j += 1;
+            }
+            (None, None) => break,
+        }
+    }
+
+    let count = u32::try_from(entries.len()).ok()?;
+    let header_and_table = PACK_HEADER_LEN + entries.len() * PACK_ENTRY_LEN;
+    let mut out = Vec::with_capacity(header_and_table + blob_len);
+    out.extend_from_slice(SUMMARY_PACK_MAGIC);
+    out.extend_from_slice(&SUMMARY_PACK_VERSION.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+
+    let mut offset: u64 = 0;
+    for (key, slice) in &entries {
+        let len = u32::try_from(slice.len()).ok()?;
+        out.extend_from_slice(key);
+        out.extend_from_slice(&offset.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        offset += u64::from(len);
+    }
+    for (_, slice) in entries {
+        out.extend_from_slice(slice);
+    }
+    Some(out)
 }
 
-fn decode_pack(bytes: &[u8]) -> Option<BTreeMap<String, Vec<u8>>> {
-    let header = SUMMARY_PACK_MAGIC.len() + 4;
-    if bytes.len() < header || !bytes.starts_with(SUMMARY_PACK_MAGIC) {
-        return None;
-    }
-    let version = u32::from_le_bytes(bytes[SUMMARY_PACK_MAGIC.len()..header].try_into().ok()?);
-    if version != SUMMARY_PACK_VERSION {
-        return None;
-    }
-    postcard::from_bytes(&bytes[header..]).ok()
-}
-
-fn summary_cache_key(path: &str, content_hash: &str) -> String {
+fn summary_cache_key(path: &str, content_hash: &str) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(ANALYSIS_VERSION.as_bytes());
     hasher.update(b"\0");
@@ -204,7 +353,7 @@ fn summary_cache_key(path: &str, content_hash: &str) -> String {
     hasher.update(parse_profile(path).as_bytes());
     hasher.update(b"\0");
     hasher.update(content_hash.as_bytes());
-    hasher.finalize().to_hex().to_string()
+    *hasher.finalize().as_bytes()
 }
 
 /// The parser profile that must participate in the cache key. `parse_source`
@@ -261,6 +410,17 @@ fn relocate_summary(summary: &mut FileSummary, path: &str) {
 }
 
 pub(crate) fn load_manifest(path: &Path) -> CacheManifest {
+    let bin_path = path.with_extension("bin");
+    if let Ok(json_meta) = fs::metadata(path)
+        && let Ok(bin_bytes) = fs::read(&bin_path)
+        && let Ok((json_len, json_mtime_ns, manifest)) =
+            postcard::from_bytes::<(u64, u128, CacheManifest)>(&bin_bytes)
+        && manifest.version == CACHE_MANIFEST_VERSION
+        && json_meta.len() == json_len
+        && mtime_nanos(&json_meta) == json_mtime_ns
+    {
+        return manifest;
+    }
     fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<CacheManifest>(&bytes).ok())
@@ -269,6 +429,45 @@ pub(crate) fn load_manifest(path: &Path) -> CacheManifest {
             version: CACHE_MANIFEST_VERSION,
             entries: BTreeMap::new(),
         })
+}
+
+fn mtime_nanos(metadata: &fs::Metadata) -> u128 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |value| value.as_nanos())
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ResolverMetaEntry {
+    pub(crate) path: String,
+    pub(crate) size: u64,
+    pub(crate) mtime_ns: u128,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct CachedResolverHash {
+    pub(crate) analysis_version: String,
+    pub(crate) config_hash: String,
+    pub(crate) files_hash: String,
+    pub(crate) entries: Vec<ResolverMetaEntry>,
+    pub(crate) resolver_hash: String,
+}
+
+pub(crate) fn load_cached_resolver_hash(path: &Path) -> Option<CachedResolverHash> {
+    let bytes = fs::read(path).ok()?;
+    let cached: CachedResolverHash = postcard::from_bytes(&bytes).ok()?;
+    if cached.analysis_version != ANALYSIS_VERSION {
+        return None;
+    }
+    Some(cached)
+}
+
+pub(crate) fn write_cached_resolver_hash(path: &Path, entry: &CachedResolverHash) {
+    if let Ok(bytes) = postcard::to_stdvec(entry) {
+        let _ = atomic_write(path, &bytes);
+    }
 }
 
 pub(crate) fn snapshot_cache_key<'a>(
@@ -305,7 +504,13 @@ pub(crate) fn write_cache_bytes(path: &Path, bytes: &[u8]) -> ShrikeResult<()> {
 }
 
 pub(crate) fn write_manifest(path: &Path, manifest: &CacheManifest) -> ShrikeResult<()> {
-    atomic_write(path, &serde_json::to_vec(manifest)?)
+    atomic_write(path, &serde_json::to_vec(manifest)?)?;
+    if let Ok(meta) = fs::metadata(path)
+        && let Ok(bin_bytes) = postcard::to_stdvec(&(meta.len(), mtime_nanos(&meta), manifest))
+    {
+        let _ = atomic_write(&path.with_extension("bin"), &bin_bytes);
+    }
+    Ok(())
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> ShrikeResult<()> {

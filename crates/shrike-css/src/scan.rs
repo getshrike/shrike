@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use shrike_core::{LineIndex, Span, hash_bytes};
+use rayon::prelude::*;
+use shrike_core::{FastSet, LineIndex, Span, fast_set, fast_set_with_capacity, hash_bytes};
 
 use crate::types::{
     BrokenReference, CssInput, DuplicateBlock, StyleDiagnostic, StyleOptions, StyleReport,
@@ -1056,23 +1057,6 @@ fn normalize_block(body: &str) -> String {
     parts.join(";")
 }
 
-fn block_fingerprint(body: &str) -> String {
-    let hash = hash_bytes(normalize_block(body).as_bytes());
-    let hex = hash.split_once(':').map_or(hash.as_str(), |(_, hex)| hex);
-    format!("css:{}", &hex[..16])
-}
-
-fn text_mentions(texts: &[String], name: &str, case_insensitive: bool) -> bool {
-    if case_insensitive {
-        let lower = name.to_lowercase();
-        texts
-            .iter()
-            .any(|text| text.to_lowercase().contains(&lower))
-    } else {
-        texts.iter().any(|text| text.contains(name))
-    }
-}
-
 fn css_deletability(
     module: bool,
     global_scope: bool,
@@ -1097,24 +1081,26 @@ fn unused_css_items(
     allow_unused: bool,
     dynamic: bool,
     reason: &str,
-    referenced: impl Fn(&CssDef) -> bool,
+    referenced: impl Fn(&CssDef) -> bool + Sync,
 ) -> Vec<UnusedCssItem> {
-    let mut items = Vec::new();
-    for def in defs {
-        if referenced(def) {
-            continue;
-        }
-        let (deletable, item_reason) =
-            css_deletability(def.module, global_scope, allow_unused, dynamic, reason);
-        items.push(UnusedCssItem {
-            name: def.name.clone(),
-            file: def.file.clone(),
-            span: def.span,
-            removal_span: if deletable { def.removal_span } else { None },
-            deletable,
-            reason: item_reason,
-        });
-    }
+    let mut items: Vec<UnusedCssItem> = defs
+        .par_iter()
+        .filter_map(|def| {
+            if referenced(def) {
+                return None;
+            }
+            let (deletable, item_reason) =
+                css_deletability(def.module, global_scope, allow_unused, dynamic, reason);
+            Some(UnusedCssItem {
+                name: def.name.clone(),
+                file: def.file.clone(),
+                span: def.span,
+                removal_span: if deletable { def.removal_span } else { None },
+                deletable,
+                reason: item_reason,
+            })
+        })
+        .collect();
     items.sort_by(|left, right| {
         left.file
             .cmp(&right.file)
@@ -1125,6 +1111,12 @@ fn unused_css_items(
         left.file == right.file && left.name == right.name && left.span.start == right.span.start
     });
     items
+}
+
+enum ScannedCssInput<'a> {
+    CssUnparsed,
+    CssParsed(Box<Parsed>),
+    Source { usage: Usage, source: &'a str },
 }
 
 /// Analyze styling references.
@@ -1143,20 +1135,45 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
     let mut vars: BTreeSet<String> = BTreeSet::new();
     let mut var_refs = Vec::new();
     let mut values = Vec::new();
-    let mut source_texts = Vec::new();
+    let mut source_texts: Vec<&str> = Vec::new();
     let mut animation_dynamic = false;
     let mut font_family_dynamic = false;
     let mut usage = Usage::default();
     let mut saw_css = false;
 
-    for input in inputs {
-        let extension = input
-            .path
-            .rsplit_once('.')
-            .map_or("", |(_, extension)| extension)
-            .to_ascii_lowercase();
-        if matches!(extension.as_str(), "css" | "scss" | "sass" | "less") {
-            if input.parse_status != "ok" {
+    let scanned: Vec<Option<ScannedCssInput<'_>>> = inputs
+        .par_iter()
+        .map(|input| {
+            let extension = input
+                .path
+                .rsplit_once('.')
+                .map_or("", |(_, extension)| extension);
+            if extension.eq_ignore_ascii_case("css")
+                || extension.eq_ignore_ascii_case("scss")
+                || extension.eq_ignore_ascii_case("sass")
+                || extension.eq_ignore_ascii_case("less")
+            {
+                if input.parse_status != "ok" {
+                    return Some(ScannedCssInput::CssUnparsed);
+                }
+                Some(ScannedCssInput::CssParsed(Box::new(parse_css(input))))
+            } else if input.parse_status == "ok" {
+                Some(ScannedCssInput::Source {
+                    usage: scan_source(input),
+                    source: &input.source,
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    for (input, outcome) in inputs.iter().zip(scanned) {
+        let Some(outcome) = outcome else {
+            continue;
+        };
+        match outcome {
+            ScannedCssInput::CssUnparsed => {
                 diagnostics.push(StyleDiagnostic {
                     code: "styling_unparsed".to_string(),
                     message: "stylesheet has a parse error; classes are not candidates".to_string(),
@@ -1164,40 +1181,44 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
                     actionable: true,
                     file: Some(input.path.clone()),
                 });
-                continue;
             }
-            saw_css = true;
-            let mut parsed = parse_css(input);
-            usage.classes.extend(std::mem::take(&mut parsed.composes));
-            classes.extend(parsed.classes);
-            blocks.extend(parsed.blocks);
-            keyframes.extend(parsed.keyframes);
-            keyframe_defs.extend(parsed.keyframe_defs);
-            keyframe_refs.extend(parsed.keyframe_refs);
-            font_face_defs.extend(parsed.font_face_defs);
-            font_face_unparsed.extend(parsed.font_face_unparsed);
-            font_family_refs.extend(parsed.font_family_refs);
-            token_defs.extend(parsed.token_defs);
-            vars.extend(parsed.vars);
-            var_refs.extend(parsed.var_refs);
-            values.extend(parsed.values);
-            animation_dynamic |= parsed.animation_dynamic;
-            font_family_dynamic |= parsed.font_family_dynamic;
-        } else if input.parse_status == "ok" {
-            let file_usage = scan_source(input);
-            if file_usage.unparsed_component {
-                diagnostics.push(StyleDiagnostic {
-                    code: "styling_unparsed_component".to_string(),
-                    message: "component body is not parsed; its class usage is unknown".to_string(),
-                    category: shrike_core::DiagnosticCategory::Parse,
-                    actionable: true,
-                    file: Some(input.path.clone()),
-                });
+            ScannedCssInput::CssParsed(mut parsed) => {
+                saw_css = true;
+                usage.classes.extend(std::mem::take(&mut parsed.composes));
+                classes.extend(parsed.classes);
+                blocks.extend(parsed.blocks);
+                keyframes.extend(parsed.keyframes);
+                keyframe_defs.extend(parsed.keyframe_defs);
+                keyframe_refs.extend(parsed.keyframe_refs);
+                font_face_defs.extend(parsed.font_face_defs);
+                font_face_unparsed.extend(parsed.font_face_unparsed);
+                font_family_refs.extend(parsed.font_family_refs);
+                token_defs.extend(parsed.token_defs);
+                vars.extend(parsed.vars);
+                var_refs.extend(parsed.var_refs);
+                values.extend(parsed.values);
+                animation_dynamic |= parsed.animation_dynamic;
+                font_family_dynamic |= parsed.font_family_dynamic;
             }
-            usage.classes.extend(file_usage.classes);
-            usage.module_members.extend(file_usage.module_members);
-            usage.dynamic |= file_usage.dynamic;
-            source_texts.push(input.source.clone());
+            ScannedCssInput::Source {
+                usage: file_usage,
+                source,
+            } => {
+                if file_usage.unparsed_component {
+                    diagnostics.push(StyleDiagnostic {
+                        code: "styling_unparsed_component".to_string(),
+                        message: "component body is not parsed; its class usage is unknown"
+                            .to_string(),
+                        category: shrike_core::DiagnosticCategory::Parse,
+                        actionable: true,
+                        file: Some(input.path.clone()),
+                    });
+                }
+                usage.classes.extend(file_usage.classes);
+                usage.module_members.extend(file_usage.module_members);
+                usage.dynamic |= file_usage.dynamic;
+                source_texts.push(source);
+            }
         }
     }
 
@@ -1217,10 +1238,19 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
     let dynamic = usage.dynamic || unparsed_component;
     let global_scope = options.scope == "global";
 
+    let mut used_classes: FastSet<&str> = fast_set_with_capacity(usage.classes.len());
+    for class in &usage.classes {
+        used_classes.insert(class.as_str());
+    }
+    let mut used_members: FastSet<&str> = fast_set_with_capacity(usage.module_members.len());
+    for member in &usage.module_members {
+        used_members.insert(member.as_str());
+    }
+
     let mut unused_classes = Vec::new();
     for class in &classes {
-        let used =
-            usage.classes.contains(&class.name) || usage.module_members.contains(&class.name);
+        let used = used_classes.contains(class.name.as_str())
+            || used_members.contains(class.name.as_str());
         if used {
             continue;
         }
@@ -1233,10 +1263,9 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
         } else {
             (true, "unreferenced-class".to_string())
         };
-        let rule_used = class
-            .rule_classes
-            .iter()
-            .any(|name| usage.classes.contains(name) || usage.module_members.contains(name));
+        let rule_used = class.rule_classes.iter().any(|name| {
+            used_classes.contains(name.as_str()) || used_members.contains(name.as_str())
+        });
         let removal_span = if deletable && !rule_used {
             class.removal_span
         } else {
@@ -1261,6 +1290,10 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
         left.file == right.file && left.name == right.name && left.span.start == right.span.start
     });
 
+    let mut keyframe_ref_set: FastSet<&str> = fast_set_with_capacity(keyframe_refs.len());
+    for (name, _, _) in &keyframe_refs {
+        keyframe_ref_set.insert(name.as_str());
+    }
     let unused_keyframes = unused_css_items(
         &keyframe_defs,
         global_scope,
@@ -1268,11 +1301,23 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
         dynamic || animation_dynamic,
         "unreferenced-keyframes",
         |def| {
-            keyframe_refs.iter().any(|(name, _, _)| name == &def.name)
+            keyframe_ref_set.contains(def.name.as_str())
                 || values.iter().any(|value| value.contains(&def.name))
-                || text_mentions(&source_texts, &def.name, false)
+                || source_texts.iter().any(|text| text.contains(&def.name))
         },
     );
+
+    let (font_family_ref_lowers, lower_values, lower_sources) = if font_face_defs.is_empty() {
+        (fast_set(), Vec::new(), Vec::new())
+    } else {
+        let mut refs = fast_set_with_capacity(font_family_refs.len());
+        for (name, _, _) in &font_family_refs {
+            refs.insert(name.to_lowercase());
+        }
+        let l_vals: Vec<String> = values.par_iter().map(|v| v.to_lowercase()).collect();
+        let l_srcs: Vec<String> = source_texts.par_iter().map(|s| s.to_lowercase()).collect();
+        (refs, l_vals, l_srcs)
+    };
     let unused_font_faces = unused_css_items(
         &font_face_defs,
         global_scope,
@@ -1281,15 +1326,25 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
         "unreferenced-font-face",
         |def| {
             let lower = def.name.to_lowercase();
-            font_family_refs
-                .iter()
-                .any(|(name, _, _)| name.to_lowercase() == lower)
-                || values
-                    .iter()
-                    .any(|value| value.to_lowercase().contains(&lower))
-                || text_mentions(&source_texts, &def.name, true)
+            font_family_ref_lowers.contains(&lower)
+                || lower_values.iter().any(|value| value.contains(&lower))
+                || lower_sources.iter().any(|text| text.contains(&lower))
         },
     );
+
+    let mut var_ref_set: FastSet<&str> = fast_set_with_capacity(var_refs.len());
+    for (name, _, _) in &var_refs {
+        var_ref_set.insert(name.as_str());
+    }
+    let var_sources: Vec<&str> = if token_defs.is_empty() {
+        Vec::new()
+    } else {
+        source_texts
+            .par_iter()
+            .copied()
+            .filter(|text| text.contains("--"))
+            .collect()
+    };
     let unused_tokens = unused_css_items(
         &token_defs,
         global_scope,
@@ -1297,22 +1352,35 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
         dynamic,
         "unreferenced-custom-property",
         |def| {
-            var_refs.iter().any(|(name, _, _)| name == &def.name)
-                || text_mentions(&source_texts, &def.name, false)
+            if var_ref_set.contains(def.name.as_str()) {
+                return true;
+            }
+            let candidates = if def.name.contains("--") {
+                &var_sources
+            } else {
+                &source_texts
+            };
+            candidates.iter().any(|text| text.contains(&def.name))
         },
     );
 
     let mut duplicate_blocks = Vec::new();
+    let fingerprinted_blocks: Vec<Option<(String, &Block)>> = blocks
+        .par_iter()
+        .map(|block| {
+            let normalized = normalize_block(&block.body);
+            if normalized.is_empty() {
+                None
+            } else {
+                let hash = hash_bytes(normalized.as_bytes());
+                let hex = hash.split_once(':').map_or(hash.as_str(), |(_, hex)| hex);
+                Some((format!("css:{}", &hex[..16]), block))
+            }
+        })
+        .collect();
     let mut by_body: BTreeMap<String, Vec<&Block>> = BTreeMap::new();
-    for block in &blocks {
-        let normalized = normalize_block(&block.body);
-        if normalized.is_empty() {
-            continue;
-        }
-        by_body
-            .entry(block_fingerprint(&block.body))
-            .or_default()
-            .push(block);
+    for (fp, block) in fingerprinted_blocks.into_iter().flatten() {
+        by_body.entry(fp).or_default().push(block);
     }
     for (fingerprint, entries) in by_body {
         if entries.len() < 2 {
