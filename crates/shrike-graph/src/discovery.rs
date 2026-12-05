@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use ignore::{ParallelVisitor, ParallelVisitorBuilder, WalkState};
 use shrike_core::is_included;
 use shrike_core::{EngineConfig, SourceTree};
 use shrike_syntax::{FileSummary, parse_source};
@@ -330,21 +332,88 @@ pub fn discover(root: &Path, config: &EngineConfig) -> Discovery {
         }
         !OUTPUT_DIRECTORIES.contains(&name)
     });
-    let mut candidates = Candidates::default();
     let filter = PathFilter::new(&config.include, &config.ignore);
-    for entry in builder.build().flatten() {
-        let Ok(relative) = entry.path().strip_prefix(root) else {
-            continue;
-        };
-        let relative = relative.to_string_lossy().replace('\\', "/");
-        if relative.is_empty() {
-            continue;
-        }
-        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
-            continue;
-        }
-        classify(&relative, &filter, &mut candidates);
+    let collected = Mutex::new(Candidates::default());
+
+    struct DiscoveryBuilder<'a> {
+        root: &'a Path,
+        filter: &'a PathFilter<'a>,
+        collected: &'a Mutex<Candidates>,
     }
+
+    struct DiscoveryWorker<'a> {
+        root: &'a Path,
+        filter: &'a PathFilter<'a>,
+        local: Candidates,
+        collected: &'a Mutex<Candidates>,
+    }
+
+    impl<'s> ParallelVisitorBuilder<'s> for DiscoveryBuilder<'s> {
+        fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
+            Box::new(DiscoveryWorker {
+                root: self.root,
+                filter: self.filter,
+                local: Candidates::default(),
+                collected: self.collected,
+            })
+        }
+    }
+
+    impl Drop for DiscoveryWorker<'_> {
+        fn drop(&mut self) {
+            if self.local.files.is_empty()
+                && self.local.cache_inputs.is_empty()
+                && self.local.next_configs.is_empty()
+                && self.local.markdown.is_empty()
+                && self.local.tsconfigs.is_empty()
+                && self.local.manifests.is_empty()
+            {
+                return;
+            }
+            if let Ok(mut guard) = self.collected.lock() {
+                guard.files.append(&mut self.local.files);
+                guard.cache_inputs.append(&mut self.local.cache_inputs);
+                guard.next_configs.append(&mut self.local.next_configs);
+                guard.markdown.append(&mut self.local.markdown);
+                guard.tsconfigs.append(&mut self.local.tsconfigs);
+                guard.manifests.append(&mut self.local.manifests);
+            }
+        }
+    }
+
+    impl ParallelVisitor for DiscoveryWorker<'_> {
+        fn visit(&mut self, entry: Result<ignore::DirEntry, ignore::Error>) -> WalkState {
+            let Ok(entry) = entry else {
+                return WalkState::Continue;
+            };
+            if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+                return WalkState::Continue;
+            }
+            let Ok(relative) = entry.path().strip_prefix(self.root) else {
+                return WalkState::Continue;
+            };
+            let lossy = relative.to_string_lossy();
+            if lossy.is_empty() {
+                return WalkState::Continue;
+            }
+            if lossy.contains('\\') {
+                let normalized = lossy.replace('\\', "/");
+                classify(&normalized, self.filter, &mut self.local);
+            } else {
+                classify(&lossy, self.filter, &mut self.local);
+            }
+            WalkState::Continue
+        }
+    }
+
+    builder.threads(rayon::current_num_threads());
+    let mut visitor_builder = DiscoveryBuilder {
+        root,
+        filter: &filter,
+        collected: &collected,
+    };
+    builder.build_parallel().visit(&mut visitor_builder);
+    let candidates = collected.into_inner().unwrap_or_default();
     finish(candidates, |path| fs::read_to_string(root.join(path)).ok())
 }
 
