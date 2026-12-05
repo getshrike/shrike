@@ -32,9 +32,12 @@ const desktopBackdropFallback = await getImage({
   widths: desktopWidths,
   quality: 85,
 });
-// `object-cover` keeps the banner height and crops the sides, so the source
-// width needed tracks the 440/400/494px banner height, not the viewport width.
-const desktopSizes = "(min-width: 1024px) 1470px, 1190px";
+// `object-cover` scales to the larger of the box and source dimensions: 494px
+// tall at lg gives a 1470px-wide image, and 400px at sm gives 1190px. Once the
+// viewport is wider than that, the image is shown at full viewport width, so
+// `sizes` must follow 100vw or the browser picks a small candidate and stretches
+// it. Below those widths the image is cropped, not upscaled.
+const desktopSizes = "(min-width: 1470px) 100vw, (min-width: 1024px) 1470px, 1190px";
 ---
 
 <section
