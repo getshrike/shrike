@@ -9,6 +9,7 @@ mod cleanup;
 mod config;
 mod diagnostic;
 mod error;
+mod fast_map;
 mod glob;
 mod hash;
 mod ids;
@@ -27,8 +28,12 @@ pub use config::{
 };
 pub use diagnostic::{Diagnostic, DiagnosticCategory, Severity};
 pub use error::{ShrikeError, ShrikeResult};
+pub use fast_map::{
+    FastMap, FastSet, FxBuildHasher, FxHasher, fast_map, fast_map_with_capacity, fast_set,
+    fast_set_with_capacity,
+};
 pub use glob::{glob_match, is_included};
-pub use hash::{content_hash, hash_bytes, hash_json, short_hash};
+pub use hash::{ByteHasher, content_hash, hash_bytes, hash_joined_hex, hash_json, short_hash};
 pub use ids::{
     MODULE_SYMBOL_NAME, file_of_symbol_key, is_component_file, is_declaration_file,
     module_symbol_key, symbol_key,

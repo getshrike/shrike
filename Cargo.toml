@@ -53,7 +53,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order", "raw_value"] }
 ignore = "0.4"
 globset = "0.4"
-blake3 = "1.8"
+blake3 = { version = "1.8", features = ["rayon"] }
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 gix-discover = { version = "0.57", default-features = false, features = ["sha1", "sha256"] }
 gix-hash = { version = "0.28", default-features = false, features = ["sha1", "sha256"] }
