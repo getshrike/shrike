@@ -41,10 +41,22 @@ export const initSiteHeader = () => {
   const layer = document.querySelector<HTMLElement>("[data-mobile-nav]");
   const backdrop = layer?.querySelector<HTMLElement>("[data-mobile-nav-backdrop]");
   const links = layer?.querySelectorAll<HTMLAnchorElement>("[data-mobile-nav-link]");
+  const featuresToggle = layer?.querySelector<HTMLButtonElement>(
+    "[data-mobile-features-toggle]",
+  );
+  const featuresPanel = layer?.querySelector<HTMLElement>(
+    "[data-mobile-features-panel]",
+  );
 
   if (toggle && layer) {
     let closeTimer: number | undefined;
     let previousOverflow = "";
+
+    const setFeaturesOpen = (open: boolean) => {
+      if (!featuresToggle || !featuresPanel) return;
+      featuresToggle.setAttribute("aria-expanded", String(open));
+      featuresPanel.hidden = !open;
+    };
 
     const setOpen = (open: boolean) => {
       window.clearTimeout(closeTimer);
@@ -59,6 +71,7 @@ export const initSiteHeader = () => {
         previousOverflow = document.body.style.overflow;
         document.body.style.overflow = "hidden";
       } else {
+        setFeaturesOpen(false);
         document.body.style.overflow = previousOverflow;
         closeTimer = window.setTimeout(() => {
           layer.dataset.state = "closed";
@@ -69,6 +82,9 @@ export const initSiteHeader = () => {
 
     toggle.addEventListener("click", () => {
       setOpen(toggle.getAttribute("aria-expanded") !== "true");
+    });
+    featuresToggle?.addEventListener("click", () => {
+      setFeaturesOpen(featuresToggle.getAttribute("aria-expanded") !== "true");
     });
     backdrop?.addEventListener("click", () => setOpen(false));
     links?.forEach((link) => link.addEventListener("click", () => setOpen(false)));
