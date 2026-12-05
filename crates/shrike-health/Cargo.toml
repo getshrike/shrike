@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 shrike-core = { workspace = true }
 serde = { workspace = true }
+rayon = { workspace = true }
 oxc_allocator = { workspace = true }
 oxc_ast = { workspace = true }
 oxc_ast_visit = { workspace = true }
