@@ -111,7 +111,9 @@ impl<'a> Builder<'a> {
                 &refs.module_members,
             );
             self.mark_namespace_value_uses(
+                edges,
                 unknowns,
+                &source,
                 &summary.path,
                 declaration.span,
                 &refs.module_free,
@@ -152,7 +154,9 @@ impl<'a> Builder<'a> {
             &summary.module_refs.module_members,
         );
         self.mark_namespace_value_uses(
+            edges,
             unknowns,
+            &module,
             &summary.path,
             Span::default(),
             &summary.module_refs.module_free,
@@ -304,7 +308,9 @@ impl<'a> Builder<'a> {
     /// export. Widen only that target module rather than guessing one member.
     fn mark_namespace_value_uses(
         &self,
+        edges: &mut Vec<EdgeRecord>,
         unknowns: &mut Vec<UnknownRecord>,
+        source: &str,
         path: &str,
         span: Span,
         free: &[String],
@@ -320,13 +326,26 @@ impl<'a> Builder<'a> {
         targets.sort();
         targets.dedup();
         for target in targets {
-            unknowns.push(UnknownRecord {
-                reason: format!("namespace import used as a value in `{path}`"),
-                scope: "module".to_string(),
-                package: self.package_of.get(path).cloned(),
-                file: target,
-                span,
-            });
+            let mut referenced = false;
+            if let Some(exports) = self.exports.get(&target) {
+                let mut keys: Vec<&String> = exports.values().collect();
+                keys.sort();
+                for key in keys {
+                    if key.as_str() != source {
+                        edges.push(edge(source, key, "reference", "certain", path, span));
+                    }
+                    referenced = true;
+                }
+            }
+            if !referenced {
+                unknowns.push(UnknownRecord {
+                    reason: format!("namespace import used as a value in `{path}`"),
+                    scope: "module".to_string(),
+                    package: self.package_of.get(path).cloned(),
+                    file: target,
+                    span,
+                });
+            }
         }
     }
 
