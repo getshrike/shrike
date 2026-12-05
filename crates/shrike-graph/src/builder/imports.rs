@@ -1,10 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use rayon::prelude::*;
-use shrike_core::module_symbol_key;
-use shrike_core::{Diagnostic, Span, normalize_relative};
+use shrike_core::{
+    Diagnostic, FastMap, FastSet, Span, fast_map, fast_map_with_capacity, fast_set,
+    module_symbol_key, normalize_relative,
+};
 use shrike_syntax::{DynamicKind, DynamicRecord, DynamicSpecifier, FileSummary, ParseStatus};
 
 use super::Builder;
@@ -19,8 +20,8 @@ struct FileImports {
     diagnostics: Vec<Diagnostic>,
     unknowns: Vec<UnknownRecord>,
     module: ModuleRecord,
-    imports: BTreeMap<String, (String, String)>,
-    namespaces: BTreeMap<String, Vec<String>>,
+    imports: FastMap<String, (String, String)>,
+    namespaces: FastMap<String, Vec<String>>,
 }
 
 /// Dynamic edges keep the module live; workers use their own edge kind so a
@@ -89,14 +90,18 @@ impl<'a> Builder<'a> {
             .filter(|summary| summary.parse_status == ParseStatus::Ok)
             .map(|summary| self.collect_file_imports(summary))
             .collect();
-        let mut imports = BTreeMap::new();
-        let mut namespaces = BTreeMap::new();
+        let mut imports = fast_map_with_capacity(files.len());
+        let mut namespaces = fast_map();
         for file in files {
             self.edges.extend(file.edges);
             self.diagnostics.extend(file.diagnostics);
             self.unknowns.extend(file.unknowns);
-            imports.insert(file.module.path.clone(), file.imports);
-            namespaces.insert(file.module.path.clone(), file.namespaces);
+            if !file.imports.is_empty() {
+                imports.insert(file.module.path.clone(), file.imports);
+            }
+            if !file.namespaces.is_empty() {
+                namespaces.insert(file.module.path.clone(), file.namespaces);
+            }
             self.modules.push(file.module);
         }
         self.imports = imports;
@@ -107,15 +112,15 @@ impl<'a> Builder<'a> {
         let mut edges = Vec::new();
         let mut diagnostics = Vec::new();
         let mut unknowns = Vec::new();
-        let mut module_imports = BTreeMap::new();
-        let mut module_namespaces = BTreeMap::new();
+        let mut module_imports = fast_map();
+        let mut module_namespaces = fast_map();
         let mut specifiers = Vec::new();
         let mut resolved = Vec::new();
         let mut unresolved = Vec::new();
         let mut external = Vec::new();
         for import in &summary.imports {
             specifiers.push(import.source.clone());
-            let resolution = self.resolver.resolve(&summary.path, &import.source);
+            let resolution = self.resolver.resolve_shared(&summary.path, &import.source);
             // Assets have no parsed symbols. Keep package evidence, but do not
             // create an edge to a module node that cannot exist in the graph.
             // Framework components are source: their script or frontmatter is
@@ -172,11 +177,7 @@ impl<'a> Builder<'a> {
                                 }
                             }
                             _ => {
-                                let target_symbol = self.resolve_export(
-                                    target,
-                                    &binding.imported,
-                                    &mut BTreeSet::new(),
-                                );
+                                let target_symbol = self.resolve_export(target, &binding.imported);
                                 if let Some(target_symbol) = target_symbol {
                                     if *target == *primary {
                                         module_imports.insert(
@@ -224,7 +225,7 @@ impl<'a> Builder<'a> {
                         // keep it out of dependency evidence as well.
                         continue;
                     }
-                    let resolution = self.resolver.resolve(&summary.path, specifier);
+                    let resolution = self.resolver.resolve_shared(&summary.path, specifier);
                     if is_non_source_specifier(specifier) {
                         if resolution.external {
                             external.push(specifier.clone());
@@ -460,18 +461,16 @@ impl<'a> Builder<'a> {
         // runtime import. Link the file's module symbol to that export so
         // the type remains live while the file itself is reachable.
         for type_import in &summary.type_imports {
-            let Some(target_file) = self
+            let resolution = self
                 .resolver
-                .resolve(&summary.path, &type_import.source)
-                .target
-            else {
+                .resolve_shared(&summary.path, &type_import.source);
+            let Some(target_file) = resolution.target.as_deref() else {
                 continue;
             };
             let Some(imported) = &type_import.imported else {
                 continue;
             };
-            if let Some(target) = self.resolve_export(&target_file, imported, &mut BTreeSet::new())
-            {
+            if let Some(target) = self.resolve_export(target_file, imported) {
                 edges.push(edge(
                     &module_symbol_key(&summary.path),
                     &target,
@@ -485,7 +484,7 @@ impl<'a> Builder<'a> {
                     reason: format!("unknown type import member `{imported}`"),
                     scope: "module".to_string(),
                     package: self.package_of.get(&summary.path).cloned(),
-                    file: target_file,
+                    file: target_file.to_string(),
                     span: Span::default(),
                 });
             }
@@ -531,7 +530,7 @@ impl<'a> Builder<'a> {
                 let mut keys = Vec::new();
                 let mut complete = true;
                 for name in names {
-                    match self.resolve_export(target, name, &mut BTreeSet::new()) {
+                    match self.resolve_export(target, name) {
                         Some(key) => keys.push(key),
                         None => {
                             complete = false;
@@ -562,11 +561,11 @@ impl<'a> Builder<'a> {
             }
             return;
         }
-        if let Some(exports) = self.exports.get(target).cloned() {
-            for (_, key) in exports {
+        if let Some(exports) = self.exports.get(target) {
+            for key in exports.values() {
                 edges.push(edge(
                     &module_symbol_key(source),
-                    &key,
+                    key,
                     "dynamic",
                     "probable",
                     source,
@@ -576,20 +575,27 @@ impl<'a> Builder<'a> {
         }
     }
 
-    pub(super) fn resolve_export(
-        &self,
-        file: &str,
-        name: &str,
-        seen: &mut BTreeSet<(String, String)>,
-    ) -> Option<String> {
-        // Direct exports resolve without recursion; checking them before the
-        // cycle set avoids two string allocations on the hot path.
+    pub(super) fn resolve_export(&self, file: &str, name: &str) -> Option<String> {
         if let Some(map) = self.exports.get(file)
             && let Some(key) = map.get(name)
         {
             return Some(key.clone());
         }
-        if !seen.insert((file.to_string(), name.to_string())) {
+        self.resolve_export_recursive(file, name, &mut fast_set())
+    }
+
+    fn resolve_export_recursive<'b>(
+        &'b self,
+        file: &'b str,
+        name: &'b str,
+        seen: &mut FastSet<(&'b str, &'b str)>,
+    ) -> Option<String> {
+        if let Some(map) = self.exports.get(file)
+            && let Some(key) = map.get(name)
+        {
+            return Some(key.clone());
+        }
+        if !seen.insert((file, name)) {
             return None;
         }
         // Explicit re-exports and aliases are resolved by their edge targets.
@@ -599,16 +605,29 @@ impl<'a> Builder<'a> {
             .map(|index| &self.summaries[*index])
         {
             for re_export in &summary.re_exports {
-                if re_export.exported == name
-                    && let Some(target_file) = self.resolver.resolve(file, &re_export.source).target
-                {
-                    return self.resolve_export(&target_file, &re_export.imported, seen);
+                if re_export.exported == name {
+                    let resolution = self.resolver.resolve_shared(file, &re_export.source);
+                    if let Some(target_file) = resolution.target.as_deref()
+                        && let Some((stored_file, _)) =
+                            self.summary_index.get_key_value(target_file)
+                    {
+                        return self.resolve_export_recursive(
+                            stored_file.as_str(),
+                            &re_export.imported,
+                            seen,
+                        );
+                    }
+                    return None;
                 }
             }
             if let Some(alls) = self.export_alls.get(file) {
                 for source in alls {
-                    if let Some(target_file) = self.resolver.resolve(file, source).target
-                        && let Some(key) = self.resolve_export(&target_file, name, seen)
+                    let resolution = self.resolver.resolve_shared(file, source);
+                    if let Some(target_file) = resolution.target.as_deref()
+                        && let Some((stored_file, _)) =
+                            self.summary_index.get_key_value(target_file)
+                        && let Some(key) =
+                            self.resolve_export_recursive(stored_file.as_str(), name, seen)
                     {
                         return Some(key);
                     }
@@ -638,7 +657,7 @@ impl<'a> Builder<'a> {
         }
         if let Some((target_file, imported)) = self.imports.get(file).and_then(|map| map.get(name))
         {
-            return self.resolve_export(target_file, imported, &mut BTreeSet::new());
+            return self.resolve_export(target_file, imported);
         }
         None
     }

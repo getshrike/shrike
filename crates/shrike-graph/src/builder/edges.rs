@@ -1,8 +1,5 @@
-use std::collections::BTreeSet;
-
 use rayon::prelude::*;
-use shrike_core::Span;
-use shrike_core::{is_component_file, module_symbol_key, symbol_key};
+use shrike_core::{FastSet, Span, is_component_file, module_symbol_key, symbol_key};
 use shrike_syntax::{FileSummary, MemberAccess, ParseStatus};
 
 use super::Builder;
@@ -49,7 +46,7 @@ impl<'a> Builder<'a> {
                     .unwrap_or_else(|| symbol_key(&summary.path, &declaration.name))
             };
             let refs = &declaration.references;
-            let member_objects: BTreeSet<&str> = refs
+            let member_objects: FastSet<&str> = refs
                 .module_members
                 .iter()
                 .map(|member| member.object.as_str())
@@ -190,11 +187,11 @@ impl<'a> Builder<'a> {
         }
         for re_export in &summary.re_exports {
             let source = symbol_key(&summary.path, &re_export.exported);
-            let resolution = self.resolver.resolve(&summary.path, &re_export.source);
+            let resolution = self
+                .resolver
+                .resolve_shared(&summary.path, &re_export.source);
             for target_file in resolution.targets() {
-                if let Some(target) =
-                    self.resolve_export(target_file, &re_export.imported, &mut BTreeSet::new())
-                {
+                if let Some(target) = self.resolve_export(target_file, &re_export.imported) {
                     edges.push(edge(
                         &source,
                         &target,
@@ -223,10 +220,7 @@ impl<'a> Builder<'a> {
                 .imports
                 .get(&summary.path)
                 .and_then(|map| map.get(&local_export.local))
-                .cloned()
-                .and_then(|(target_file, imported)| {
-                    self.resolve_export(&target_file, &imported, &mut BTreeSet::new())
-                });
+                .and_then(|(target_file, imported)| self.resolve_export(target_file, imported));
             if let Some(target) = target {
                 edges.push(edge(
                     &source,
@@ -240,7 +234,7 @@ impl<'a> Builder<'a> {
         }
         if let Some(alls) = self.export_alls.get(&summary.path) {
             for source in alls {
-                let resolution = self.resolver.resolve(&summary.path, source);
+                let resolution = self.resolver.resolve_shared(&summary.path, source);
                 for target_file in resolution.targets() {
                     if let Some(target_exports) = self.exports.get(target_file) {
                         for target in target_exports.values() {
@@ -279,9 +273,7 @@ impl<'a> Builder<'a> {
             for target_file in target_files {
                 match &member.property {
                     Some(property) => {
-                        if let Some(target) =
-                            self.resolve_export(target_file, property, &mut BTreeSet::new())
-                        {
+                        if let Some(target) = self.resolve_export(target_file, property) {
                             edges.push(edge(source, &target, "reference", "certain", path, span));
                         } else {
                             unknowns.push(UnknownRecord {
