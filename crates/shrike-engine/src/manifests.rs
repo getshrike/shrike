@@ -10,23 +10,14 @@ use std::path::Path;
 
 use serde::Serialize;
 use serde_json::Value;
-use shrike_core::ShrikeResult;
+use shrike_core::{ShrikeResult, is_output_directory};
 
 const MAX_DEPTH: usize = 3;
 
-const IGNORED_DIRECTORIES: &[&str] = &[
-    "node_modules",
-    ".git",
-    ".next",
-    ".shrike",
-    "dist",
-    "build",
-    "out",
-    "coverage",
-    ".turbo",
-    ".vercel",
-    "vendor",
-];
+/// Vendored dependencies hold their own manifests but never workspace source.
+/// They are not part of the shared output list because the source walk does
+/// not prune them.
+const VENDOR_DIRECTORIES: &[&str] = &["vendor"];
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,7 +47,7 @@ pub(crate) fn discover_from_paths(root: &Path, paths: &[String]) -> Vec<PackageM
             } else {
                 path.strip_suffix("/package.json")?
             };
-            if !is_manifest_directory(directory) {
+            if !is_manifest_directory(root, directory) {
                 return None;
             }
             let json = read_manifest(&root.join(path))?;
@@ -73,14 +64,22 @@ pub(crate) fn discover_from_paths(root: &Path, paths: &[String]) -> Vec<PackageM
 /// The walk's bounded package scope: root plus directories up to `MAX_DEPTH`,
 /// skipping hidden and output directories. The caller has already applied the
 /// walk's ignore rules; this only restores the manifest limit.
-fn is_manifest_directory(directory: &str) -> bool {
+fn is_manifest_directory(root: &Path, directory: &str) -> bool {
     if directory.is_empty() {
         return true;
     }
     let mut depth = 0;
+    let mut prefix = String::new();
     for segment in directory.split('/') {
         depth += 1;
-        if segment.starts_with('.') || IGNORED_DIRECTORIES.contains(&segment) {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(segment);
+        if segment.starts_with('.')
+            || VENDOR_DIRECTORIES.contains(&segment)
+            || is_output_directory(segment, root.join(&prefix).join("package.json").is_file())
+        {
             return false;
         }
     }
@@ -124,7 +123,10 @@ fn collect(
         let Some(name) = name.to_str() else {
             continue;
         };
-        if name.starts_with('.') || IGNORED_DIRECTORIES.contains(&name) {
+        if name.starts_with('.')
+            || VENDOR_DIRECTORIES.contains(&name)
+            || is_output_directory(name, entry.path().join("package.json").is_file())
+        {
             continue;
         }
         let child = if directory.is_empty() {
@@ -165,6 +167,11 @@ mod tests {
         let root = temp.path();
         write(root, "package.json", r#"{"name":"root"}"#);
         write(root, "packages/ui/package.json", r#"{"name":"ui"}"#);
+        write(
+            root,
+            "packages/coverage/package.json",
+            r#"{"name":"coverage"}"#,
+        );
         write(root, "apps/web/package.json", r#"{"name":"web"}"#);
         write(root, "node_modules/dep/package.json", r#"{"name":"dep"}"#);
         write(root, "packages/ui/dist/package.json", r#"{"name":"dist"}"#);
@@ -175,7 +182,10 @@ mod tests {
             .iter()
             .map(|manifest| manifest.directory.as_str())
             .collect();
-        assert_eq!(directories, ["", "apps/web", "packages/ui"]);
+        assert_eq!(
+            directories,
+            ["", "apps/web", "packages/coverage", "packages/ui"]
+        );
     }
 
     #[test]
@@ -184,6 +194,11 @@ mod tests {
         let root = temp.path();
         write(root, "package.json", r#"{"name":"root"}"#);
         write(root, "packages/ui/package.json", r#"{"name":"ui"}"#);
+        write(
+            root,
+            "packages/coverage/package.json",
+            r#"{"name":"coverage"}"#,
+        );
         write(root, "apps/web/package.json", r#"{"name":"web"}"#);
         // Deeper than the host's manifest scope.
         write(
@@ -205,7 +220,10 @@ mod tests {
                 .map(|manifest| manifest.directory.clone())
                 .collect()
         };
-        assert_eq!(dirs(&walked), ["", "apps/web", "packages/ui"]);
+        assert_eq!(
+            dirs(&walked),
+            ["", "apps/web", "packages/coverage", "packages/ui"]
+        );
         assert_eq!(dirs(&from_paths), dirs(&walked));
     }
 }

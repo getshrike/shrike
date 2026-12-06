@@ -747,3 +747,48 @@ fn runtime_export_condition_beats_declaration_condition_in_subpath_exports() {
         pkg.public_sources
     );
 }
+
+#[test]
+fn resolves_tsconfig_paths_from_a_coverage_package_in_worktree_and_tree() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("packages/coverage/src/lib")).unwrap();
+    fs::create_dir_all(root.join("packages/coverage/coverage")).unwrap();
+    fs::write(
+        root.join("packages/coverage/package.json"),
+        r#"{"name":"@probe/coverage","exports":{".":"./src/lib/b.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/coverage/tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["src/lib/*"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/coverage/src/lib/b.ts"),
+        "export const b = 1;\n",
+    )
+    .unwrap();
+    // A generated report under the package is still output, not source: its
+    // tsconfig must not enter the resolver hash or alias map.
+    fs::write(
+        root.join("packages/coverage/coverage/tsconfig.json"),
+        r#"{"compilerOptions":{"paths":{"@lib/*":["missing/*"]}}}"#,
+    )
+    .unwrap();
+
+    let files = vec!["packages/coverage/src/lib/b.ts".to_string()];
+    let config = EngineConfig::default();
+    let tree = std::sync::Arc::new(source_tree(root));
+    for resolver in [
+        Resolver::new(root, &files, &config),
+        Resolver::new_in_tree(root, &files, &config, tree),
+    ] {
+        let resolved = resolver.resolve("packages/coverage/src/a.ts", "@lib/b");
+        assert_eq!(
+            resolved.target.as_deref(),
+            Some("packages/coverage/src/lib/b.ts"),
+            "{resolved:?}"
+        );
+    }
+}

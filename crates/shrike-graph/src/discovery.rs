@@ -8,7 +8,7 @@ use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::{ParallelVisitor, ParallelVisitorBuilder, WalkState};
 use shrike_core::is_included;
-use shrike_core::{EngineConfig, SourceTree};
+use shrike_core::{EngineConfig, SourceTree, is_output_directory};
 use shrike_syntax::{FileSummary, parse_source};
 
 use crate::build_snapshot;
@@ -176,21 +176,6 @@ impl<'a> PathFilter<'a> {
     }
 }
 
-/// Directories that never contain analysis input. They are pruned by name at
-/// any depth by both the working-tree walker and the Git tree reader.
-const OUTPUT_DIRECTORIES: &[&str] = &[
-    "node_modules",
-    ".git",
-    ".next",
-    "dist",
-    "build",
-    "out",
-    "coverage",
-    ".turbo",
-    ".vercel",
-    ".shrike",
-];
-
 /// Hidden directories that hold executable project configuration.
 const ALLOWED_HIDDEN: &[&str] = &[
     ".well-known",
@@ -330,7 +315,7 @@ pub fn discover(root: &Path, config: &EngineConfig) -> Discovery {
         if name.starts_with('.') && !ALLOWED_HIDDEN.contains(&name) {
             return false;
         }
-        !OUTPUT_DIRECTORIES.contains(&name)
+        !is_output_directory(name, entry.path().join("package.json").is_file())
     });
     let filter = PathFilter::new(&config.include, &config.ignore);
     let collected = Mutex::new(Candidates::default());
@@ -427,9 +412,19 @@ pub fn discover(root: &Path, config: &EngineConfig) -> Discovery {
 pub fn discover_tree(tree: &SourceTree, config: &EngineConfig) -> Discovery {
     let filter = PathFilter::new(&config.include, &config.ignore);
     let ignores = TreeIgnores::new(tree);
+    let manifests: BTreeSet<String> = tree
+        .paths()
+        .filter_map(|path| {
+            if path == "package.json" {
+                Some(String::new())
+            } else {
+                path.strip_suffix("/package.json").map(ToString::to_string)
+            }
+        })
+        .collect();
     let mut candidates = Candidates::default();
     for path in tree.paths() {
-        if !walkable_tree_path(path, &ignores) {
+        if !walkable_tree_path(path, &ignores, &manifests) {
             continue;
         }
         classify(path, &filter, &mut candidates);
@@ -439,12 +434,17 @@ pub fn discover_tree(tree: &SourceTree, config: &EngineConfig) -> Discovery {
     })
 }
 
-fn walkable_tree_path(path: &str, ignores: &TreeIgnores) -> bool {
+fn walkable_tree_path(path: &str, ignores: &TreeIgnores, manifests: &BTreeSet<String>) -> bool {
+    let mut directory = String::new();
     for segment in path.split('/') {
         if segment.starts_with('.') && !ALLOWED_HIDDEN.contains(&segment) {
             return false;
         }
-        if OUTPUT_DIRECTORIES.contains(&segment) {
+        if !directory.is_empty() {
+            directory.push('/');
+        }
+        directory.push_str(segment);
+        if is_output_directory(segment, manifests.contains(&directory)) {
             return false;
         }
     }
@@ -678,6 +678,39 @@ mod tests {
         write(root, "dist/a.js", "export const built = 2;\n");
         let files = discover_files(root, &EngineConfig::default());
         assert_eq!(files, vec!["src/a.ts"]);
+    }
+
+    #[test]
+    fn a_coverage_package_is_source_but_coverage_reports_are_not() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        write(
+            root,
+            "packages/coverage/package.json",
+            r#"{"name":"@probe/coverage"}"#,
+        );
+        write(
+            root,
+            "packages/coverage/src/index.ts",
+            "export const analyze = 1;\n",
+        );
+        write(
+            root,
+            "packages/web/coverage/prettify.js",
+            "export const report = 1;\n",
+        );
+        write(root, "packages/web/src/main.ts", "export const main = 1;\n");
+
+        let discovery = discover(root, &EngineConfig::default());
+        assert_eq!(
+            discovery.files,
+            vec!["packages/coverage/src/index.ts", "packages/web/src/main.ts",]
+        );
+        assert_eq!(discovery.manifests, vec!["packages/coverage/package.json"]);
+
+        let tree = discover_tree(&tree_from(root), &EngineConfig::default());
+        assert_eq!(tree.files, discovery.files);
+        assert_eq!(tree.manifests, discovery.manifests);
     }
 
     #[test]
