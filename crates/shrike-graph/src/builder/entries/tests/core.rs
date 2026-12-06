@@ -48,6 +48,28 @@ fn documented_tool_scripts_are_not_entries_without_a_reference() {
 }
 
 #[test]
+fn a_lint_target_directory_is_not_a_script_entry() {
+    let snapshot = snapshot(&[
+        (
+            "package.json",
+            r#"{"name":"site","private":true,"scripts":{"lint":"eslint ."}}"#,
+        ),
+        ("src/lib.ts", "export function helper() { return 1; }\n"),
+        ("src/components/Widget.astro", "---\n---\n<p>hello</p>\n"),
+    ]);
+    let entries = entry_symbols(&snapshot);
+    for key in [
+        "src/lib.ts#__module__",
+        "src/components/Widget.astro#__module__",
+    ] {
+        assert!(
+            !entries.contains(&key),
+            "`eslint .` made {key} a script entry: {entries:?}"
+        );
+    }
+}
+
+#[test]
 fn client_server_leaks_follow_the_use_client_cone() {
     let next_snapshot = snapshot(&[
         (
