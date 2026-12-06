@@ -721,6 +721,80 @@ fn moving_a_next_route_between_packages_moves_its_entry() {
 }
 
 #[test]
+fn every_next_route_takes_its_entry_status_from_its_own_package() {
+    let packages = [
+        "",
+        "packages/one",
+        "packages/one/packages/two",
+        "packages/three",
+    ];
+    let segments = ["dashboard", "shop/[id]", "(group)/settings"];
+    for flags in 0u8..16 {
+        let next_flags: Vec<bool> = (0..packages.len())
+            .map(|index| flags & (1 << index) != 0)
+            .collect();
+        let dependencies = |uses_next: bool| {
+            if uses_next {
+                r#""next":"^16.0.0","react":"^19.0.0""#
+            } else {
+                r#""react":"^19.0.0""#
+            }
+        };
+        let mut files: Vec<(String, String)> = vec![(
+            "package.json".to_string(),
+            format!(
+                r#"{{"name":"root","private":true,"workspaces":["packages/*","packages/*/packages/*"],"dependencies":{{{}}}}}"#,
+                dependencies(next_flags[0])
+            ),
+        )];
+        for (index, package) in packages.iter().enumerate().skip(1) {
+            files.push((
+                format!("{package}/package.json"),
+                format!(
+                    r#"{{"name":"pkg-{index}","private":true,"dependencies":{{{}}}}}"#,
+                    dependencies(next_flags[index])
+                ),
+            ));
+        }
+
+        let mut expected = Vec::new();
+        for (index, package) in packages.iter().enumerate() {
+            for segment in segments {
+                let route = if package.is_empty() {
+                    format!("app/{segment}/page.tsx")
+                } else {
+                    format!("{package}/app/{segment}/page.tsx")
+                };
+                files.push((
+                    route.clone(),
+                    "export default function Page() { return null; }\n".to_string(),
+                ));
+                expected.push((format!("{route}#default"), next_flags[index]));
+            }
+        }
+
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, content)| (path.as_str(), content.as_str()))
+            .collect();
+        let snapshot = snapshot(&refs);
+        let entries = entry_symbols(&snapshot);
+        for (key, uses_next) in expected {
+            assert_eq!(
+                entries.contains(&key.as_str()),
+                uses_next,
+                "flags {flags:#06b}: {key} entry status"
+            );
+            assert_eq!(
+                snapshot.is_candidate(&key),
+                !uses_next,
+                "flags {flags:#06b}: {key} candidate status"
+            );
+        }
+    }
+}
+
+#[test]
 fn nested_root_only_app_stems_do_not_decorate_routes() {
     let snapshot = snapshot(&[
         (
