@@ -146,7 +146,7 @@ opencode run --standalone --model opencode/hy4-flash-free --agent build \
 ```
 
 Earlier OpenCode attempts were discarded, not counted: one P2 run read
-`/home/mark/code/projects/shrike/evals/...`, and a bwrap run without
+`evals/...`, and a bwrap run without
 `--standalone` used the host service and read the session database, eval logs,
 and host repositories. The recorded P2 and P6/P9/P11 reruns used `--standalone`
 inside bwrap and their transcripts contain no reference to the skill, the host
