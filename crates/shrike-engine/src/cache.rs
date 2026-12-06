@@ -659,6 +659,97 @@ mod tests {
         assert_ne!(ts, summary_cache_key("src/a.ts", "blake3:2"));
     }
 
+    fn key_with(version: &str, format: &str, path: &str, content_hash: &str) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(version.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(format.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(parse_profile(path).as_bytes());
+        hasher.update(b"\0");
+        hasher.update(content_hash.as_bytes());
+        *hasher.finalize().as_bytes()
+    }
+
+    #[test]
+    fn summary_cache_validity_is_exact_over_version_format_profile_and_content() {
+        let paths = ["src/a.ts", "src/a.tsx", "src/a.d.ts", "src/a.mts", "src/a"];
+        let hashes = ["blake3:01", "blake3:02"];
+        let baseline = key_with(
+            ANALYSIS_VERSION,
+            SUMMARY_FORMAT_VERSION,
+            paths[0],
+            hashes[0],
+        );
+
+        let mut keys = std::collections::BTreeSet::new();
+        for path in paths {
+            for hash in hashes {
+                let key = summary_cache_key(path, hash);
+                assert_eq!(
+                    key,
+                    key_with(ANALYSIS_VERSION, SUMMARY_FORMAT_VERSION, path, hash),
+                    "{path}/{hash}: the key commits to version, format, profile, and content"
+                );
+                assert!(keys.insert(key), "{path}/{hash}: duplicate key");
+            }
+        }
+        assert_eq!(
+            summary_cache_key("src/a.ts", hashes[0]),
+            summary_cache_key("src/b.ts", hashes[0]),
+            "the basename is not part of a content-addressed summary key"
+        );
+        assert_ne!(
+            baseline,
+            key_with("999", SUMMARY_FORMAT_VERSION, paths[0], hashes[0]),
+            "a different analysis version must not address the same entry"
+        );
+        assert_ne!(
+            baseline,
+            key_with(ANALYSIS_VERSION, "999", paths[0], hashes[0]),
+            "a different summary format must not address the same entry"
+        );
+    }
+
+    #[test]
+    fn a_summary_cache_serves_only_matching_profile_and_content() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let cache_dir = temp.path().join("cache");
+        let cache = SummaryCache::new(&cache_dir);
+        assert!(
+            cache
+                .pack_path
+                .ends_with(format!("v{ANALYSIS_VERSION}/summaries.pack")),
+            "{:?}",
+            cache.pack_path
+        );
+
+        let mut summary = parse_source("src/a.ts", "export const a = 1;\n");
+        summary.content_hash = "blake3:01".to_string();
+        let mut canonical = summary.clone();
+        let (key, bytes) = SummaryCache::encode_canonical(&mut canonical).expect("encode");
+        cache.store_batch(vec![(key, bytes)]);
+        cache.flush();
+
+        let reloaded = SummaryCache::new(&cache_dir);
+        let loaded = reloaded
+            .load("src/a.ts", "blake3:01")
+            .expect("matching entry");
+        assert_eq!(loaded.content_hash, "blake3:01");
+        assert!(
+            reloaded.load("src/a.tsx", "blake3:01").is_none(),
+            "a different parser profile must miss"
+        );
+        assert!(
+            reloaded.load("src/a.ts", "blake3:02").is_none(),
+            "different content must miss"
+        );
+        let moved = reloaded
+            .load("src/b.ts", "blake3:01")
+            .expect("the same profile and content address the same entry");
+        assert_eq!(moved.path, "src/b.ts");
+    }
+
     #[test]
     fn relocates_cached_paths_and_diagnostics() {
         let summary = roundtrip("src/original.ts", "export const a: number = ;\n");
