@@ -713,6 +713,63 @@ mod tests {
         assert_eq!(tree.manifests, discovery.manifests);
     }
 
+    /// Finite model of output-directory pruning: every canonical output name,
+    /// with and without a package manifest, at the repository root and nested
+    /// in a workspace. Only a `coverage` directory with a manifest is source.
+    /// The working-tree and Git-tree walks must agree for every shape.
+    #[test]
+    fn every_output_directory_name_is_pruned_except_a_coverage_package() {
+        use shrike_core::OUTPUT_DIRECTORIES;
+
+        for depth in ["", "packages/app/"] {
+            for &name in OUTPUT_DIRECTORIES {
+                for has_manifest in [false, true] {
+                    let directory = tempdir().expect("tempdir");
+                    let root = directory.path();
+                    write(root, "package.json", r#"{"name":"root","private":true}"#);
+                    let package = format!("{depth}{name}");
+                    let source = format!("{package}/src/index.ts");
+                    write(root, &source, "export const value = 1;\n");
+                    if has_manifest {
+                        write(
+                            root,
+                            &format!("{package}/package.json"),
+                            r#"{"name":"nested"}"#,
+                        );
+                    }
+
+                    let discovery = discover(root, &EngineConfig::default());
+                    let included = name == "coverage" && has_manifest;
+                    assert_eq!(
+                        discovery.files.iter().any(|file| file == &source),
+                        included,
+                        "{package} manifest={has_manifest}: {:?}",
+                        discovery.files
+                    );
+                    let mut manifests = vec!["package.json".to_string()];
+                    if included {
+                        manifests.push(format!("{package}/package.json"));
+                    }
+                    manifests.sort();
+                    assert_eq!(
+                        discovery.manifests, manifests,
+                        "{package} manifest={has_manifest}"
+                    );
+
+                    let tree = discover_tree(&tree_from(root), &EngineConfig::default());
+                    assert_eq!(
+                        tree.files, discovery.files,
+                        "{package} manifest={has_manifest}: tree walk disagrees"
+                    );
+                    assert_eq!(
+                        tree.manifests, discovery.manifests,
+                        "{package} manifest={has_manifest}: tree manifests disagree"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn next_page_extensions_discover_markdown_routes() {
         let directory = tempdir().expect("tempdir");

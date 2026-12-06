@@ -191,7 +191,7 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
   ],
   ignore: [
     "node_modules/**", ".git/**", ".next/**", ".shrike/**", "dist/**", "build/**",
-    "out/**", "coverage/**", ".turbo/**", ".vercel/**", "*.min.js", "*.generated.*",
+    "out/**", ".turbo/**", ".vercel/**", "*.min.js", "*.generated.*",
   ],
   tsconfig: "tsconfig.json",
   cacheDir: ".shrike/cache",
