@@ -110,6 +110,56 @@ test("a large daemon response is buffered once, not per chunk", async () => {
   }
 });
 
+test("a daemon response survives every byte split", async () => {
+  const directory = mkdtempSync(join(scratch, "shrike-engine-splits-"));
+  const socketPath = join(directory, "engine.sock");
+  const body = `${"chunk-".repeat(12)}✓`;
+  const server = await serve(socketPath, (request, socket) => {
+    const line = Buffer.from(
+      `${JSON.stringify({
+        protocolVersion: "1.0",
+        id: request.id,
+        ok: true,
+        result: { body, split: request.payload.split },
+      })}\n`,
+    );
+    socket.write(line.subarray(0, request.payload.split));
+    socket.write(line.subarray(request.payload.split));
+  });
+  try {
+    // Upper bound for any real envelope: the widest plausible request id and
+    // split value make the actual line shorter, so every real byte boundary
+    // falls inside the attempted range and the server's subarray clamps the
+    // surplus positions to the complete line.
+    const total = Buffer.byteLength(
+      `${JSON.stringify({
+        protocolVersion: "1.0",
+        id: "req_2147483647_1000000",
+        ok: true,
+        result: { body, split: 1000000 },
+      })}\n`,
+    );
+    const { stdout, stderr } = await child(
+      socketPath,
+      `const positions = ${JSON.stringify(Array.from({ length: total + 1 }, (_, index) => index))};\n` +
+        `const body = ${JSON.stringify(body)};\n` +
+        "for (const split of positions) {\n" +
+        '  const result = await requestEngine("analyze", { split });\n' +
+        "  if (result.body !== body || result.split !== split) {\n" +
+        '    throw new Error(`split ${split} did not preserve the response`);\n' +
+        "  }\n" +
+        "}\n" +
+        "console.log(positions.length);\n",
+      60_000,
+    );
+    assert.equal(stderr.trim(), "");
+    assert.equal(stdout.trim(), String(total + 1));
+  } finally {
+    await new Promise((done) => server.close(done));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("a missing daemon socket fails closed with a start hint", async () => {
   const directory = mkdtempSync(join(scratch, "shrike-engine-missing-"));
   const socketPath = join(directory, "missing.sock");

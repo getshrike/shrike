@@ -75,7 +75,7 @@ just one fixture.
 | `2e876b4` PR base branch | The pull request targets the branch name, not `origin/main`. | `packages/action/test/action.test.mjs` fork/base scenarios | regression |
 | `ffdff09` PR failure | Prune fails when `--pr` cannot open the pull request. | `packages/action/test/action.test.mjs` | regression |
 | `46fc6c6` absent build evidence | Build augmentation is skipped when no evidence file exists instead of analyzing again. | `packages/cli/test/build-evidence-absent.test.mjs` | regression |
-| `4218a6c` daemon response buffering | A socket response is buffered once at its newline, not once per chunk. | `a large daemon response is buffered once, not per chunk` | regression |
+| `4218a6c` daemon response buffering | A socket response is buffered once at its newline, not once per chunk, and reassembles across every byte split. | `a daemon response survives every byte split`; `a large daemon response is buffered once, not per chunk`; H7 | bounded proof |
 
 ## Release, CI, and site
 
