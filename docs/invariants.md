@@ -29,12 +29,20 @@ cargo test -p shrike-delta --test properties
 cargo test -p shrike-delta --test cascade_properties
 cargo test -p shrike-plan --test batching_properties
 cargo test -p shrike-engine --lib commit_analysis
+cargo test -p shrike-syntax --test typescript_oracle
+node scripts/check-parser-oracle.mjs   # regenerate with --write after a case change
 pnpm --filter getshrike test           # UTF-8 span bridge, daemon client
 pnpm --filter @shrike/receipts test    # receipt validation
 node scripts/check-determinism.mjs     # byte-identical output across thread counts
 node scripts/check-schemas.mjs         # protocol/schema conformance
 node scripts/check.mjs                 # full repository gate
 ```
+
+## Parser summary
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| S1 | On the finite oracle domain, Shrike's top-level declaration names, import sources/bindings, local exports, re-exports, and export-alls equal the TypeScript compiler's AST. | `crates/shrike-syntax/src/parse`, `scripts/check-parser-oracle.mjs` | bounded proof: 28 cases against TypeScript 5.9.3; `typescript_oracle` |
 
 ## Determinism and serialization
 
@@ -123,9 +131,10 @@ recorded. This log keeps the cases that falsified a statement.
 These are not claimed as proved. They are the next places to look for a
 counterexample.
 
-- **Parser fidelity.** The harness proves properties of the graph the parser
-  produced, not that the parser matches TypeScript semantics. Differential
-  parsing against `tsc` is the missing oracle.
+- **Parser fidelity.** S1 compares 28 syntax families with TypeScript 5.9.3,
+  but it is not a full-fidelity claim. In particular, Oxc 0.90 rejects a line
+  comment between a default import and its named clause (see the
+  counterexample log), and type-checking semantics remain outside the oracle.
 - **Resolver completeness.** tsconfig paths, package exports, and dynamic
   patterns are covered by fixtures and the corpus, not by an exhaustive model.
 - **Host/engine equivalence.** Schema validation and the lean-snapshot splice
