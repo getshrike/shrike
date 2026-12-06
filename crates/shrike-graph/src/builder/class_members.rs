@@ -309,13 +309,18 @@ impl Builder<'_> {
         &self,
         path: &str,
         refs: &ModuleRefs,
-        bindings: &BTreeMap<String, String>,
+        bindings: &BTreeMap<String, Vec<String>>,
         context: &ClassContext<'_>,
         usage: &mut BTreeMap<String, ClassUsage>,
     ) {
         for member in &refs.members {
-            if let Some(key) = bindings.get(&member.object) {
-                credit_class_member(usage.entry(key.clone()).or_default(), member);
+            // A binding name can be declared in several scopes. The parser
+            // does not resolve shadowing, so credit every class bound under
+            // that name rather than letting the last declaration win.
+            if let Some(keys) = bindings.get(&member.object) {
+                for key in keys {
+                    credit_class_member(usage.entry(key.clone()).or_default(), member);
+                }
                 continue;
             }
             // A namespace import has no local symbol key, so resolve it before
@@ -413,11 +418,14 @@ impl Builder<'_> {
         summary: &FileSummary,
         class_keys: &BTreeSet<String>,
         aliases: &AliasMap,
-    ) -> BTreeMap<String, String> {
-        let mut bindings = BTreeMap::new();
+    ) -> BTreeMap<String, Vec<String>> {
+        let mut bindings: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for binding in &summary.class_bindings {
             if let Some(key) = self.resolve_class_binding(summary, binding, class_keys, aliases) {
-                bindings.insert(binding.binding.clone(), key);
+                let keys = bindings.entry(binding.binding.clone()).or_default();
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
             }
         }
         bindings
@@ -691,6 +699,63 @@ export function start(input: { on(event: string, handler: () => void): void }) {
         let findings = class_diagnostics(&snapshot);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(findings[0].message.contains("`unused`"));
+    }
+
+    #[test]
+    fn credits_every_class_bound_to_a_reused_local_name() {
+        // Two function scopes can reuse `item` for different classes. The
+        // name-keyed binding map must not let the last declaration hide the
+        // first class's used member.
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            (
+                "src/alpha.ts",
+                r#"
+export class Alpha {
+  usedAlpha() {}
+  deadAlpha() {}
+}
+"#,
+            ),
+            (
+                "src/beta.ts",
+                r#"
+export class Beta {
+  usedBeta() {}
+  deadBeta() {}
+}
+"#,
+            ),
+            (
+                "src/index.ts",
+                r#"
+import { Alpha } from "./alpha";
+import { Beta } from "./beta";
+
+export function first() {
+  const item = new Alpha();
+  item.usedAlpha();
+}
+
+export function second() {
+  const item = new Beta();
+  item.usedBeta();
+}
+"#,
+            ),
+        ]);
+        let findings = class_diagnostics(&snapshot);
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains("`deadAlpha`"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains("`deadBeta`"))
+        );
     }
 
     #[test]

@@ -133,7 +133,7 @@ records, `E` the edge records, and `W` the witnesses.
 
 | ID | Invariant | Enforced at | Evidence |
 | --- | --- | --- | --- |
-| M1 | A class-member warning credits a member read through any resolved instance binding, including a binding declared inside a function and read inside a nested callback. A local object never creates a graph edge, but it does remain visible to the local member analyzer. | `crates/shrike-syntax/src/parse/collector.rs` raw `members`; `crates/shrike-graph/src/builder/class_members.rs` | regression: `credits_members_through_a_function_local_instance` |
+| M1 | A class-member warning credits a member read through any resolved instance binding, including a binding declared inside a function and read inside a nested callback. A binding name reused in different scopes credits every class bound under that name; the last declaration never shadows the others. A local object never creates a graph edge, but it does remain visible to the local member analyzer. | `crates/shrike-syntax/src/parse/collector.rs` raw `members`; `crates/shrike-graph/src/builder/class_members.rs::class_binding_keys`, `collect_class_refs` | regression: `credits_members_through_a_function_local_instance`; `credits_every_class_bound_to_a_reused_local_name` |
 
 ## Host, protocol, and receipts
 
@@ -175,6 +175,7 @@ recorded. This log keeps the cases that falsified a statement.
 | Greedy plan packing | "The plan is minimal in batch count." Four indivisible groups of 3, 3, 2, and 2 symbols with `maxSymbols: 5` admit a two-batch partition, but the file-order greedy packer emits three. | Invariant refined, not a product bug: the plan promises coverage, non-splitting, and capacity except for one indivisible group, not a minimal batch count. Pinned by `file_order_packing_is_not_minimal`. |
 | Symbol key separator | "A symbol key always recovers its file." A file named `src/a#b.ts` produces `src/a#b.ts#x`, and `file_of_symbol_key` returns `src/a` because `#` is the separator. A string-literal export named `a#b` creates the same ambiguity in the other direction. | Known encoding limit, not a corpus failure: D7 proves the no-`#` domain. Escaping would change the wire key format, so it is documented rather than implemented. |
 | Script literal over-approximation | R14 described an executed child-process *path*, but the lexer-light scan follows every static script-extension literal in a `child_process`-importing script, including an import specifier. `import { helper } from "./helper.mjs"` marks `scripts/helper.mjs#__module__` as an entry even though nothing spawns it. | Safe over-approximation: only the module symbol is protected; the helper's unused export stays a candidate. Pinned in the R14 model (`expected_with_import`, `untaken`). |
+| Reused class binding name | M1 assumed a file has one class per binding name. Two functions that both declare `const item = new A()` and `const item = new B()` overwrite each other in the name-keyed binding map, so `A.used` was reported unused even though its own scope reads it. | Product fix: `class_binding_keys` groups every class per binding name and `collect_class_refs` credits each group member. `ANALYSIS_VERSION` moves to 118. |
 
 ## Known gaps
 
