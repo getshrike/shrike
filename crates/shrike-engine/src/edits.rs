@@ -666,10 +666,7 @@ impl Planner<'_> {
             )));
         }
         let mut start = open;
-        let mut cursor = open;
-        while cursor > import.span.start as usize && is_space(bytes[cursor - 1]) {
-            cursor -= 1;
-        }
+        let cursor = skip_trivia_backward(bytes, open);
         if cursor > import.span.start as usize && bytes[cursor - 1] == b',' {
             start = cursor - 1;
         }
@@ -1609,6 +1606,52 @@ mod tests {
             apply_all(temp.path(), &edits)[0].1,
             "import impl from \"./impl\";\nexport const value = impl;\n"
         );
+    }
+
+    #[test]
+    fn removing_every_named_import_skips_a_comment_before_the_clause() {
+        for (comment, separator) in [
+            ("/* note */", " "),
+            ("/* note */", "\n"),
+            ("/* one *//* two */", " "),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let source = format!(
+                "import impl,{separator}{comment} {{ dead }} from \"./impl\";\nexport const value = impl;\n"
+            );
+            fs::write(temp.path().join("a.ts"), &source).expect("write");
+            let summary = shrike_syntax::parse_source("a.ts", &source);
+            assert!(
+                !summary.imports.is_empty(),
+                "{comment}: status {:?} message {:?}",
+                summary.parse_status,
+                summary.parse_message
+            );
+            let binding = summary.imports[0]
+                .bindings
+                .iter()
+                .find(|binding| binding.local == "dead")
+                .expect("dead binding");
+            let snapshot = Snapshot {
+                files: vec![file_record("a.ts", &source)],
+                edges: vec![import_edge("a.ts", "impl.ts#dead", binding.span)],
+                live: vec!["a.ts#__module__".to_string()],
+                ..Snapshot::default()
+            };
+            let edits = compute(temp.path(), &snapshot, &["impl.ts#dead".to_string()], &[])
+                .unwrap_or_else(|error| panic!("{comment}: {error}"));
+            assert!(
+                !edits.is_empty(),
+                "{comment}: imports {:?}, binding {:?}",
+                summary.imports,
+                binding.span
+            );
+            assert_eq!(
+                apply_all(temp.path(), &edits)[0].1,
+                "import impl from \"./impl\";\nexport const value = impl;\n",
+                "{comment}"
+            );
+        }
     }
 
     #[test]
