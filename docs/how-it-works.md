@@ -469,7 +469,7 @@ unset for the default one-process-per-invocation behavior.
 
 `node benchmarks/daemon.mjs --files 10000 --runs 30` measures the engine
 request itself: on this machine warm `delta` medians fell between 0.47 ms and
-0.60 ms against a 362.5 ms process-per-request baseline, a 600-770x speedup
+0.68 ms against a 362.5 ms process-per-request baseline, a 534-770x speedup
 with byte-identical responses. The same warm CLI `delta` over 10,000 files fell
 from roughly 23 s to about 0.76 s once both sides used the lean analyze
 projection and suppressions were scoped to newly dead files. The remaining

@@ -701,6 +701,12 @@ impl Resolver {
         {
             return resolved;
         }
+        // A published export may point at build output that exists in the
+        // repository but is excluded from analysis. The file is real, so the
+        // import is external rather than unresolved.
+        if self.excluded_target(&candidate).is_some() {
+            return self.excluded(importer, specifier);
+        }
         self.unresolved(importer, specifier, "workspace package entry not found")
     }
 

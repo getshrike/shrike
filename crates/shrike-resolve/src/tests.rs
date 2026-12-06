@@ -832,6 +832,50 @@ fn an_existing_generated_target_is_external_not_unresolved() {
 }
 
 #[test]
+fn a_workspace_package_target_in_generated_output_is_external() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("packages/generated/dist")).unwrap();
+    fs::create_dir_all(root.join("apps/web/src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"repo","workspaces":["packages/*","apps/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/generated/package.json"),
+        r#"{"name":"@fixture/generated","exports":{".":"./dist/index.js"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/generated/dist/index.js"),
+        "export const api = 1;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/web/package.json"),
+        r#"{"name":"web","dependencies":{"@fixture/generated":"workspace:*"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/web/src/page.ts"),
+        "export const page = 1;\n",
+    )
+    .unwrap();
+    let files = vec![
+        "package.json".to_string(),
+        "packages/generated/package.json".to_string(),
+        "apps/web/package.json".to_string(),
+        "apps/web/src/page.ts".to_string(),
+    ];
+    let resolver = Resolver::new(root, &files, &EngineConfig::default());
+    let resolved = resolver.resolve("apps/web/src/page.ts", "@fixture/generated");
+    assert!(resolved.external, "{resolved:?}");
+    assert!(resolved.target.is_none(), "{resolved:?}");
+    assert_eq!(resolved.reason, "excluded-file");
+}
+
+#[test]
 fn a_nested_html_document_resolves_root_relative_scripts_in_its_package() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
