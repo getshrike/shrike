@@ -384,6 +384,39 @@ fn plan_file(
             .then_with(|| left.end_byte.cmp(&right.end_byte))
     });
     edits.dedup();
+    // Adjacent list items claim the separator between them from opposite
+    // sides: removing `a` takes the comma after it, while removing `b` takes
+    // the comma before it. The union is the intended removal, so coalesce
+    // touching or overlapping pure removals before validating. A replacement
+    // edit never participates in a merge.
+    let mut merged: Vec<TextEdit> = Vec::with_capacity(edits.len());
+    for edit in edits {
+        if let Some(previous) = merged.last_mut()
+            && edit.start_byte <= previous.end_byte
+            && previous.replacement.is_empty()
+            && edit.replacement.is_empty()
+        {
+            previous.end_byte = previous.end_byte.max(edit.end_byte);
+            continue;
+        }
+        merged.push(edit);
+    }
+    // A merged run that starts at the first list item has no leading separator
+    // to remove. Each item's edit consumed the separator before the next, so
+    // the one after the run is orphaned (`{ , live }`). A run that starts at a
+    // later item already consumed its leading separator, and the separator
+    // after it must stay.
+    let bytes = source.as_bytes();
+    for edit in &mut merged {
+        if !edit.replacement.is_empty() || bytes.get(edit.start_byte) == Some(&b',') {
+            continue;
+        }
+        let next = skip_trivia_forward(bytes, edit.end_byte);
+        if bytes.get(next) == Some(&b',') {
+            edit.end_byte = skip_trivia_forward(bytes, next + 1);
+        }
+    }
+    let edits = merged;
     for edit in &edits {
         if edit.start_byte >= edit.end_byte {
             return Err(ShrikeError::Analysis(format!(
@@ -1183,6 +1216,181 @@ mod tests {
                                         "{label}: initializer for {} disappeared: {output:?}",
                                         names[index]
                                     ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} of {cases} cases failed:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn every_import_binding_subset_removal_keeps_the_remaining_import_valid() {
+        let temp = tempdir().expect("tempdir");
+        let target_names = ["dead0", "dead1", "dead2", "live"];
+        let target = format!(
+            "export default function impl() {{ return 1; }}\n{}",
+            target_names
+                .iter()
+                .map(|name| format!("export const {name} = 1;"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        fs::write(temp.path().join("impl.ts"), &target).expect("write target");
+        let mut failures = Vec::new();
+        let mut cases = 0;
+        for type_only in [false, true] {
+            for default_present in [false, true] {
+                for named_count in 1..=3 {
+                    let all_named: Vec<String> = (0..named_count)
+                        .map(|index| format!("dead{index}"))
+                        .chain(["live".to_string()])
+                        .collect();
+                    for mask in 1..(1u8 << all_named.len()) {
+                        let removed_named: Vec<String> = all_named
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, _)| mask & (1 << index) != 0)
+                            .map(|(_, name)| name.clone())
+                            .collect();
+                        let remaining_named: Vec<String> = all_named
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, _)| mask & (1 << index) == 0)
+                            .map(|(_, name)| name.clone())
+                            .collect();
+                        for remove_default in [false, true] {
+                            if remove_default && !default_present {
+                                continue;
+                            }
+                            for format in 0..2 {
+                                for comment in 0..3 {
+                                    for comment_space in [" ", "\n  "] {
+                                        cases += 1;
+                                        let type_prefix = if type_only { "type " } else { "" };
+                                        let between = match comment {
+                                            0 => String::new(),
+                                            1 => format!("/* note */{comment_space}"),
+                                            _ => String::new(),
+                                        };
+                                        // The removed names are still present in
+                                        // the generated source: build the clause
+                                        // from every name, then select a subset.
+                                        let (source_clause, source_separator) = if format == 0 {
+                                            (format!("{{ {} }}", all_named.join(", ")), " ")
+                                        } else {
+                                            (
+                                                format!("{{\n  {},\n}}", all_named.join(",\n  ")),
+                                                "\n",
+                                            )
+                                        };
+                                        let source = if default_present {
+                                            format!(
+                                                "import {type_prefix}impl,{source_separator}{between}{source_clause} from \"./impl\";\nexport const value = impl;\n"
+                                            )
+                                        } else {
+                                            format!(
+                                                "import {type_prefix}{source_clause} from \"./impl\";\nexport const value = 1;\n"
+                                            )
+                                        };
+                                        fs::write(temp.path().join("a.ts"), &source)
+                                            .expect("write source");
+                                        let summary = shrike_syntax::parse_source("a.ts", &source);
+                                        if summary.parse_status != ParseStatus::Ok {
+                                            failures.push(format!(
+                                                "case {cases}: source did not parse: {source:?}: {}",
+                                                summary.parse_message.as_deref().unwrap_or("")
+                                            ));
+                                            continue;
+                                        }
+                                        let import_span = summary.imports[0].span;
+                                        let mut selected = Vec::new();
+                                        let mut symbols = vec![symbol("impl.ts", "__module__")];
+                                        for name in &target_names {
+                                            symbols.push(symbol("impl.ts", name));
+                                        }
+                                        for name in &removed_named {
+                                            selected.push(format!("impl.ts#{name}"));
+                                        }
+                                        if remove_default {
+                                            selected.push("impl.ts#default".to_string());
+                                        }
+                                        let snapshot = Snapshot {
+                                            files: vec![
+                                                file_record("a.ts", &source),
+                                                file_record("impl.ts", &target),
+                                            ],
+                                            symbols,
+                                            edges: vec![EdgeEntry {
+                                                kind: "import".to_string(),
+                                                file: "a.ts".to_string(),
+                                                target: "impl.ts#__module__".to_string(),
+                                                span: EditSpan {
+                                                    start: import_span.start,
+                                                    end: import_span.end,
+                                                },
+                                            }],
+                                            live: vec![
+                                                "a.ts#__module__".to_string(),
+                                                "impl.ts#__module__".to_string(),
+                                            ],
+                                        };
+                                        let label = format!(
+                                            "case {cases}: type_only={type_only} default={default_present} named={named_count} mask={mask} remove_default={remove_default} format={format} comment={comment}"
+                                        );
+                                        let edits =
+                                            match compute(temp.path(), &snapshot, &selected, &[]) {
+                                                Ok(edits) => edits,
+                                                Err(error) => {
+                                                    failures.push(format!("{label}: {error}"));
+                                                    continue;
+                                                }
+                                            };
+                                        let Some((_, output)) = apply_all(temp.path(), &edits)
+                                            .into_iter()
+                                            .find(|(file, _)| file == "a.ts")
+                                        else {
+                                            failures.push(format!(
+                                                "{label}: a.ts was not edited: {source:?}"
+                                            ));
+                                            continue;
+                                        };
+                                        let reparsed = shrike_syntax::parse_source("a.ts", &output);
+                                        if reparsed.parse_status != ParseStatus::Ok {
+                                            failures.push(format!(
+                                                "{label}: output did not parse: {output:?}: {}",
+                                                reparsed.parse_message.as_deref().unwrap_or("")
+                                            ));
+                                            continue;
+                                        }
+                                        let remaining_locals: BTreeSet<String> = reparsed
+                                            .imports
+                                            .iter()
+                                            .flat_map(|import| {
+                                                import
+                                                    .bindings
+                                                    .iter()
+                                                    .map(|binding| binding.local.clone())
+                                            })
+                                            .collect();
+                                        let mut expected: BTreeSet<String> =
+                                            remaining_named.iter().cloned().collect();
+                                        if default_present && !remove_default {
+                                            expected.insert("impl".to_string());
+                                        }
+                                        if remaining_locals != expected {
+                                            failures.push(format!(
+                                                "{label}: locals {remaining_locals:?} != {expected:?}: {output:?}"
+                                            ));
+                                        }
+                                    }
                                 }
                             }
                         }

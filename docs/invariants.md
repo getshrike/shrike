@@ -88,6 +88,12 @@ records, `E` the edge records, and `W` the witnesses.
 | Δ5 | Base/head metadata (ref, commit, dirty) never changes the item set; hashes are stable for equal reports. | `compute_delta` argument handling | property: `report_metadata_never_changes_the_item_set` |
 | Δ6 | Cascade closure adds only head candidates reachable backwards from the delta seeds. | `cascade.rs::cascade_closure` | enforced + delta properties |
 
+## Removal edits
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| E1 | For every non-empty subset of named import bindings, removing the selected bindings leaves a source that parses and whose remaining import locals are exactly the unselected bindings. This holds for type-only and value imports, with or without a default binding, across flat and multi-line clauses, with and without a comment between the default and the clause. Adjacent selections coalesce their shared separator. | `crates/shrike-engine/src/edits.rs::plan_file` merge of pure removals; `list_item_edit` | bounded proof: `every_import_binding_subset_removal_keeps_the_remaining_import_valid` over 1,800 combinations |
+
 ## Plan batching
 
 | ID | Invariant | Enforced at | Evidence |
@@ -125,6 +131,7 @@ recorded. This log keeps the cases that falsified a statement.
 | Corpus trailing-newline mutation | If classification depended on file length or a trailing newline, a semantics-preserving edit would change the report. | No counterexample found across 325 cases. |
 | Corpus leading-comment mutation | If classification depended on the first line's byte offset or on comments being absent, adding a comment would change the report. | No counterexample found across 325 cases. |
 | Oxc import-clause comment | Parser fidelity assumed every valid TypeScript module parses. TypeScript 5.9 accepts `import impl, // note\n { dead } from "./impl";`, but Oxc 0.90 reports `Unexpected token`. | Fail-closed: the module is unparsed and its symbols are protected from deletion. Recorded as a parser-fidelity gap; the fix belongs upstream or in a span-preserving preprocessing step. |
+| Adjacent import bindings | E1 assumed removing any selected named bindings yields a parseable import. Selecting two adjacent bindings produced overlapping edits (`a.ts: overlapping edits`); after coalescing, a run that started at the first binding left an orphaned separator (`{ , live }`). | Product fix: coalesce touching pure removals and, when the run starts at the first item, consume the trailing separator (`plan_file`). The 1,800-case property now passes for all subsets. |
 
 ## Known gaps
 
