@@ -245,4 +245,83 @@ mod tests {
         assert_eq!(normalize_relative("src\\lib\\x.ts"), "src/lib/x.ts");
         assert_eq!(normalize_relative("../outside.ts"), "../outside.ts");
     }
+
+    #[test]
+    fn every_generated_path_normalizes_to_a_canonical_relative_path() {
+        let segments = ["", ".", "..", "a", "b", "café"];
+        let mut checked = 0;
+        for length in 1..=4 {
+            let mut indexes = vec![0usize; length];
+            loop {
+                let words: Vec<&str> = indexes.iter().map(|index| segments[*index]).collect();
+                for separator in ["/", "\\"] {
+                    for prefix in ["", "./", "../"] {
+                        let input = format!("{prefix}{}", words.join(separator));
+                        checked += 1;
+                        let once = normalize_relative(&input);
+                        assert_eq!(once, normalize_relative(&once), "not idempotent: {input:?}");
+                        assert!(
+                            !once.contains('\\'),
+                            "separator survived: {input:?} -> {once:?}"
+                        );
+                        let parts: Vec<&str> = if once.is_empty() {
+                            Vec::new()
+                        } else {
+                            once.split('/').collect()
+                        };
+                        assert!(
+                            parts.iter().all(|part| !part.is_empty() && *part != "."),
+                            "non-canonical segment: {input:?} -> {once:?}"
+                        );
+                        let mut normal = false;
+                        for part in &parts {
+                            if *part == ".." {
+                                assert!(
+                                    !normal,
+                                    "parent segment after a name: {input:?} -> {once:?}"
+                                );
+                            } else {
+                                normal = true;
+                            }
+                        }
+                        let parents = parts.iter().filter(|part| **part == "..").count();
+                        let input_parents = input
+                            .split(['/', '\\'])
+                            .filter(|part| *part == "..")
+                            .count();
+                        assert!(
+                            parents <= input_parents,
+                            "normalization invented a parent: {input:?} -> {once:?}"
+                        );
+                        if !once.is_empty() {
+                            assert_eq!(
+                                parent_dir(&format!("{once}/leaf")),
+                                once,
+                                "parent is not the prefix: {input:?}"
+                            );
+                        }
+                    }
+                }
+                let mut position = length;
+                loop {
+                    if position == 0 {
+                        break;
+                    }
+                    position -= 1;
+                    indexes[position] += 1;
+                    if indexes[position] < segments.len() {
+                        break;
+                    }
+                    indexes[position] = 0;
+                    if position == 0 {
+                        break;
+                    }
+                }
+                if indexes.iter().all(|index| *index == 0) {
+                    break;
+                }
+            }
+        }
+        assert!(checked > 2_000, "only {checked} paths generated");
+    }
 }

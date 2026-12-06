@@ -45,6 +45,7 @@ node scripts/check.mjs                 # full repository gate
 | D3 | `graph_hash` is deterministic and covers graph shape (files, symbols, modules, entries, edges, SCCs, live/candidate sets, unknowns), not derived evidence (witnesses, proofs, unused files, diagnostics). Evidence joins call `rehash_snapshot`. | `snapshot.rs::graph_hash`, `rehash_snapshot` | property: `rehash_is_deterministic`, `graph_hash_covers_graph_shape_but_not_derived_evidence` |
 | D4 | Every emitted collection has a total, content-derived order: symbols by `(file, span.start, kind, key)`, edges by `(source, target, kind, file, span.start)` then deduped, entries by `(symbol, framework)`, SCC members and components sorted, `live` sorted. | `builder/mod.rs::finish`, `builder/edges.rs::finish_edges`, `builder/analysis.rs::sccs` | enforced + `node scripts/check-determinism.mjs` |
 | D5 | The same tree analyzed twice produces byte-identical snapshots across thread counts. | rayon collections are order-preserving or re-sorted | regression: `scripts/check-determinism.mjs` |
+| D6 | `normalize_relative` is idempotent, emits `/` separators, has no empty or `.` segment, keeps every `..` before any name, and never invents a parent. | `crates/shrike-core/src/config.rs::normalize_relative` | bounded proof: `every_generated_path_normalizes_to_a_canonical_relative_path` over 9,324 paths |
 
 ## Reachability
 
