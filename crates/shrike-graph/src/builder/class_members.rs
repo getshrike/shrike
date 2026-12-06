@@ -663,6 +663,37 @@ export const value = counter.value;
     }
 
     #[test]
+    fn credits_members_through_a_function_local_instance() {
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            (
+                "src/reader.ts",
+                r#"
+export class Reader {
+  push(chunk: string) { return chunk; }
+  unused() {}
+}
+"#,
+            ),
+            (
+                "src/index.ts",
+                r#"
+import { Reader } from "./reader";
+export function start(input: { on(event: string, handler: () => void): void }) {
+  const reader = new Reader();
+  input.on("data", () => {
+    reader.push("x");
+  });
+}
+"#,
+            ),
+        ]);
+        let findings = class_diagnostics(&snapshot);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("`unused`"));
+    }
+
+    #[test]
     fn credits_new_and_prototype_accesses() {
         let snapshot = snapshot(&[
             ("package.json", package()),
