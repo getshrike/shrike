@@ -621,6 +621,147 @@ fn inherits_ancestor_tsconfig_paths_when_package_config_has_none() {
     );
 }
 
+/// A bounded model of the 433a481 fix: the alias lives in the root config,
+/// the app config may inherit it, shadow it, or have no paths at all, and the
+/// target may be runtime, declaration-only, or absent.
+#[test]
+fn ancestor_tsconfig_chains_resolve_runtime_or_unresolved() {
+    struct Case {
+        name: &'static str,
+        app_tsconfig: &'static str,
+        root_tsconfig: &'static str,
+        files: &'static [(&'static str, &'static str)],
+        expected: Option<&'static str>,
+    }
+    const ROOT_PATHS: &str =
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@case/*":["packages/shared/src/*"]}}}"#;
+    const APP_PATHS: &str = r#"{"compilerOptions":{"baseUrl":".","paths":{"@case/*":["src/*"]}}}"#;
+    const APP_EXTENDS: &str = r#"{"extends":"../../tsconfig.json","compilerOptions":{"composite":true},"include":["src"]}"#;
+    const APP_EXTENDS_PATHS: &str = r#"{"extends":"../../tsconfig.json","compilerOptions":{"baseUrl":".","paths":{"@case/*":["src/*"]}}}"#;
+    const APP_PLAIN: &str = r#"{"compilerOptions":{"composite":true},"include":["src"]}"#;
+    const RUNTIME: &str = "export const aliased = 1;\n";
+    const DECLARATION: &str = "export const aliased: number;\n";
+
+    let cases = [
+        Case {
+            name: "root paths reach a nested package",
+            app_tsconfig: APP_PLAIN,
+            root_tsconfig: ROOT_PATHS,
+            files: &[("packages/shared/src/aliased.ts", RUNTIME)],
+            expected: Some("packages/shared/src/aliased.ts"),
+        },
+        Case {
+            name: "an extends chain inherits root paths",
+            app_tsconfig: APP_EXTENDS,
+            root_tsconfig: ROOT_PATHS,
+            files: &[("packages/shared/src/aliased.ts", RUNTIME)],
+            expected: Some("packages/shared/src/aliased.ts"),
+        },
+        Case {
+            name: "nearest paths win over the ancestor",
+            app_tsconfig: APP_PATHS,
+            root_tsconfig: ROOT_PATHS,
+            files: &[
+                ("apps/web/src/aliased.ts", RUNTIME),
+                ("packages/shared/src/aliased.ts", RUNTIME),
+            ],
+            expected: Some("apps/web/src/aliased.ts"),
+        },
+        Case {
+            name: "an extends override wins over the ancestor",
+            app_tsconfig: APP_EXTENDS_PATHS,
+            root_tsconfig: ROOT_PATHS,
+            files: &[
+                ("apps/web/src/aliased.ts", RUNTIME),
+                ("packages/shared/src/aliased.ts", RUNTIME),
+            ],
+            expected: Some("apps/web/src/aliased.ts"),
+        },
+        Case {
+            name: "a missing nearest target falls back to the ancestor",
+            app_tsconfig: r#"{"compilerOptions":{"baseUrl":".","paths":{"@case/*":["missing/*"]}}}"#,
+            root_tsconfig: ROOT_PATHS,
+            files: &[("packages/shared/src/aliased.ts", RUNTIME)],
+            expected: Some("packages/shared/src/aliased.ts"),
+        },
+        Case {
+            name: "a nearest declaration is not replaced by an ancestor runtime",
+            app_tsconfig: APP_PATHS,
+            root_tsconfig: ROOT_PATHS,
+            files: &[
+                ("apps/web/src/aliased.d.ts", DECLARATION),
+                ("packages/shared/src/aliased.ts", RUNTIME),
+            ],
+            expected: Some("apps/web/src/aliased.d.ts"),
+        },
+        Case {
+            name: "a runtime sibling beats a declaration",
+            app_tsconfig: APP_PATHS,
+            root_tsconfig: ROOT_PATHS,
+            files: &[
+                ("apps/web/src/aliased.d.ts", DECLARATION),
+                ("apps/web/src/aliased.ts", RUNTIME),
+                ("packages/shared/src/aliased.ts", RUNTIME),
+            ],
+            expected: Some("apps/web/src/aliased.ts"),
+        },
+        Case {
+            name: "a declaration-only ancestor target still resolves",
+            app_tsconfig: APP_PLAIN,
+            root_tsconfig: ROOT_PATHS,
+            files: &[("packages/shared/src/aliased.d.ts", DECLARATION)],
+            expected: Some("packages/shared/src/aliased.d.ts"),
+        },
+        Case {
+            name: "no mapping anywhere is unresolved",
+            app_tsconfig: APP_PLAIN,
+            root_tsconfig: r#"{"compilerOptions":{"composite":true},"include":["src"]}"#,
+            files: &[("packages/shared/src/aliased.ts", RUNTIME)],
+            expected: None,
+        },
+    ];
+
+    for case in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("apps/web/src")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"repo","workspaces":["apps/*","packages/*"]}"#,
+        )
+        .unwrap();
+        fs::write(root.join("tsconfig.json"), case.root_tsconfig).unwrap();
+        fs::write(root.join("apps/web/package.json"), r#"{"name":"web"}"#).unwrap();
+        fs::write(root.join("apps/web/tsconfig.json"), case.app_tsconfig).unwrap();
+        fs::write(
+            root.join("apps/web/src/index.ts"),
+            "import { aliased } from \"@case/aliased\";\nvoid aliased;\n",
+        )
+        .unwrap();
+        let mut files = vec![
+            "package.json".to_string(),
+            "tsconfig.json".to_string(),
+            "apps/web/package.json".to_string(),
+            "apps/web/tsconfig.json".to_string(),
+            "apps/web/src/index.ts".to_string(),
+        ];
+        for (path, content) in case.files {
+            let full = root.join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(full, content).unwrap();
+            files.push((*path).to_string());
+        }
+        let resolver = Resolver::new(root, &files, &EngineConfig::default());
+        let resolved = resolver.resolve("apps/web/src/index.ts", "@case/aliased");
+        assert_eq!(
+            resolved.target.as_deref(),
+            case.expected,
+            "{}: {resolved:?}",
+            case.name
+        );
+    }
+}
+
 #[test]
 fn js_module_wins_over_sibling_declaration_file() {
     let temp = tempfile::tempdir().unwrap();

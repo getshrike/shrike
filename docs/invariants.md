@@ -84,6 +84,7 @@ records, `E` the edge records, and `W` the witnesses.
 | R15 | A source-shaped relative, root-relative, or workspace-package export target whose file exists in the repository view but is excluded from analysis is external: it produces no unresolved diagnostic and no edge. A target that does not exist remains unresolved, and a stylesheet, image, or JSON target remains an asset import. | `shrike-resolve/src/resolver.rs::resolve_relative`, `resolve_root_relative`, `resolve_workspace_package`, `probe_with`, `excluded_target` | regression: `an_existing_generated_target_is_external_not_unresolved`, `a_workspace_package_target_in_generated_output_is_external`; bounded proof: `workspace_export_targets_resolve_to_source_or_external` (5 export shapes × 2 scopes × analyzed/excluded/missing) |
 | R16 | An HTML document's root-relative module script starts at the site root that serves it. When the document is in a nested package, the script resolves against that package before the repository root, so `/src/main.ts` never binds to an unrelated file at the repository root. A document at the repository root keeps the existing repository-root behavior. | `shrike-resolve/src/resolver.rs::resolve_root_relative`, `is_html_document` | regression: `a_nested_html_document_resolves_root_relative_scripts_in_its_package`, `a_nested_html_entry_resolves_against_its_own_package` |
 | R17 | `import type` is erased before execution. An unresolved type-only static import stays in `ModuleRecord.unresolved` as evidence but produces no actionable unresolved-import warning; an unresolved value import still does. | `shrike-graph/src/builder/imports.rs::collect_file_imports` | regression: `an_unresolved_type_only_import_is_not_an_actionable_warning` |
+| R18 | An alias that comes only from an ancestor `tsconfig` resolves through the ancestor, while a nearest `tsconfig` with paths wins when its target exists. An `extends` chain inherits the root map and a nearest override wins; a nearest target that is missing falls back to the ancestor; runtime targets beat declaration siblings; no mapping anywhere leaves the specifier unresolved. | `shrike-resolve/src/resolver.rs::resolve_tsconfig_alias`, `resolve_paths_in_tsconfig`, `probe` | bounded proof: `ancestor_tsconfig_chains_resolve_runtime_or_unresolved` (9 chain/target cases) |
 
 ## Discovery
 
@@ -177,9 +178,9 @@ counterexample.
   comment between a default import and its named clause (see the
   counterexample log), and type-checking semantics remain outside the oracle.
 - **Resolver completeness.** Package export maps have a bounded model (five
-  shapes, two scopes, analyzed/excluded/missing targets). Ancestor tsconfig
-  chains and dynamic patterns are still covered by fixtures and the corpus, not
-  by an exhaustive model.
+  shapes, two scopes, analyzed/excluded/missing targets) and ancestor tsconfig
+  chains have a bounded model (nine chain/target cases). Dynamic patterns are
+  still covered by fixtures and the corpus, not by an exhaustive model.
 - **Host/engine equivalence.** Schema validation and the lean-snapshot splice
   are tested, but the host is not proved to decode every engine response into
   the same in-memory graph the engine holds.

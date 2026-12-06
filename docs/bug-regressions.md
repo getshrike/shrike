@@ -38,7 +38,7 @@ just one fixture.
 | `2105c5e` / `6e122fc` declarator spans | A single declarator is removed without deleting its siblings or the whole statement, including when comments sit beside the comma. | `crates/shrike-syntax/src/parse/tests.rs`; `every_single_declarator_removal_preserves_its_live_siblings` (216 generated cases); plan/evidence span tests, CLI removal-plan tests | property |
 | `756f758` commented import clause | Removing every named import beside a live default binding keeps the import valid when a comment sits between the comma and the brace. | `removing_every_named_import_skips_a_comment_before_the_clause` | regression |
 | `f96f7a6` package export targets | A package's own `exports` map resolves to real source targets. | `workspace_export_targets_resolve_to_source_or_external` (5 map shapes × 2 scopes × analyzed/excluded/missing) | bounded proof |
-| `433a481` ancestor tsconfig paths | Path aliases fall back to ancestor `tsconfig` files and prefer runtime files over declarations. | `crates/shrike-resolve/src/tests.rs`, `crates/shrike-graph/tests/monorepo_resolution.rs` | regression |
+| `433a481` ancestor tsconfig paths | Path aliases fall back to ancestor `tsconfig` files and prefer runtime files over declarations. | `ancestor_tsconfig_chains_resolve_runtime_or_unresolved` (9 chain/target cases); `crates/shrike-graph/tests/monorepo_resolution.rs` | bounded proof |
 | `b5e2a4b` root resolution and dynamic imports | Root package imports and function-body dynamic imports resolve without widening the whole repo. | Corpus `dynamic-import-*` (18 cases), `then-dynamic-import`, `const-namespace-dynamic-import`; resolver tests | property |
 | `1279b9d` next dependency gate | Next.js conventions apply only when `next` is a dependency. | Corpus non-Next cases; fixture manifests declare no `next` | property |
 | `68381dd` cache config scope | `"use cache"` conventions are scoped to pages and layouts, not every file. | Corpus `use-cache` (20 cases) | property |
@@ -89,9 +89,6 @@ just one fixture.
 These fixes are protected by named regressions rather than a generated family.
 They are candidates for the next property upgrade:
 
-- **Ancestor tsconfig chains** (`433a481`): generate ancestor `tsconfig`
-  chains with competing path aliases and runtime/declaration pairs, then assert
-  resolution is total or explicitly external.
 - **Next.js scoping** (`1279b9d`–`beb9c36`): the corpus covers false positives;
   add a metamorphic case that moving a route between the app root and a nested
   package flips the expected entry set.
