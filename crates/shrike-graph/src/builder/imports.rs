@@ -202,16 +202,22 @@ impl<'a> Builder<'a> {
                 }
             } else if !resolution.external {
                 unresolved.push(import.source.clone());
-                diagnostics.push(
-                    Diagnostic::warning(
-                        shrike_core::DiagnosticCategory::UnresolvedImport,
-                        true,
-                        "unresolved_import",
-                        format!("cannot resolve `{}`", import.source),
-                    )
-                    .in_file(&summary.path)
-                    .at(import.span),
-                );
+                // `import type` is erased before execution, so a missing
+                // target is a TypeScript error, not an unresolved runtime
+                // edge. Keep the specifier as unresolved evidence without an
+                // actionable warning; a value import stays a real diagnostic.
+                if !import.type_only {
+                    diagnostics.push(
+                        Diagnostic::warning(
+                            shrike_core::DiagnosticCategory::UnresolvedImport,
+                            true,
+                            "unresolved_import",
+                            format!("cannot resolve `{}`", import.source),
+                        )
+                        .in_file(&summary.path)
+                        .at(import.span),
+                    );
+                }
             } else {
                 external.push(import.source.clone());
             }
@@ -789,6 +795,30 @@ mod tests {
             .expect("unresolved import diagnostic");
         assert_eq!(unresolved.category, DiagnosticCategory::UnresolvedImport);
         assert!(unresolved.actionable);
+    }
+
+    #[test]
+    fn an_unresolved_type_only_import_is_not_an_actionable_warning() {
+        let snapshot = snapshot(&[(
+            "src/a.ts",
+            "import type { Route } from \"./+types/a\";\n\
+             import { missing } from \"./missing\";\n\
+             export const a = missing;\n",
+        )]);
+        let unresolved: Vec<_> = snapshot
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "unresolved_import")
+            .collect();
+        assert_eq!(unresolved.len(), 1, "{:?}", snapshot.diagnostics);
+        assert!(unresolved[0].message.contains("./missing"));
+        let module = snapshot
+            .modules
+            .iter()
+            .find(|module| module.path == "src/a.ts")
+            .expect("module");
+        assert!(module.specifiers.contains(&"./+types/a".to_string()));
+        assert!(module.unresolved.contains(&"./+types/a".to_string()));
     }
 
     #[test]
