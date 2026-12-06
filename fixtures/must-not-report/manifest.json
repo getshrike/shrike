@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 325,
+  "count": 326,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6584,6 +6584,36 @@
         "scripts/check.mjs",
         "scripts/ci-run.mjs",
         "scripts/spawned.mjs"
+      ]
+    },
+    {
+      "id": "commonjs-export-equals",
+      "category": "module-export",
+      "files": [
+        "helper.ts",
+        "index.ts",
+        "package.json"
+      ],
+      "protected": [
+        {
+          "symbol": "index.ts#__module__",
+          "reason": "package.json main names the CommonJS module"
+        },
+        {
+          "symbol": "helper.ts#__module__",
+          "reason": "the entry imports the helper module"
+        },
+        {
+          "symbol": "helper.ts#helper",
+          "reason": "export = references the imported helper"
+        }
+      ],
+      "mustReport": [
+        "helper.ts#unused"
+      ],
+      "usedFiles": [
+        "helper.ts",
+        "index.ts"
       ]
     }
   ]
