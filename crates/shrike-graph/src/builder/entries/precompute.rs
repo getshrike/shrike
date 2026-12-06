@@ -92,6 +92,11 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
     let mut nuxt_config_packages: BTreeSet<String> = BTreeSet::new();
     let mut router_packages: BTreeMap<String, String> = BTreeMap::new();
     let github_action_modules = action_modules(builder);
+    // CI workflow `run:` commands and child-process calls in an entry script
+    // name modules that execute outside the import graph. A repository whose
+    // checks live in `scripts/` is otherwise reported as almost entirely dead.
+    let workflow_scripts = workflow_script_modules(builder);
+    let script_modules = script_modules(builder, &workflow_scripts);
     // Expo Router reads its route root from the `expo-router` config
     // plugin in the app config. The same file may name local config
     // plugins by path. These files are usually JSON and are not parsed as
@@ -600,6 +605,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         expo_roots,
         router_packages,
         github_action_modules,
+        script_modules,
     }
 }
 
@@ -727,4 +733,230 @@ fn action_source_module(builder: &Builder<'_>, directory: &str, entry: &str) -> 
         }
     }
     None
+}
+
+const SCRIPT_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+
+/// Script modules named by a GitHub Actions workflow `run:` step.
+///
+/// Workflows live in `.github/workflows/`, are YAML rather than parsed
+/// modules, and are executed from the repository root. Only statically
+/// written paths with a JavaScript or TypeScript extension are considered, so
+/// an unknown or computed command stays a candidate instead of becoming live.
+fn workflow_script_modules(builder: &Builder<'_>) -> BTreeSet<String> {
+    let mut modules = BTreeSet::new();
+    for path in builder.resolver.directory_files(".github/workflows") {
+        if !(path.ends_with(".yml") || path.ends_with(".yaml")) {
+            continue;
+        }
+        let Some(source) = builder.resolver.source_text(&path) else {
+            continue;
+        };
+        for command in workflow_run_commands(&source) {
+            for reference in command_script_paths(&command) {
+                if let Some(module) = resolve_script_reference(builder, &path, &reference) {
+                    modules.insert(module);
+                }
+            }
+        }
+    }
+    modules
+}
+
+/// Package scripts, workflow scripts, and the scripts they spawn. A script is
+/// allowed to name another script in a child-process call; following those
+/// references transitively keeps a CI helper table live without treating an
+/// arbitrary string in a dead module as an entry.
+fn script_modules(builder: &Builder<'_>, workflow_scripts: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut modules: BTreeSet<String> = builder
+        .resolver
+        .packages()
+        .iter()
+        .flat_map(|package| package.script_files.iter().cloned())
+        .collect();
+    modules.extend(workflow_scripts.iter().cloned());
+    let mut pending: Vec<String> = modules.iter().cloned().collect();
+    while let Some(path) = pending.pop() {
+        let Some(summary) = builder
+            .summary_index
+            .get(&path)
+            .and_then(|index| builder.summaries.get(*index))
+        else {
+            continue;
+        };
+        if !summary.imports.iter().any(|import| {
+            matches!(
+                import.source.as_str(),
+                "node:child_process" | "child_process"
+            )
+        }) {
+            continue;
+        }
+        let Some(source) = builder.resolver.source_text(&path) else {
+            continue;
+        };
+        for reference in static_script_paths(&source) {
+            if let Some(target) = resolve_script_reference(builder, &path, &reference)
+                && modules.insert(target.clone())
+            {
+                pending.push(target);
+            }
+        }
+    }
+    modules
+}
+
+/// Static string literals that look like a script path. Comments and template
+/// interpolation are skipped; this is intentionally lexer-light so a new
+/// quoting style does not hide a reference.
+fn static_script_paths(source: &str) -> Vec<String> {
+    let mut references = Vec::new();
+    let mut chars = source.chars().peekable();
+    while let Some(character) = chars.next() {
+        match character {
+            '/' if chars.peek() == Some(&'/') => {
+                for character in chars.by_ref() {
+                    if character == '\n' {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut previous = '\0';
+                for character in chars.by_ref() {
+                    if previous == '*' && character == '/' {
+                        break;
+                    }
+                    previous = character;
+                }
+            }
+            '\'' | '"' | '`' => {
+                let quote = character;
+                let mut value = String::new();
+                let mut dynamic = false;
+                while let Some(character) = chars.next() {
+                    if character == '\\' {
+                        if let Some(escaped) = chars.next() {
+                            value.push(escaped);
+                        }
+                    } else if character == quote {
+                        break;
+                    } else {
+                        if quote == '`' && character == '$' && chars.peek() == Some(&'{') {
+                            dynamic = true;
+                        }
+                        value.push(character);
+                    }
+                }
+                if !dynamic && is_script_path(&value) {
+                    references.push(value);
+                }
+            }
+            _ => {}
+        }
+    }
+    references
+}
+
+fn is_script_path(value: &str) -> bool {
+    SCRIPT_EXTENSIONS
+        .iter()
+        .any(|extension| value.ends_with(extension))
+        && !value.contains('*')
+        && !value.contains('$')
+        && !value.contains("://")
+        && !value.chars().any(char::is_whitespace)
+}
+
+/// Lines of every `run:` scalar in a workflow. Block scalars (`|` and `>`)
+/// are read until the indentation returns to the `run` key's level.
+fn workflow_run_commands(source: &str) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut commands = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        let item = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+        let Some(value) = item.strip_prefix("run:") else {
+            index += 1;
+            continue;
+        };
+        let value = value.trim();
+        if value.starts_with('|') || value.starts_with('>') {
+            index += 1;
+            while index < lines.len() {
+                let block_line = lines[index];
+                if block_line.trim().is_empty() {
+                    index += 1;
+                    continue;
+                }
+                let block_trimmed = block_line.trim_start();
+                let block_indent = block_line.len() - block_trimmed.len();
+                if block_indent <= indent {
+                    break;
+                }
+                commands.push(block_trimmed.to_string());
+                index += 1;
+            }
+            continue;
+        }
+        if !value.is_empty() {
+            commands.push(value.to_string());
+        }
+        index += 1;
+    }
+    commands
+}
+
+/// Path-like tokens of one shell command line.
+fn command_script_paths(command: &str) -> Vec<String> {
+    command
+        .split_whitespace()
+        .map(|token| {
+            token.trim_matches(|character: char| {
+                matches!(
+                    character,
+                    '\'' | '"' | '`' | '(' | ')' | ';' | '|' | '&' | '[' | ']' | ',' | '{' | '}'
+                )
+            })
+        })
+        .filter(|token| !token.is_empty())
+        .filter(|token| {
+            !token.starts_with('-')
+                && !token.starts_with('/')
+                && !token.starts_with('$')
+                && !token.contains('*')
+                && !token.contains(':')
+                && !token.contains('=')
+        })
+        .filter(|token| {
+            SCRIPT_EXTENSIONS
+                .iter()
+                .any(|extension| token.ends_with(extension))
+        })
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Resolve a script path from the naming module's directory, then from the
+/// repository root. Both are valid cwd choices for a Node child process.
+fn resolve_script_reference(
+    builder: &Builder<'_>,
+    importer: &str,
+    reference: &str,
+) -> Option<String> {
+    let reference = reference.trim_start_matches("./");
+    let mut candidates = Vec::new();
+    if let Some((directory, _)) = importer.rsplit_once('/') {
+        candidates.push(shrike_core::normalize_relative(&format!(
+            "{directory}/{reference}"
+        )));
+    }
+    candidates.push(shrike_core::normalize_relative(reference));
+    candidates
+        .into_iter()
+        .find(|candidate| builder.summary_index.contains_key(candidate))
 }

@@ -70,6 +70,58 @@ fn a_lint_target_directory_is_not_a_script_entry() {
 }
 
 #[test]
+fn workflow_runs_and_child_process_calls_are_script_entries() {
+    let snapshot = snapshot(&[
+        (
+            "package.json",
+            r#"{"name":"ci-scripts","private":true,"scripts":{"check":"node scripts/check.mjs"}}"#,
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "name: ci\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/ci-run.mjs --strict\n      - run: |\n          node scripts/block.mjs\n",
+        ),
+        (
+            "scripts/check.mjs",
+            "import { spawnSync } from \"node:child_process\";\nconst steps = [[\"child\", [\"scripts/spawned.mjs\"]]];\nfor (const [, args] of steps) {\n  spawnSync(process.execPath, args);\n}\n",
+        ),
+        (
+            "scripts/spawned.mjs",
+            "export function spawnedHelper() { return 1; }\nspawnedHelper();\n",
+        ),
+        (
+            "scripts/ci-run.mjs",
+            "export function ciRun() { return 1; }\nciRun();\n",
+        ),
+        (
+            "scripts/block.mjs",
+            "export function blockRun() { return 1; }\nblockRun();\n",
+        ),
+        (
+            "scripts/orphan.mjs",
+            "export function orphaned() { return 1; }\norphaned();\n",
+        ),
+    ]);
+    let entries = entry_symbols(&snapshot);
+    for key in [
+        "scripts/check.mjs#__module__",
+        "scripts/spawned.mjs#__module__",
+        "scripts/ci-run.mjs#__module__",
+        "scripts/block.mjs#__module__",
+    ] {
+        assert!(entries.contains(&key), "missing {key}: {entries:?}");
+    }
+    assert!(
+        !entries.contains(&"scripts/orphan.mjs#__module__"),
+        "an unreferenced script stays a candidate: {entries:?}"
+    );
+    assert!(
+        snapshot.is_candidate("scripts/orphan.mjs#orphaned"),
+        "an unreferenced script's symbols stay reportable: {:?}",
+        snapshot.candidates
+    );
+}
+
+#[test]
 fn github_action_bundle_maps_to_its_source_entry() {
     let snapshot = snapshot(&[
         ("package.json", r#"{"name":"action","private":true}"#),

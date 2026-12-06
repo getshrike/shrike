@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 323,
+  "count": 325,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6541,6 +6541,49 @@
         "packages/ui/src/index.ts",
         "packages/ui/src/live.ts",
         "tsconfig.base.json"
+      ]
+    },
+    {
+      "id": "ci-and-child-process",
+      "category": "script-entry",
+      "files": [
+        ".github/workflows/ci.yml",
+        "package.json",
+        "scripts"
+      ],
+      "protected": [
+        {
+          "symbol": "scripts/check.mjs#__module__",
+          "reason": "package.json names the check script"
+        },
+        {
+          "symbol": "scripts/spawned.mjs#__module__",
+          "reason": "the check script spawns it"
+        },
+        {
+          "symbol": "scripts/ci-run.mjs#__module__",
+          "reason": "a GitHub Actions run step executes it"
+        },
+        {
+          "symbol": "scripts/block.mjs#__module__",
+          "reason": "a GitHub Actions block run step executes it"
+        },
+        {
+          "symbol": "scripts/block.mjs#blockRun",
+          "reason": "the module calls its own function"
+        }
+      ],
+      "mustReport": [
+        "scripts/orphan.mjs#orphaned"
+      ],
+      "unusedFiles": [
+        "scripts/orphan.mjs"
+      ],
+      "usedFiles": [
+        "scripts/block.mjs",
+        "scripts/check.mjs",
+        "scripts/ci-run.mjs",
+        "scripts/spawned.mjs"
       ]
     }
   ]

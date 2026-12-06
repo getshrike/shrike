@@ -62,6 +62,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
     let expo_roots = &ctx.expo_roots;
     let router_packages = &ctx.router_packages;
     let github_action_modules = &ctx.github_action_modules;
+    let script_modules = &ctx.script_modules;
 
     for summary in summaries.iter() {
         let path = summary.path.as_str();
@@ -1059,28 +1060,23 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             }
         }
         let package_flags = builder.resolver.package_for(path).map(|package| {
-            (
-                package.script_files.contains(path),
-                package.public_sources.contains(path) || package.entry.as_deref() == Some(path),
-            )
+            package.public_sources.contains(path) || package.entry.as_deref() == Some(path)
         });
-        if let Some((is_script, is_public_source)) = package_flags {
-            if is_script {
-                add(builder, module.clone(), "scripts", "script", None, "both");
+        if script_modules.contains(path) {
+            add(builder, module.clone(), "scripts", "script", None, "both");
+        }
+        if package_flags == Some(true) {
+            for key in export_keys(builder, path) {
+                add(builder, key, "packages", "public-export", None, "both");
             }
-            if is_public_source {
-                for key in export_keys(builder, path) {
-                    add(builder, key, "packages", "public-export", None, "both");
-                }
-                add(
-                    builder,
-                    module.clone(),
-                    "packages",
-                    "package-entry",
-                    None,
-                    "both",
-                );
-            }
+            add(
+                builder,
+                module.clone(),
+                "packages",
+                "package-entry",
+                None,
+                "both",
+            );
         }
         if builder.public_files.contains(path) {
             for key in export_keys(builder, path) {

@@ -21,6 +21,9 @@ if (!existsSync(manifestPath)) {
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 const entries = manifest.entries ?? [];
 if (entries.length < 100) failures.push(`corpus has ${entries.length} entries; minimum is 100`);
+if (manifest.count !== entries.length) {
+  failures.push(`manifest count ${manifest.count} does not match ${entries.length} entries`);
+}
 if (new Set(entries.map((entry) => entry.id)).size !== entries.length) failures.push("duplicate corpus ids");
 if (new Set(entries.map((entry) => entry.category)).size < 8) failures.push("corpus needs at least 8 categories");
 
