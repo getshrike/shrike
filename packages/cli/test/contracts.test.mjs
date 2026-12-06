@@ -1273,6 +1273,89 @@ child.on("close", (code) => process.exit(code ?? 1));
     assert.match(payload.headSnapshotKey?.key ?? "", /^blake3:[0-9a-f]{64}$/);
     assert.equal("baseSnapshot" in payload, false, "base snapshot was serialized inline");
     assert.equal("headSnapshot" in payload, false, "head snapshot was serialized inline");
+    const analyzeRequests = requests.filter((request) => request.command === "analyze");
+    assert.equal(analyzeRequests.length, 2, `expected two analyze requests: ${delta.stderr}`);
+    for (const request of analyzeRequests) {
+      assert.equal(
+        request.payload.includeGraph,
+        false,
+        "delta only needs the lean candidate projection",
+      );
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a lean delta fails closed when its snapshot cache disappears", { skip: !hasEngine }, () => {
+  const directory = makeRepo("delta-lean-eviction");
+  try {
+    write(
+      directory,
+      "package.json",
+      JSON.stringify({ name: "delta-lean-eviction", private: true, main: "src/page.ts" }),
+    );
+    write(directory, "src/a.ts", "export function kept() {\n  return 1;\n}\n");
+    write(
+      directory,
+      "src/page.ts",
+      "import { kept } from \"./a\";\nexport default function Page() {\n  return kept();\n}\n",
+    );
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    write(directory, "src/page.ts", "export default function Page() {\n  return null;\n}\n");
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "head"]);
+
+    const log = join(directory, "engine-requests.log");
+    const wrapper = join(directory, "engine-wrapper");
+    writeFileSync(wrapper, `#!/usr/bin/env node
+const { spawn } = require("node:child_process");
+const { appendFileSync, readdirSync, rmSync } = require("node:fs");
+const { join } = require("node:path");
+const { createInterface } = require("node:readline");
+const child = spawn(process.env.SHRIKE_REAL_ENGINE, process.argv.slice(2), {
+  stdio: ["pipe", "pipe", "inherit"],
+});
+createInterface({ input: process.stdin }).on("line", (line) => {
+  appendFileSync(${JSON.stringify(log)}, line + "\\n");
+  try {
+    const request = JSON.parse(line);
+    if (request.command === "delta") {
+      const dirs = new Set(
+        [request.payload.baseSnapshotKey?.cacheDir, request.payload.headSnapshotKey?.cacheDir]
+          .filter(Boolean)
+          .map((dir) => join(dir, "snapshots")),
+      );
+      for (const dir of dirs) {
+        for (const name of readdirSync(dir)) rmSync(join(dir, name), { force: true });
+      }
+    }
+  } catch {}
+  child.stdin.write(line + "\\n");
+});
+process.stdin.on("end", () => child.stdin.end());
+child.stdout.pipe(process.stdout);
+child.on("close", (code) => process.exit(code ?? 1));
+`);
+    chmodSync(wrapper, 0o755);
+
+    const result = run(directory, ["delta", "--base", "HEAD~1", "--allow-dirty", "--json"], {
+      SHRIKE_ENGINE: wrapper,
+      SHRIKE_REAL_ENGINE: engine,
+    });
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(result.stderr, /snapshot_error|snapshot cache/i);
+    const requests = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    assert.equal(
+      requests.filter((request) => request.command === "delta").length,
+      1,
+      "a lean snapshot must not be retried inline after a cache miss",
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

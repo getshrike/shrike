@@ -199,6 +199,16 @@ that field from a bounded response suffix and splices the snapshot without
 decoding or re-encoding it; a response without the field falls back to a full
 decode. Both shapes are declared in `schemas/protocol.schema.json`.
 
+`delta` sends `includeGraph: false` to `analyze` on both sides. It only needs
+candidate symbols and their files to scope added-suppression warnings, so the
+engine returns the same lean projection and caches it in a separate
+`analyze-lean` sidecar. The delta itself is still computed from the binary
+snapshot handles. A lean snapshot is never sent back inline: if the cache was
+not writable, both sides are re-analyzed with the full graph, and if a snapshot
+disappears before `delta`, the command fails closed instead of comparing
+edgeless snapshots. Full `analyze` requests keep the complete graph for
+commands that build plans, guard reports, or cleanup projections.
+
 An `analyze` response also carries a `snapshotKey` when the engine persisted or
 read the whole binary snapshot. The host passes `{ cacheDir, key }` handles for
 base and head to `delta`, so two repository-sized snapshots stay in the cache
@@ -458,12 +468,14 @@ start command in the error; the next request reconnects. Leave the variable
 unset for the default one-process-per-invocation behavior.
 
 `node benchmarks/daemon.mjs --files 10000 --runs 30` measures the engine
-request itself: on this machine a warm `delta` over the socket was 0.47 ms
-median against a 362.5 ms process-per-request baseline, a 770x speedup with
-byte-identical responses. The same warm CLI `delta` is about 2.2 s because it
-still receives the base and head snapshot bodies and scans suppressions; the
-engine delta is under a millisecond of that. Use the daemon number for the
-protocol operation and the CLI number for end-to-end command latency.
+request itself: on this machine warm `delta` medians fell between 0.47 ms and
+0.60 ms against a 362.5 ms process-per-request baseline, a 600-770x speedup
+with byte-identical responses. The same warm CLI `delta` over 10,000 files fell
+from roughly 23 s to about 0.76 s once both sides used the lean analyze
+projection and suppressions were scoped to newly dead files. The remaining
+cost is two analyses, Node startup, Git metadata, and source reads; the engine
+delta itself is under a millisecond. Use the daemon number for the protocol
+operation and the CLI number for end-to-end command latency.
 
 A persistent session also keeps parsed file summaries in memory, keyed by the
 cache directory and the same content-addressed shard key as the postcard
