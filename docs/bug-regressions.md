@@ -75,7 +75,7 @@ just one fixture.
 | `e8c4d5a` action git identity | Prune commits supply a git identity in CI. | `packages/action/test/action.test.mjs` prune scenario | regression |
 | `2e876b4` PR base branch | The pull request targets the branch name, not `origin/main`. | `packages/action/test/action.test.mjs` fork/base scenarios | regression |
 | `ffdff09` PR failure | Prune fails when `--pr` cannot open the pull request. | `packages/action/test/action.test.mjs` | regression |
-| `46fc6c6` absent build evidence | Build augmentation is skipped when no evidence file exists instead of analyzing again. | `packages/cli/test/build-evidence-absent.test.mjs` | regression |
+| `46fc6c6` absent build evidence | Build augmentation is skipped when no evidence file exists instead of analyzing again; unreadable evidence is also skipped, required evidence fails closed, and only full or partial joins patch the snapshot. | `build evidence dispatch is exact for every state`; H13 | bounded proof |
 | `4218a6c` daemon response buffering | A socket response is buffered once at its newline, not once per chunk, and reassembles across every byte split. | `a daemon response survives every byte split`; `a large daemon response is buffered once, not per chunk`; H7 | bounded proof |
 
 ## Release, CI, and site
