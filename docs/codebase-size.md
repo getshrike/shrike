@@ -67,6 +67,11 @@ none is large enough to approach half:
 | Derive corpus categories from case paths instead of manifest strings | ~0 | Categories are already concise; not worth the churn. |
 | Remove redundant fixture `expected.json` files after auditing each gate | unknown | Each is a contract; only pure projections are safe. |
 
+Every candidate above is a deletion or a move of an existing artifact. None
+requires a new abstraction, a compatibility shim, or a changed module boundary.
+If a block can only be removed by redistributing its responsibilities, it is not
+counted as safe reduction.
+
 ## Decision required
 
 To pursue a literal 50% reduction, the product owner must choose which
