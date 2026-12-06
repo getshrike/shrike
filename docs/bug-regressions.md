@@ -93,8 +93,8 @@ just one fixture.
 | `f4c7f4f` reordered Cargo pin | A `shrike-*` workspace dependency table updates its version regardless of whether `version` or `path` comes first. | `every release shape updates workspace versions and is idempotent`; H12; counterexample log | bounded proof |
 | `657dc93` / `f040801` npm propagation | Release smoke waits for a published version to become visible, retries until it is, and fails closed after the last attempt or when npm cannot run. | `scripts/wait-for-npm.mjs`; `the wait succeeds on the first visible version`, `the wait retries until propagation completes`, `the wait fails closed after the last attempt and for a missing npm` | bounded proof |
 | `4453e5f` CodeQL | Git ref arguments end option parsing before the caller ref, so an option-like branch cannot inject `--upload-pack`; ANSI normalization and declarator detection keep their prior decisions without backtracking. | `remoteRefArgs always places -- immediately before a caller ref` (4 subcommands × 5 flag sets × 8 refs), `an option-like ref cannot smuggle --upload-pack into ls-remote`; mutation and normalize regression cases | bounded proof |
-| `99a3f05`, `37de47d` site CTA | Mobile CTA backdrop sizing. | visual check (no automated assertion) | n/a |
-| `e04d621` README tagline | Documentation copy. | `node scripts/check-docs.mjs` | n/a |
+| `99a3f05`, `37de47d` site CTA | The mobile CTA selects a 1496x1688 portrait crop below 640px and keeps the 3000x1008 landscape banner as the wide fallback. The check asserts the breakpoint, mobile-first source order, webp/jpeg order, sizes hint, and both asset aspect ratios. | `scripts/check-site-cta.mjs`; `the CTA serves a portrait crop below 640px with a wide fallback`, `a wide image in the mobile slot fails the aspect-ratio assertion`, `a missing mobile media breakpoint fails`, `a desktop source placed before the mobile sources fails` | bounded proof |
+| `e04d621` README tagline | The README opens with one tagline sentence naming TypeScript and JavaScript, followed by one short positioning line. A second sentence, missing language, extra emphasis block, or overlong line fails. | `scripts/check-readme-tagline.mjs`; `the README tagline is one sentence naming both languages`, `the pre-fix two-sentence tagline fails`, `a tagline without JavaScript fails`, `an overlong one-sentence tagline fails` | bounded proof |
 | `7d43647` / `b05670e` fixture schema caches | Generated `.shrike` cache directories are skipped at every depth by the fixture schema check, while a broken checked-in fixture still fails. | `generated fixture caches are skipped at every depth`, `a broken checked-in fixture still fails` (`scripts/test/check-schemas.test.mjs`) | bounded proof |
 
 ## Coverage contract
@@ -109,19 +109,24 @@ registry boundary.
 outcome set: a surfaced `gh` failure, a silent failure, a missing `gh`, and
 success. That is a bounded proof, not an integration-only note.
 
-The two `n/a` rows have no executable product predicate to falsify. The mobile
-CTA fix (`99a3f05`, `37de47d`) is a rendered-crop and source-size judgment at a
-viewport breakpoint; proving it needs browser screenshots across viewports,
-which this repository does not have, and a source-text assertion would only
-restate the fix. The README tagline (`e04d621`) is marketing copy: a test that
-pinned the sentence would freeze the copy rather than protect behavior, and the
-docs/link gates already check its structure.
+There are no `n/a` rows. The mobile CTA fix is checked by
+`scripts/check-site-cta.mjs`: it reads the rendered `<picture>` contract and the
+JPEG frame headers, so a landscape crop in the mobile slot, a different
+breakpoint, a desktop-first source order, or a stale `sizes` hint fails. The
+README tagline fix is checked by `scripts/check-readme-tagline.mjs`: it parses
+the opening block and enforces one sentence naming both languages, with a short
+positioning line, without freezing the copy.
+
+`scripts/check-regressions.mjs` rejects an `n/a` class, an empty evidence cell,
+a manual-evidence phrase, or an unknown class, so a future fix cannot silently
+reintroduce the gap these two rows had.
 
 Matrix completeness is checked, not just claimed: `scripts/check-regressions.mjs`
 reads `git log HEAD --grep='^fix'` and fails when a fix commit reachable from the
-checked-out branch is absent from this page (cherry-picked duplicates are listed
-beside the fix they repeat). Scanning the branch rather than every ref keeps the
-gate deterministic: an unrelated branch's fix is checked when that branch runs
-or merges, not by this one. It runs as part of `node scripts/check.mjs` and skips
-a shallow clone, where the full history is not present. The 2026-12-07 audit
-across all local and remote refs found 82 fix commits and 0 unaccounted hashes.
+checked-out branch is absent from a matrix row (a prose mention is not enough;
+cherry-picked duplicates are listed beside the fix they repeat). Scanning the
+branch rather than every ref keeps the gate deterministic: an unrelated branch's
+fix is checked when that branch runs or merges, not by this one. It runs as part
+of `node scripts/check.mjs` and skips a shallow clone, where the full history is
+not present. The 2026-12-07 audit across all local and remote refs found 82 fix
+commits and 0 unaccounted hashes.
