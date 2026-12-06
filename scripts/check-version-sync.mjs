@@ -8,12 +8,25 @@ const { values } = parseArgs({ options: { root: { type: "string" } } });
 const root = resolve(values.root ?? new URL("..", import.meta.url).pathname);
 
 const cargo = readFileSync(join(root, "Cargo.toml"), "utf8");
-const workspace = /\[workspace\.package\][\s\S]*?\nversion = "([^"]+)"/.exec(cargo);
-if (!workspace) {
+let inPackage = false;
+let expected;
+for (const line of cargo.split(/\r?\n/)) {
+  const section = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+  if (section) {
+    inPackage = section[1] === "workspace.package";
+    continue;
+  }
+  if (!inPackage) continue;
+  const version = /^\s*version\s*=\s*"([^"]+)"/.exec(line);
+  if (version) {
+    expected = version[1];
+    break;
+  }
+}
+if (!expected) {
   console.error("FAIL version-sync: [workspace.package] has no version");
   process.exit(1);
 }
-const expected = workspace[1];
 
 const lock = readFileSync(join(root, "Cargo.lock"), "utf8");
 const packages = [];

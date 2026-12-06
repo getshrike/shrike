@@ -9,11 +9,12 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const script = join(root, "scripts", "check-version-sync.mjs");
 
-function workspace({ version, crates, thirdParty = [] }) {
+function workspace({ version, cargo, crates, thirdParty = [] }) {
   const directory = mkdtempSync(join(tmpdir(), "shrike-version-sync-"));
   writeFileSync(
     join(directory, "Cargo.toml"),
-    `[workspace]\nmembers = []\n\n[workspace.package]\nversion = "${version}"\n`,
+    cargo ??
+      `[workspace]\nmembers = []\n\n[workspace.package]\nversion = "${version}"\n`,
   );
   const blocks = [
     ...crates.map(([name, crateVersion]) => `[[package]]\nname = "${name}"\nversion = "${crateVersion}"\n`),
@@ -77,5 +78,30 @@ test("version sync rejects a stale crate and ignores third-party versions", () =
     assert.match(result.stderr, /no shrike-\* packages/);
   } finally {
     rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test("version sync reads only the workspace package section", () => {
+  const misplaced = workspace({
+    cargo: [
+      "[workspace]",
+      "members = []",
+      "",
+      "[workspace.package]",
+      "edition = \"2021\"",
+      "",
+      "[workspace.dependencies]",
+      "version = \"9.9.9\"",
+      "",
+    ].join("\n"),
+    crates: [["shrike-core", "9.9.9"]],
+  });
+  try {
+    const result = run(misplaced);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /\[workspace\.package\] has no version/);
+    assert.doesNotMatch(result.stderr, /9\.9\.9 !=/);
+  } finally {
+    rmSync(misplaced, { recursive: true, force: true });
   }
 });
