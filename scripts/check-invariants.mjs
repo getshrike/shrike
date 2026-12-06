@@ -8,10 +8,11 @@
  *   - out of scope: named in Known gaps with the reason it is not modeled
  *
  * The gate also requires unique, contiguous family numbering, so a new family
- * cannot be half-enumerated without failing.
+ * cannot be half-enumerated without failing. Finally, every Cargo/pnpm
+ * workspace member must be named by a row or listed in Coverage exclusions.
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -95,6 +96,135 @@ export function auditInvariants(doc) {
   return { rows, problems };
 }
 
+/** Expand one workspace pattern such as `crates/*` into existing directories. */
+function expandPattern(root, pattern) {
+  let candidates = [""];
+  for (const part of pattern.split("/")) {
+    const next = [];
+    for (const prefix of candidates) {
+      if (part === "*") {
+        const directory = join(root, prefix);
+        if (!existsSync(directory)) continue;
+        for (const entry of readdirSync(directory, { withFileTypes: true })) {
+          if (entry.isDirectory()) next.push(prefix ? `${prefix}/${entry.name}` : entry.name);
+        }
+      } else {
+        next.push(prefix ? `${prefix}/${part}` : part);
+      }
+    }
+    candidates = next;
+  }
+  return candidates;
+}
+
+/** Enumerate the members declared by Cargo.toml and pnpm-workspace.yaml. */
+export function loadWorkspaceMembers(root) {
+  const members = new Set();
+
+  const cargo = readFileSync(join(root, "Cargo.toml"), "utf8");
+  const cargoMembers = cargo.match(/^\s*members\s*=\s*\[([\s\S]*?)\]/m);
+  if (cargoMembers === null) {
+    throw new Error("Cargo.toml has no workspace members array");
+  }
+  for (const match of cargoMembers[1].matchAll(/"([^"]+)"/g)) {
+    for (const path of expandPattern(root, match[1])) {
+      if (existsSync(join(root, path, "Cargo.toml"))) members.add(path);
+    }
+  }
+
+  const workspace = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
+  let inPackages = false;
+  for (const line of workspace.split("\n")) {
+    if (/^packages:\s*$/.test(line)) {
+      inPackages = true;
+      continue;
+    }
+    if (!inPackages) continue;
+    if (/^[A-Za-z_][\w-]*:/.test(line)) {
+      inPackages = false;
+      continue;
+    }
+    const match = line.match(/^\s*-\s*["']?([^"']+?)["']?\s*$/);
+    if (match === null) continue;
+    for (const path of expandPattern(root, match[1])) {
+      if (existsSync(join(root, path, "package.json"))) members.add(path);
+    }
+  }
+
+  return [...members].sort();
+}
+
+/** Parse the `## Coverage exclusions` table into member patterns and reasons. */
+export function parseCoverageExclusions(doc) {
+  const section = doc.split(/^## Coverage exclusions\s*$/m)[1];
+  if (section === undefined) return [];
+  const body = section.split(/^## /m)[0];
+  const exclusions = [];
+  for (const [index, line] of body.split("\n").entries()) {
+    if (!line.startsWith("| `")) continue;
+    const cells = line.slice(1, -1).split("|").map((cell) => cell.trim());
+    exclusions.push({
+      line: index + 1,
+      members: [...cells[0].matchAll(/`([^`]+)`/g)].map((match) => match[1]),
+      reason: cells[1] ?? "",
+    });
+  }
+  return exclusions;
+}
+
+function escapePattern(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function patternMatches(member, pattern) {
+  if (!pattern.includes("*")) return member === pattern;
+  const regex = new RegExp(
+    `^${pattern.split("*").map(escapePattern).join("[^/]+")}$`,
+  );
+  return regex.test(member);
+}
+
+/**
+ * Every workspace member must be named in an invariant row or listed in
+ * Coverage exclusions. An exclusion that names no member, has no reason, or
+ * contradicts a referenced member is an error, so the list cannot rot.
+ */
+export function auditCoverage(doc, members) {
+  const problems = [];
+  const { rows } = auditInvariants(doc);
+  const rowText = rows.map((row) => row.cells.join(" ")).join("\n");
+  const exclusions = parseCoverageExclusions(doc);
+  const patterns = new Set();
+
+  for (const exclusion of exclusions) {
+    if (exclusion.members.length === 0) {
+      problems.push(`coverage exclusion line ${exclusion.line}: no member path`);
+    }
+    if (exclusion.reason.length === 0) {
+      problems.push(`coverage exclusion line ${exclusion.line}: empty reason`);
+    }
+    for (const member of exclusion.members) patterns.add(member);
+  }
+
+  for (const member of members) {
+    const referenced = rowText.includes(member);
+    const excluded = [...patterns].some((pattern) => patternMatches(member, pattern));
+    if (referenced && excluded) {
+      problems.push(`${member}: named by an invariant and also excluded`);
+    } else if (!referenced && !excluded) {
+      problems.push(`${member}: no invariant row and no coverage exclusion`);
+    }
+  }
+
+  for (const pattern of patterns) {
+    if (!members.some((member) => patternMatches(member, pattern))) {
+      problems.push(`coverage exclusion ${pattern}: matches no workspace member`);
+    }
+  }
+
+  return problems;
+}
+
 function main() {
   const { values } = parseArgs({ options: { root: { type: "string" } } });
   const root = resolve(
@@ -103,6 +233,8 @@ function main() {
   const path = resolve(root, "docs", "invariants.md");
   const doc = readFileSync(path, "utf8");
   const { rows, problems } = auditInvariants(doc);
+  const members = loadWorkspaceMembers(root);
+  problems.push(...auditCoverage(doc, members));
   if (problems.length) {
     for (const problem of problems) {
       console.error(`FAIL invariants: ${problem}`);
@@ -112,7 +244,7 @@ function main() {
   const counts = new Map([...STATUSES].map((status) => [status, 0]));
   for (const row of rows) counts.set(row.cells[3], counts.get(row.cells[3]) + 1);
   console.log(
-    `OK: ${rows.length} invariant rows (${[...counts].map(([status, count]) => `${count} ${status}`).join(", ")}); families ${FAMILIES.join(", ")} contiguous`,
+    `OK: ${rows.length} invariant rows (${[...counts].map(([status, count]) => `${count} ${status}`).join(", ")}); families ${FAMILIES.join(", ")} contiguous; ${members.length} workspace members covered or excluded`,
   );
 }
 

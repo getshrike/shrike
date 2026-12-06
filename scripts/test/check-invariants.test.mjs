@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 import {
   FAMILIES,
   STATUSES,
+  auditCoverage,
   auditInvariants,
+  loadWorkspaceMembers,
+  parseCoverageExclusions,
 } from "../check-invariants.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -91,4 +94,60 @@ test("the checked-in catalog classifies every row", () => {
   for (const row of rows) {
     assert.ok(STATUSES.has(row.cells[3]), `${row.id}: ${row.cells[3]}`);
   }
+});
+
+function coverageDoc(exclusions = "") {
+  return [
+    "| S1 | statement | `crates/a/src` | proved | bounded proof: `case` |",
+    "",
+    "## Coverage exclusions",
+    "",
+    "| Member | Reason |",
+    "| --- | --- |",
+    exclusions,
+  ].join("\n");
+}
+
+test("a referenced member and a reasoned exclusion are covered", () => {
+  const doc = coverageDoc(
+    "| `crates/b`, `packages/c/*` | adapter and packaging |",
+  );
+  assert.deepEqual(
+    auditCoverage(doc, ["crates/a", "crates/b", "packages/c/one"]),
+    [],
+  );
+  assert.deepEqual(parseCoverageExclusions(doc).map((row) => row.reason), [
+    "adapter and packaging",
+  ]);
+});
+
+test("an unreferenced member without an exclusion fails", () => {
+  const problems = auditCoverage(coverageDoc(), ["crates/a", "crates/b"]);
+  assert.ok(problems.some((problem) => problem.includes("crates/b: no invariant")));
+});
+
+test("an exclusion without a reason fails", () => {
+  const problems = auditCoverage(coverageDoc("| `crates/b` |  |"), ["crates/a", "crates/b"]);
+  assert.ok(problems.some((problem) => problem.includes("empty reason")));
+});
+
+test("a stale exclusion and a contradictory exclusion fail", () => {
+  const stale = auditCoverage(coverageDoc("| `crates/missing` | gone |"), ["crates/a"]);
+  assert.ok(stale.some((problem) => problem.includes("matches no workspace member")));
+
+  const contradictory = auditCoverage(
+    coverageDoc("| `crates/a` | duplicated |"),
+    ["crates/a"],
+  );
+  assert.ok(
+    contradictory.some((problem) => problem.includes("named by an invariant and also excluded")),
+  );
+});
+
+test("every checked-in workspace member is covered or excluded", () => {
+  const doc = readFileSync(join(root, "docs", "invariants.md"), "utf8");
+  const members = loadWorkspaceMembers(root);
+  assert.ok(members.includes("crates/shrike-engine"));
+  assert.ok(members.includes("packages/platform/linux-x64"));
+  assert.deepEqual(auditCoverage(doc, members), []);
 });
