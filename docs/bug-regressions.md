@@ -25,6 +25,7 @@ just one fixture.
 | `42638dc` icon alt metadata | Next.js image metadata routes protect `alt`, `size`, `contentType`, and the generator exports. | Corpus `next-image-metadata`, `next-image-two-sided` | property |
 | `2a8610c` internalOnly reachability | An internal-only export stays live; a dead cross-file importer does not credit it. | `internal_only_requires_no_live_cross_file_use`; corpus `internal-only-*` | property |
 | `4d62472` unreferenced scripts | Package script entry points are protected even when no source imports them. | Corpus `unreferenced-scripts` | property |
+| `309c9fb` CI and child-process scripts | A script named by a GitHub Actions `run:` step or by an executed script's child-process call is an entry; an unreferenced script stays reportable. | `workflow_runs_and_child_process_calls_are_script_entries`; corpus `ci-and-child-process` | regression |
 | `5a077f4` docsite directories and static HTML | Documentation roots are scanned; standalone HTML is not treated as a module. | Corpus `docusaurus-docs`; corpus trailing-newline property | property |
 | `be8532c` imported uses and enum reads | A named/default import is credited by the declaration that references it; a qualified enum member read credits the enum. | `removing_the_only_reference...`, `enum_member_reads_keep_the_enum_live`, corpus enum/import cases | property |
 | `e5ebc89` Astro and Nuxt route components | Parsed `.astro`/`.vue` route components and their imported helpers stay live. | Corpus `astro-*`, `nuxt-*` | property |
