@@ -875,6 +875,118 @@ fn a_workspace_package_target_in_generated_output_is_external() {
     assert_eq!(resolved.reason, "excluded-file");
 }
 
+/// A finite model of package export maps: each shape is exercised with an
+/// analyzed source file, a target that exists on disk but is excluded, and a
+/// missing target, for both the root and a subpath export.
+#[test]
+fn workspace_export_targets_resolve_to_source_or_external() {
+    struct Shape {
+        exports: &'static str,
+        root_target: &'static str,
+        feature_target: &'static str,
+    }
+    const SHAPES: &[Shape] = &[
+        Shape {
+            exports: r#"{".":"./dist/index.js","./feature":"./dist/feature.js"}"#,
+            root_target: "dist/index.js",
+            feature_target: "dist/feature.js",
+        },
+        Shape {
+            exports: r#"{".":{"import":"./dist/index.mjs","require":"./dist/index.cjs.js"},"./feature":{"import":"./dist/feature.mjs"}}"#,
+            root_target: "dist/index.mjs",
+            feature_target: "dist/feature.mjs",
+        },
+        Shape {
+            exports: r#"{".":{"import":{"types":"./dist/index.d.ts","default":"./dist/index.mjs"}},"./feature":{"default":"./dist/feature.js"}}"#,
+            root_target: "dist/index.mjs",
+            feature_target: "dist/feature.js",
+        },
+        Shape {
+            exports: r#"{".":"./src/index.ts","./feature":"./src/feature.ts"}"#,
+            root_target: "src/index.ts",
+            feature_target: "src/feature.ts",
+        },
+        Shape {
+            exports: r#"{".":"./src/index.js","./feature":"./src/feature.js"}"#,
+            root_target: "src/index.js",
+            feature_target: "src/feature.js",
+        },
+    ];
+
+    for shape in SHAPES {
+        let cases = [
+            ("@fixture/pkg", shape.root_target, "src/index.ts"),
+            (
+                "@fixture/pkg/feature",
+                shape.feature_target,
+                "src/feature.ts",
+            ),
+        ];
+        for (specifier, target, source) in cases {
+            for state in ["analyzed", "excluded", "missing"] {
+                let temp = tempfile::tempdir().unwrap();
+                let root = temp.path();
+                fs::create_dir_all(root.join("apps/web/src")).unwrap();
+                fs::create_dir_all(root.join("packages/pkg")).unwrap();
+                fs::write(
+                    root.join("package.json"),
+                    r#"{"name":"repo","workspaces":["packages/*","apps/*"]}"#,
+                )
+                .unwrap();
+                fs::write(
+                    root.join("packages/pkg/package.json"),
+                    format!(r#"{{"name":"@fixture/pkg","exports":{}}}"#, shape.exports),
+                )
+                .unwrap();
+                fs::write(root.join("apps/web/package.json"), r#"{"name":"web"}"#).unwrap();
+                fs::write(
+                    root.join("apps/web/src/page.ts"),
+                    "export const page = 1;\n",
+                )
+                .unwrap();
+                let mut files = vec![
+                    "package.json".to_string(),
+                    "packages/pkg/package.json".to_string(),
+                    "apps/web/package.json".to_string(),
+                    "apps/web/src/page.ts".to_string(),
+                ];
+                let source = format!("packages/pkg/{source}");
+                let target = format!("packages/pkg/{target}");
+                match state {
+                    "analyzed" => {
+                        fs::create_dir_all(root.join(&source).parent().unwrap()).unwrap();
+                        fs::write(root.join(&source), "export const api = 1;\n").unwrap();
+                        files.push(source.clone());
+                    }
+                    "excluded" => {
+                        fs::create_dir_all(root.join(&target).parent().unwrap()).unwrap();
+                        fs::write(root.join(&target), "export const api = 1;\n").unwrap();
+                    }
+                    _ => {}
+                }
+                let resolver = Resolver::new(root, &files, &EngineConfig::default());
+                let resolved = resolver.resolve("apps/web/src/page.ts", specifier);
+                match state {
+                    "analyzed" => assert_eq!(
+                        resolved.target.as_deref(),
+                        Some(source.as_str()),
+                        "{} {specifier}",
+                        shape.exports
+                    ),
+                    "excluded" => {
+                        assert!(resolved.external, "{} {specifier}", shape.exports);
+                        assert!(resolved.target.is_none(), "{resolved:?}");
+                    }
+                    _ => {
+                        assert!(!resolved.external, "{} {specifier}", shape.exports);
+                        assert!(resolved.target.is_none(), "{resolved:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_nested_html_document_resolves_root_relative_scripts_in_its_package() {
     let temp = tempfile::tempdir().unwrap();
