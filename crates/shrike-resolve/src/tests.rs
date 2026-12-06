@@ -830,3 +830,53 @@ fn an_existing_generated_target_is_external_not_unresolved() {
         assert!(asset.target.is_none(), "{asset:?}");
     }
 }
+
+#[test]
+fn a_nested_html_document_resolves_root_relative_scripts_in_its_package() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("packages/site/src")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"repo","private":true}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/site/package.json"),
+        r#"{"name":"site","devDependencies":{"vite":"^6.0.0"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/site/index.html"),
+        "<script type=\"module\" src=\"/src/main.ts\"></script>\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/site/src/main.ts"),
+        "export const siteBoot = 1;\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/main.ts"), "export const repoTool = 1;\n").unwrap();
+
+    let files = vec![
+        "package.json".to_string(),
+        "packages/site/package.json".to_string(),
+        "packages/site/index.html".to_string(),
+        "packages/site/src/main.ts".to_string(),
+        "src/main.ts".to_string(),
+    ];
+    let resolver = Resolver::new(root, &files, &EngineConfig::default());
+
+    let nested = resolver.resolve("packages/site/index.html", "/src/main.ts");
+    assert_eq!(
+        nested.target.as_deref(),
+        Some("packages/site/src/main.ts"),
+        "{nested:?}"
+    );
+
+    // A document that is itself at the repository root still uses the
+    // repository root, so the fallback keeps the existing behavior.
+    let root_document = resolver.resolve("index.html", "/src/main.ts");
+    assert_eq!(root_document.target.as_deref(), Some("src/main.ts"));
+}

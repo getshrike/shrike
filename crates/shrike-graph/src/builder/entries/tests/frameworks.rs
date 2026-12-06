@@ -250,6 +250,58 @@ fn vite_index_html_module_scripts_are_entries() {
 }
 
 #[test]
+fn a_nested_html_entry_resolves_against_its_own_package() {
+    let snapshot = snapshot(&[
+        ("package.json", r#"{"name":"repo","private":true}"#),
+        (
+            "packages/site/package.json",
+            r#"{"name":"site","devDependencies":{"vite":"^6.0.0"}}"#,
+        ),
+        (
+            "packages/site/index.html",
+            "<div id=\"app\"></div>\n<script type=\"module\" src=\"/src/main.ts\"></script>\n",
+        ),
+        (
+            "packages/site/src/main.ts",
+            "import { mount } from \"./app\";\nexport const siteBoot = 1;\nmount();\n",
+        ),
+        (
+            "packages/site/src/app.ts",
+            "export function mount() { return 1; }\nexport function unusedMount() { return 2; }\n",
+        ),
+        ("src/main.ts", "export const repoTool = 1;\n"),
+    ]);
+    assert!(
+        !snapshot
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "unresolved_import"),
+        "{:?}",
+        snapshot.diagnostics
+    );
+    let entries = entry_symbols(&snapshot);
+    for key in [
+        "packages/site/index.html#__module__",
+        "packages/site/src/main.ts#__module__",
+        "packages/site/src/main.ts#siteBoot",
+    ] {
+        assert!(entries.contains(&key), "missing entry {key}: {entries:?}");
+    }
+    assert!(
+        snapshot
+            .candidates
+            .iter()
+            .any(|candidate| candidate == "packages/site/src/app.ts#unusedMount"),
+        "unused code in the nested app stays a candidate: {:?}",
+        snapshot.candidates
+    );
+    assert!(
+        !snapshot.is_live("src/main.ts#repoTool"),
+        "the document root is the package, not the repository"
+    );
+}
+
+#[test]
 fn vite_root_fallbacks_require_the_dependency() {
     let files: &[(&str, &str)] = &[
         (

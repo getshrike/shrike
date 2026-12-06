@@ -36,6 +36,12 @@ fn is_source_module(path: &str) -> bool {
         .any(|extension| path.ends_with(extension))
 }
 
+/// An HTML document's root-relative URL starts at the site root that serves
+/// it, not at the repository root.
+fn is_html_document(path: &str) -> bool {
+    path.ends_with(".html") || path.ends_with(".htm")
+}
+
 /// TypeScript ESM style: `./x.js` may refer to `./x.ts`. Real `.js` modules
 /// still win over declaration-only `.d.ts` files.
 const EXTENSION_ALIAS: &[(&str, &[&str])] = &[
@@ -587,8 +593,28 @@ impl Resolver {
     }
 
     /// `/x` is repository-root relative in Shrike's analysis semantics, not an
-    /// operating-system absolute path.
+    /// operating-system absolute path. For an HTML document the browser starts
+    /// at the site root, so a document in a nested package first resolves
+    /// against that package and then falls back to the repository root.
     fn resolve_root_relative(&self, importer: &str, specifier: &str) -> ResolvedSpecifier {
+        if is_html_document(importer)
+            && let Some(package) = self.package_for(importer)
+            && !package.directory.is_empty()
+        {
+            let candidate = normalize_relative(&format!(
+                "{}/{}",
+                package.directory,
+                specifier.trim_start_matches('/')
+            ));
+            if let Some(resolved) =
+                self.resolve_lexical(importer, specifier, &candidate, "relative", false)
+            {
+                return resolved;
+            }
+            if self.excluded_target(&candidate).is_some() {
+                return self.excluded(importer, specifier);
+            }
+        }
         let candidate = normalize_relative(specifier);
         if let Some(resolved) =
             self.resolve_lexical(importer, specifier, &candidate, "relative", false)
