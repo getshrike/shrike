@@ -58,7 +58,8 @@ just one fixture.
 | `ce4e076` / `edbbaf0` plan grouping | A dead declaration and its barrel specifier share one batch. | `a_dead_declaration_and_its_barrel_specifier_share_a_batch`; `every_subset_keeps_declarations_with_their_barrel_specifiers` (256 subsets) | bounded proof |
 | `3b3f762` cascaded deletion | Removing a caller cascades through the whole dependency chain, and the batch verifies. | `every_chain_length_cascades_the_whole_chain` (lengths 1–12); `scripts/e2e-prune.mjs` cascade scenario | property + integration |
 | `bb976ed` / `ad0456e` surface script close | A component `<script>` closes correctly when trailing content follows the end tag, with whitespace or attributes between the tag name and `>`. A longer tag name such as `<script-x>` is a different tag and never opens or closes the script. | `every accepted script tag boundary extracts only the script body` (6 openings × 7 closings); `a partial tag name never opens or closes a component script` (6 partial names); `packages/surface/test/script.test.mjs` | bounded proof |
-| `69f42bf`, `d06a3d2` / `d059d7a`, `00b7f95` AST analyzers | Security, flags, CSS, mutation, similar, and surface analyzers parse syntax instead of matching text. | `crates/shrike-{security,flags,css}/src/tests.rs`, `packages/{mutation,similar,surface}/test` | regression |
+| `69f42bf`, `d06a3d2` / `d059d7a`, `00b7f95` AST analyzers | Security, flags, CSS, mutation, similar, and surface analyzers parse syntax instead of matching text. Inert comments, strings, regexes, JSX text, type arguments, and generic angle brackets create no finding; executable positions still do. | `only_executable_positions_can_seed_a_candidate` (8 inert × 5 live), `only_executable_positions_can_create_a_flag_read` (8 inert × 4 live), `every_statement_at_rule_ends_before_the_next_rule` (6 at-rules), `semicolons_inside_values_never_split_a_declaration` (5 values); `inert syntax never contributes an operator or boundary mutant` (7 positions); `the structural embedding ignores comments, whitespace, names, and literal text` (4 equivalents × 4 structural); `every inert syntax position keeps the AST-backed families unused` (5 positions × 3 families) | bounded proof |
+| `331cd8f` flags destructuring | A static key in an env or config object pattern is a read; a computed key or rest binding blocks retirement; inert syntax creates no read. | `every_object_destructuring_shape_reads_only_its_static_keys` (6 shapes), `a_dynamic_or_rest_destructuring_key_blocks_retirement` (2 forms), `only_executable_positions_can_create_a_flag_read` (8 inert × 4 live); [accuracy probe](../benchmarks/results/2026-12-07-flags.md) | bounded proof |
 | `b298ca6` dependency bucketing | Dependency ownership is bucketed linearly and uses real package names, including scoped and `.bin` links. | `packages/cli/test/dependencies.test.mjs` (scoped package, `.bin`, mixed case, URLs); `dependencies.properties.test.mjs` (96 generated workspaces, order invariance) | property |
 | `8a774a5` verifier fail-closed | An unverified check cannot produce a `verified` outcome; worktree dependencies are linked for checks. | `the outcome lattice never verifies an unproven check` (full input domain, 9 classifications, every pair); H11; `test-impact.test.mjs`, `packages/cli/test/git.test.mjs` | bounded proof |
 
@@ -67,14 +68,14 @@ just one fixture.
 | Fix | Behavior it established | Evidence | Class |
 | --- | --- | --- | --- |
 | `7246415` UTF-8 spans | Byte offsets are converted to host UTF-16 offsets without slicing a code point. | `every UTF-8 code-point boundary round-trips through the byte bridge`; `packages/protocol/test/offsets.test.mjs` | property |
-| `71c9b89` / `6818dfb` agent hooks | Installed hooks invoke `getshrike`. | `packages/cli/test/install.test.mjs` | regression |
-| `345d582` / `9cf9444` packaged MCP | The packaged MCP resolves the bundled CLI. | `packages/cli/test/contracts.test.mjs`, `command-contract.test.mjs` | regression |
-| `f9e248a` project TypeScript | The CLI loads TypeScript from the analyzed project, not its own install. | `packages/ts-runtime/test/runtime.test.mjs` | regression |
-| `8848da9` action local CLI | A project-local `getshrike` resolves without a `package.json` export. | `packages/action/test/action.test.mjs` | regression |
-| `7860a2d` JS launcher | `SHRIKE_CLI` JavaScript launchers run through `node` without an executable bit. | `packages/action/test/action.test.mjs` | regression |
-| `e8c4d5a` action git identity | Prune commits supply a git identity in CI. | `packages/action/test/action.test.mjs` prune scenario | regression |
-| `2e876b4` PR base branch | The pull request targets the branch name, not `origin/main`. | `packages/action/test/action.test.mjs` fork/base scenarios | regression |
-| `ffdff09` PR failure | Prune fails when `--pr` cannot open the pull request. | `packages/action/test/action.test.mjs` | regression |
+| `71c9b89` / `6818dfb` agent hooks | Installed hooks invoke `getshrike`. Every target installs exactly one canonical entry per event, is byte-idempotent, preserves unrelated entries, and removes exactly its own entry; invalid or non-object config is never rewritten. | `packages/agent/test/hooks.property.test.mjs` (3 targets × 4 config shapes), `packages/cli/test/install.test.mjs` | bounded proof |
+| `345d582` / `9cf9444` packaged MCP | The packaged MCP resolves the bundled CLI. The entry chooser returns the bundled `main.js` when it exists and the source entry otherwise, for every packaged/source layout. | `cliEntry selects exactly one existing packaged entry for every layout shape` (4 layouts × bundled/source); `packages/cli/test/contracts.test.mjs`, `command-contract.test.mjs` | bounded proof |
+| `f9e248a` project TypeScript | The CLI loads TypeScript from the analyzed project, not its own install, including a hoisted workspace compiler. | `every supported TypeScript package layout resolves from the analyzed project` (5 manifest shapes); `a nested workspace root resolves the hoisted compiler from the project tree`; `packages/ts-runtime/test/runtime.test.mjs` | bounded proof |
+| `8848da9` action local CLI | A project-local `getshrike` resolves without a `package.json` export. Project resolution is preferred for every package shape, with PATH only as the last fallback. | `resolveCli prefers a project install and falls back to PATH only when its launcher is absent` (3 export shapes); `packages/action/test/action.test.mjs` | bounded proof |
+| `7860a2d` JS launcher | `SHRIKE_CLI` JavaScript launchers run through `node` without an executable bit; non-JavaScript overrides execute directly. | `resolveCli follows configuration precedence for every launcher shape` (4 JavaScript extensions, 2 direct commands); `a configured JavaScript launcher runs through node without an executable bit` | bounded proof |
+| `e8c4d5a` action git identity | Prune commits supply a complete bot identity exactly when the runner has none; a partial or configured identity is left untouched and `process.env` is never mutated. | `prune supplies a complete git identity exactly when the runner has none` (no identity, repo config, complete/partial environment); `packages/action/test/action.test.mjs` prune scenario | bounded proof |
+| `2e876b4` PR base branch | The pull request targets the branch name, not `origin/main`: exactly one configured remote prefix is stripped and branch names are never rewritten. | `pullRequestBase strips exactly one remote prefix from every branch shape` (3 remotes × 5 branches × 3 configurations); `pullRequestBase` unit cases; `scripts/e2e-prune.mjs` | bounded proof |
+| `ffdff09` PR failure | Prune fails when `--pr` cannot open the pull request: the verified outcome is still reported, `gh` stderr is surfaced, and the exit code is 4. | `scripts/e2e-prune.mjs` scenario `pr creation failure is reported` (fake `gh`, bare remote) | integration |
 | `46fc6c6` absent build evidence | Build augmentation is skipped when no evidence file exists instead of analyzing again; unreadable evidence is also skipped, required evidence fails closed, and only full or partial joins patch the snapshot. | `build evidence dispatch is exact for every state`; H13 | bounded proof |
 | `4218a6c` daemon response buffering | A socket response is buffered once at its newline, not once per chunk, and reassembles across every byte split. | `a daemon response survives every byte split`; `a large daemon response is buffered once, not per chunk`; H7 | bounded proof |
 
@@ -84,22 +85,31 @@ just one fixture.
 | --- | --- | --- | --- |
 | `903ea42` idempotent version setter | Re-running the version setter is safe and updates workspace pins; a second run is byte-identical. | `every release shape updates workspace versions and is idempotent`; H12 | bounded proof |
 | `2292486` / `289fa17` version pins | Workspace crates and platform packages share the release version. | `every release shape updates workspace versions and is idempotent` (platform layout); H12; `scripts/check-package.mjs` integration | bounded proof + integration |
-| `bff62f8` Windows package | The Windows platform package publishes as `getshrike-windows-x64`. | `scripts/release-manifest.mjs`, `scripts/stage-platform.mjs` | integration |
-| `7c5fd43` lockfile sync | `Cargo.lock` follows the workspace version. | release script + CI | integration |
+| `bff62f8` Windows package | The Windows platform package publishes as `getshrike-windows-x64`, and the engine resolver, platform manifests, and release manifest all use the same five package names. | `every platform package, engine resolver, and release manifest agree` (5 keys × manifest os/cpu/name, manifest npm map) | bounded proof |
+| `7c5fd43` lockfile sync | Every `shrike-*` package in `Cargo.lock` carries the workspace version; third-party entries are ignored. | `scripts/check-version-sync.mjs`; `version sync accepts exactly the lock shapes that match the workspace` (2 shapes), `version sync rejects a stale crate and ignores third-party versions` | bounded proof |
 | `2a33ada` dependency pins | The version setter updates workspace dependency pins only, in either field order, and leaves third-party pins alone. | `every release shape updates workspace versions and is idempotent` (both pin orders); H12 | bounded proof |
 | `f4c7f4f` reordered Cargo pin | A `shrike-*` workspace dependency table updates its version regardless of whether `version` or `path` comes first. | `every release shape updates workspace versions and is idempotent`; H12; counterexample log | bounded proof |
-| `657dc93` / `f040801` npm propagation | Release smoke waits for npm propagation. | `.github/workflows` release job | integration |
+| `657dc93` / `f040801` npm propagation | Release smoke waits for a published version to become visible, retries until it is, and fails closed after the last attempt or when npm cannot run. | `scripts/wait-for-npm.mjs`; `the wait succeeds on the first visible version`, `the wait retries until propagation completes`, `the wait fails closed after the last attempt and for a missing npm` | bounded proof |
 | `4453e5f` CodeQL | Alerts were cleared without changing analysis behavior. | corpus + full gates (no behavior delta) | n/a |
 | `99a3f05`, `37de47d` site CTA | Mobile CTA backdrop sizing. | visual check (no automated assertion) | n/a |
 | `e04d621` README tagline | Documentation copy. | `node scripts/check-docs.mjs` | n/a |
-| `7d43647` / `b05670e` fixture schema caches | Generated `.shrike/cache` directories are skipped by the fixture schema check. | `scripts/check-schemas.mjs` | integration |
+| `7d43647` / `b05670e` fixture schema caches | Generated `.shrike` cache directories are skipped at every depth by the fixture schema check, while a broken checked-in fixture still fails. | `generated fixture caches are skipped at every depth`, `a broken checked-in fixture still fails` (`scripts/test/check-schemas.test.mjs`) | bounded proof |
 
 ## Coverage contract
 
 Every behavior fix above has named evidence. Rows marked `property` or
 `bounded proof` carry a finite model recorded in
 [invariants.md](invariants.md); rows marked `regression` are pinned by a test
-that failed before the fix.
+that failed before the fix; rows marked `integration` cross a process or
+registry boundary.
+
+`ffdff09` is the only behavioral row that remains integration-only. Its failure
+is an external `gh pr create` rejection after a real push to a real remote; the
+e2e scenario fakes `gh` and keeps the git/gh boundary, which is the smallest
+faithful reproduction. A unit property would replace the boundary with a stub
+and stop testing the bug. The three `n/a` rows are not behavioral properties:
+a CodeQL cleanup with no analysis delta, a visual CTA breakpoint, and README
+copy.
 
 Matrix completeness is checked, not just claimed: `scripts/check-regressions.mjs`
 reads `git log HEAD --grep='^fix'` and fails when a fix commit reachable from the

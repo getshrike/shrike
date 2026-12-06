@@ -184,3 +184,32 @@ test("public API files require --include-public", (t) => {
   assert.equal(generateMutants(root, ["src/public.ts"], { publicFiles }).length, 0);
   assert(generateMutants(root, ["src/public.ts"], { publicFiles, includePublic: true }).length > 0);
 });
+
+test("inert syntax never contributes an operator or boundary mutant", () => {
+  const inert = [
+    { name: "line-comment", token: "!=", source: "// a != b\nexport const value = 1;\n" },
+    { name: "block-comment", token: "!==", source: "/* a !== b */\nexport const value = 1;\n" },
+    { name: "string-literal", token: "!=", source: 'export const note = "a != b";\n' },
+    { name: "template-literal", token: ">=", source: "export const note = `a >= b`;\n" },
+    { name: "regex-literal", token: "!=", source: "export const pattern = /a != b/g;\n" },
+    { name: "jsx-text", token: "===", source: "export const A = () => <div>a === b</div>;\n" },
+    { name: "generic-arguments", token: ">", source: "export const map: Map<string, Set<number>> = new Map();\n" },
+  ];
+  for (const item of inert) {
+    const mutants = mutantsForSource("src/inert.tsx", item.source);
+    assert.equal(
+      mutants.some((mutant) => mutant.original === item.token),
+      false,
+      `${item.name}: inert ${item.token} became a mutant`,
+    );
+    assert.equal(
+      mutants.some((mutant) => mutant.mutator === "boundary" && item.name === "generic-arguments"),
+      false,
+      `${item.name}: a generic angle bracket became a boundary mutant`,
+    );
+  }
+
+  const live = mutantsForSource("src/live.ts", "export const ok = a !== b && c >= 1;\n");
+  assert.ok(live.some((mutant) => mutant.mutator === "comparison" && mutant.original === "!=="));
+  assert.ok(live.some((mutant) => mutant.mutator === "boundary" && mutant.original === ">="));
+});

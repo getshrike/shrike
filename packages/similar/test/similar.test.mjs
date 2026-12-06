@@ -188,3 +188,26 @@ test("2,000 functions are bounded by LSH banding, not all pairs", { timeout: 30_
   assert.ok(report.candidates.length <= 20);
   assert.ok(elapsedMs < 10_000, `2,000 functions took ${Math.round(elapsedMs)}ms`);
 });
+
+test("the structural embedding ignores comments, whitespace, names, and literal text", () => {
+  const base = 'export function label(value) { return "label: " + value; }';
+  const equivalents = [
+    'export function label(value){return "label: "+value;}',
+    '/** Labels a value. */\nexport function label(value) {\n  // the prefix\n  return "label: " + value;\n}',
+    'export function label(input) { return "label: " + input; }',
+    'export function label(value) { return "different: " + value; }',
+  ];
+  for (const variant of equivalents) {
+    assert.deepEqual(embed(variant), embed(base), variant);
+  }
+
+  const structural = [
+    'export function label(value) { const text = "label: " + value; return text; }',
+    'export function label(value) { if (value) { return "label: " + value; } return value; }',
+    'export function label(value) { return "label: " + value + 1; }',
+    'export function label(value) { for (;;) { return "label: " + value; } }',
+  ];
+  for (const variant of structural) {
+    assert.notDeepEqual(embed(variant), embed(base), variant);
+  }
+});

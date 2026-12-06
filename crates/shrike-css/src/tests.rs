@@ -556,3 +556,56 @@ fn semicolon_inside_a_font_family_name_is_not_a_boundary() {
     assert_eq!(report.unused_font_faces[0].name, "Foo;Bar");
     assert!(report.unused_font_faces[0].removal_span.is_some());
 }
+
+#[test]
+fn every_statement_at_rule_ends_before_the_next_rule() {
+    let at_rules = [
+        "@value primary: red;",
+        "@import url(\"theme.css\");",
+        "@charset \"utf-8\";",
+        "@namespace svg url(http://www.w3.org/2000/svg);",
+        "@custom-media --narrow (max-width: 30em);",
+        "@layer base, components;",
+    ];
+    for at_rule in at_rules {
+        let css = format!("{at_rule}\n.unused {{ color: red; }}\n");
+        let report = report(&[CssInput::new("src/a.module.css", &css, "module", "ok")]);
+        assert_eq!(report.summary.classes, 1, "{at_rule}: one class");
+        let class = &report.unused_classes[0];
+        assert_eq!(class.name, "unused", "{at_rule}: the tail rule is parsed");
+        let span = class
+            .removal_span
+            .unwrap_or_else(|| panic!("{at_rule}: the tail rule is removable"));
+        assert_eq!(
+            &css[span.start as usize..span.end as usize],
+            ".unused { color: red; }",
+            "{at_rule}: the at-rule is not part of the removal span"
+        );
+    }
+}
+
+#[test]
+fn semicolons_inside_values_never_split_a_declaration() {
+    let declarations = [
+        "content: \"a;b\";",
+        "background: url(\"data:text/plain;a,b\");",
+        "background: url(data:text/plain;a,b);",
+        "/* ; */ color: red;",
+        "font-family: \"Foo;Bar\";",
+    ];
+    for declaration in declarations {
+        let css = format!(".unused {{ {declaration} color: blue; }}\n");
+        let report = report(&[CssInput::new("src/a.module.css", &css, "module", "ok")]);
+        assert_eq!(report.summary.classes, 1, "{declaration}: one class");
+        let class = &report.unused_classes[0];
+        assert_eq!(class.name, "unused", "{declaration}: class name");
+        let span = class
+            .removal_span
+            .unwrap_or_else(|| panic!("{declaration}: whole rule is removable"));
+        assert_eq!(
+            css[span.start as usize..span.end as usize].trim_end(),
+            css.trim_end(),
+            "{declaration}: removal span covers the whole rule"
+        );
+    }
+}
