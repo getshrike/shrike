@@ -1,0 +1,94 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  FAMILIES,
+  STATUSES,
+  auditInvariants,
+} from "../check-invariants.mjs";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+function table(rows) {
+  return [
+    "| ID | Invariant | Enforced at | Status | Evidence |",
+    "| --- | --- | --- | --- | --- |",
+    ...rows.map(
+      ([id, status = "proved", evidence = "bounded proof: `case`"]) =>
+        `| ${id} | statement | site | ${status} | ${evidence} |`,
+    ),
+  ].join("\n");
+}
+
+test("a classified catalog with contiguous families passes", () => {
+  const doc = [
+    table([
+      ["S1", "proved", "bounded proof: `oracle`"],
+      ["D1", "counterexample-backed", "regression: `case`"],
+      ["D2", "out of scope", "enforced: structural"],
+      ["R1", "proved", "corpus harness"],
+    ]),
+    "",
+    "## Known gaps",
+    "",
+    "- `D2` is structural and has no input model.",
+  ].join("\n");
+  const { rows, problems } = auditInvariants(doc);
+  assert.equal(rows.length, 4);
+  assert.deepEqual(problems, []);
+  assert.deepEqual([...STATUSES], ["proved", "counterexample-backed", "out of scope"]);
+});
+
+test("an unknown status is rejected", () => {
+  const { problems } = auditInvariants(table([["S1", "vibes", "bounded proof: `x`"]]));
+  assert.ok(problems.some((problem) => problem.includes("status must be one of")));
+});
+
+test("a proved row without a property or bounded proof is rejected", () => {
+  const { problems } = auditInvariants(
+    table([["S1", "proved", "reviewed carefully"]]),
+  );
+  assert.ok(problems.some((problem) => problem.includes("no property, bounded proof")));
+});
+
+test("an out-of-scope row must be named in Known gaps", () => {
+  const { problems } = auditInvariants(
+    [table([["S1", "out of scope", "enforced: structural"]]), "", "## Known gaps", "- nothing"].join("\n"),
+  );
+  assert.ok(problems.some((problem) => problem.includes("must be named in Known gaps")));
+});
+
+test("duplicate ids and family gaps are rejected", () => {
+  const { problems } = auditInvariants(
+    table([
+      ["S1", "proved", "bounded proof: `a`"],
+      ["S1", "proved", "bounded proof: `b`"],
+      ["S3", "proved", "bounded proof: `c`"],
+    ]),
+  );
+  assert.ok(problems.some((problem) => problem.includes("duplicate id")));
+  assert.ok(problems.some((problem) => problem.includes("must number contiguously")));
+});
+
+test("every known family is audited", () => {
+  assert.deepEqual(FAMILIES, ["S", "D", "R", "F", "Δ", "E", "P", "A", "M", "H"]);
+  const doc = FAMILIES.map((family) =>
+    `| ${family}1 | statement | site | proved | property: \`case\` |`,
+  ).join("\n");
+  const { rows, problems } = auditInvariants(doc);
+  assert.equal(rows.length, FAMILIES.length);
+  assert.deepEqual(problems, []);
+});
+
+test("the checked-in catalog classifies every row", () => {
+  const doc = readFileSync(join(root, "docs", "invariants.md"), "utf8");
+  const { rows, problems } = auditInvariants(doc);
+  assert.ok(rows.length >= 59);
+  assert.deepEqual(problems, []);
+  for (const row of rows) {
+    assert.ok(STATUSES.has(row.cells[3]), `${row.id}: ${row.cells[3]}`);
+  }
+});
