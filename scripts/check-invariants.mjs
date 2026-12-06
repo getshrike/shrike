@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 export const STATUSES = new Set(["proved", "counterexample-backed", "out of scope"]);
-export const FAMILIES = ["S", "D", "R", "F", "Δ", "E", "P", "A", "M", "H"];
+export const FAMILIES = ["S", "D", "R", "F", "Δ", "E", "P", "A", "M", "O", "H"];
 
 const PROVED = /propert(?:y|ies)|bounded proof|corpus|state sequence|metamorphic/i;
 const COUNTEREXAMPLE = /regression|counterexample/i;

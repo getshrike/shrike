@@ -42,6 +42,7 @@ cargo test -p shrike-graph --test snapshot_properties
 cargo test -p shrike-delta --test properties
 cargo test -p shrike-delta --test cascade_properties
 cargo test -p shrike-plan --test batching_properties
+cargo test -p shrike-clones -p shrike-health -p shrike-arch -p shrike-css -p shrike-security
 cargo test -p shrike-engine --lib commit_analysis
 cargo test -p shrike-syntax --test typescript_oracle
 node scripts/check-parser-oracle.mjs   # regenerate with --write after a case change
@@ -153,6 +154,21 @@ records, `E` the edge records, and `W` the witnesses.
 | --- | --- | --- | --- | --- |
 | M1 | A class-member warning credits a member read through any resolved instance binding, including a binding declared inside a function and read inside a nested callback. A binding name reused in different scopes credits every class bound under that name; the last declaration never shadows the others. An array pattern binds each element to the matching array-literal element, including nested arrays; a hole, spread, or shorter initializer leaves the element unbound. A form the collector cannot resolve (alias, parenthesized or non-null receiver, instance field, reassigned binding) abstains rather than reporting the read member. A local object never creates a graph edge, but it does remain visible to the local member analyzer. | `crates/shrike-syntax/src/parse/classes.rs::harvest_pattern`; `crates/shrike-graph/src/builder/class_members.rs::class_binding_keys`, `collect_class_refs` | proved | bounded proof: `every_receiver_form_credits_or_conservatively_abstains` (18 receiver forms, including direct/optional/computed/method reference/parameter/let/var/nested/destructured/prototype/array forms and the abstention forms), `every_reused_class_binding_name_keeps_its_own_credits` (1–4 reusing scopes × 2 declaration orders); regression: `credits_members_through_a_function_local_instance` |
 
+## Opt-in analyses
+
+These analyzers are independent of the reachability and deletion decision: they
+read source and emit evidence, and the engine projects their records into
+cleanup or diagnostics. Each states the projection it guarantees, so a change
+cannot make a report disagree with its own records.
+
+| ID | Invariant | Enforced at | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| O1 | A duplication report is a canonical projection of the groups it emits: every group meets `minLines` and `minTokens`, obeys `maxGroups` and `maxInstances`, groups are ordered by `(lines desc, instances desc, id)`, instances are distinct and ordered, and `summary.groups`, `instances`, `duplicatedLines`, and `duplicatedBasisPoints` are exact arithmetic projections of those groups. | `crates/shrike-clones/src/group.rs::detect` | proved | property: `duplication_reports_are_canonical_projections` (64 generated corpora across strict/mild/weak, near on/off, both thresholds, and both caps) |
+| O2 | Health `summary`, per-file aggregates, CRAP, and hotspot scores are exact projections of the emitted functions. Thresholds are strict (`>`), CRAP is `comp² × (1 − coverage)² + comp` in basis points with coverage clamped to 100%, and a function without coverage has no CRAP score. | `crates/shrike-health/src/metrics.rs::analyze` | proved | property: `health_reports_are_exact_projections` (48 generated programs with 96+ functions, 9 decision kinds, random coverage, churn, and thresholds) |
+| O3 | Every architecture cycle is the file projection of the non-trivial symbol SCCs, merged only when two SCCs share the identical file set. `size`, `symbols`, and `packages` are exact projections, and `path` is a closed walk of real edges inside its own cycle. | `crates/shrike-arch/src/analyze.rs::analyze` | proved | property: `every_cycle_is_an_scc_projection` (all 512 directed three-symbol graphs, checked against an independent reachability SCC oracle) |
+| O4 | With no dynamic usage, the unused-class set is exactly the defined classes minus static references. A class is deletable only in module scope or allowed global scope, never under advisory global scope or dynamic usage, and a removable class carries the exact whole-rule span. | `crates/shrike-css/src/scan.rs::analyze` | proved | property: `unused_classes_are_exactly_the_unreferenced_defined_set` (48 generated class sets across module, advisory-global, allowed-global, and dynamic modes) |
+| O5 | Every security candidate is summary-consistent and canonically ordered, `sanitized` is equivalent to `confidence == "unknown"`, sink and source are known values, spans lie inside the file, a sanitizer marks a flow sanitized instead of dropping it, and an empty report carries exactly the no-findings diagnostic. | `crates/shrike-security/src/scan.rs::analyze` | proved | property: `candidates_are_summary_consistent_and_sanitizers_are_preserved` (10 sinks × 4 sources × 5 taint forms = 200 cases) |
+
 ## Host, protocol, and receipts
 
 | ID | Invariant | Enforced at | Status | Evidence |
@@ -246,6 +262,10 @@ counterexample.
   property, bounded proof, corpus, or state sequence, or is counterexample-backed
   by a recorded regression. An `out of scope` row is still permitted, but the
   audit forces it to be named in this section with a reason.
+- **Opt-in analysis semantics.** O1–O5 prove report/record projections and
+  deletability gates, not the semantic precision of clone grouping, complexity
+  scoring, architecture zone matching, class-usage scanning, or source-to-sink
+  taint. Those remain fixture- and corpus-covered.
 - **Catalog completeness is member-level.** The audit proves every workspace
   member is named by a row or listed in Coverage exclusions, and every row is
   classified. It cannot prove that every implicit invariant inside a covered
@@ -263,7 +283,6 @@ fails.
 
 | Member | Reason |
 | --- | --- |
-| `crates/shrike-clones`, `crates/shrike-health`, `crates/shrike-arch`, `crates/shrike-css`, `crates/shrike-security` | Opt-in analyses outside the reachability and deletion decision. Their report determinism and schemas are checked by `scripts/check-determinism.mjs` and `scripts/validate-instances.mjs`, and their fixtures by the matching `fixtures/` suites; this catalog does not state a semantic invariant for their scoring. |
 | `packages/coverage`, `packages/type-aware`, `packages/similar`, `packages/mutation`, `packages/surface` | Host-side optional analyses. Their reports are schema-checked by `scripts/validate-instances.mjs` and their behavior by package tests; none feeds the engine's deletion proof. |
 | `packages/plugins`, `packages/migrate`, `packages/reporters` | Adapters and projections: plugin manifests, config import, and report formatting. They transform inputs or outputs but do not compute reachability. |
 | `packages/agent`, `packages/action`, `packages/ts-runtime` | Thin integration surfaces: agent hooks/MCP, the GitHub Action wrapper, and the project TypeScript loader. They delegate to the CLI or the analyzed project. |

@@ -77,7 +77,7 @@ test("duplicate ids and family gaps are rejected", () => {
 });
 
 test("every known family is audited", () => {
-  assert.deepEqual(FAMILIES, ["S", "D", "R", "F", "Δ", "E", "P", "A", "M", "H"]);
+  assert.deepEqual(FAMILIES, ["S", "D", "R", "F", "Δ", "E", "P", "A", "M", "O", "H"]);
   const doc = FAMILIES.map((family) =>
     `| ${family}1 | statement | site | proved | property: \`case\` |`,
   ).join("\n");
@@ -89,7 +89,7 @@ test("every known family is audited", () => {
 test("the checked-in catalog classifies every row", () => {
   const doc = readFileSync(join(root, "docs", "invariants.md"), "utf8");
   const { rows, problems } = auditInvariants(doc);
-  assert.ok(rows.length >= 59);
+  assert.ok(rows.length >= 64);
   assert.deepEqual(problems, []);
   for (const row of rows) {
     assert.ok(STATUSES.has(row.cells[3]), `${row.id}: ${row.cells[3]}`);
