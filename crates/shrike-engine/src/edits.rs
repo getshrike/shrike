@@ -849,31 +849,78 @@ fn statement_edit(source: &str, span: Span) -> (usize, usize) {
 /// Remove one item from a comma-separated list and one adjacent separator.
 fn list_item_edit(source: &str, (start, end): (usize, usize)) -> (usize, usize) {
     let bytes = source.as_bytes();
-    let mut cursor = start;
-    while cursor > 0 && is_space(bytes[cursor - 1]) {
-        cursor -= 1;
+    let before = skip_trivia_backward(bytes, start);
+    if before > 0 && bytes[before - 1] == b',' {
+        return (before - 1, end);
     }
-    if cursor > 0 && bytes[cursor - 1] == b',' {
-        return (cursor - 1, end);
-    }
-    let mut cursor = end;
-    while cursor < bytes.len() && is_space(bytes[cursor]) {
-        cursor += 1;
-    }
-    if cursor < bytes.len() && bytes[cursor] == b',' {
-        let mut edit_end = cursor + 1;
-        while edit_end < bytes.len() && matches!(bytes[edit_end], b' ' | b'\t' | b'\r') {
-            edit_end += 1;
-        }
-        if edit_end < bytes.len() && bytes[edit_end] == b'\n' {
-            edit_end += 1;
-            while edit_end < bytes.len() && matches!(bytes[edit_end], b' ' | b'\t') {
-                edit_end += 1;
-            }
-        }
-        return (start, edit_end);
+    let after = skip_trivia_forward(bytes, end);
+    if after < bytes.len() && bytes[after] == b',' {
+        return (start, skip_trivia_forward(bytes, after + 1));
     }
     (start, end)
+}
+
+/// Skip whitespace and comments before a list item so the preceding comma is
+/// found even when a comment sits between the comma and the item.
+fn skip_trivia_backward(bytes: &[u8], mut cursor: usize) -> usize {
+    loop {
+        while cursor > 0 && is_space(bytes[cursor - 1]) {
+            cursor -= 1;
+        }
+        if cursor >= 2 && bytes[cursor - 2] == b'*' && bytes[cursor - 1] == b'/' {
+            let mut open = cursor - 2;
+            while open >= 2 && !(bytes[open - 2] == b'/' && bytes[open - 1] == b'*') {
+                open -= 1;
+            }
+            if open < 2 {
+                return cursor;
+            }
+            cursor = open - 2;
+            continue;
+        }
+        let line_start = bytes[..cursor]
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |index| index + 1);
+        if let Some(offset) = bytes[line_start..cursor]
+            .windows(2)
+            .position(|window| window == b"//")
+        {
+            cursor = line_start + offset;
+            continue;
+        }
+        break;
+    }
+    cursor
+}
+
+/// Skip whitespace and comments after a list item or its comma.
+fn skip_trivia_forward(bytes: &[u8], mut cursor: usize) -> usize {
+    loop {
+        while cursor < bytes.len() && is_space(bytes[cursor]) {
+            cursor += 1;
+        }
+        if cursor + 1 < bytes.len() && bytes[cursor] == b'/' && bytes[cursor + 1] == b'*' {
+            cursor += 2;
+            while cursor + 1 < bytes.len() && !(bytes[cursor] == b'*' && bytes[cursor + 1] == b'/')
+            {
+                cursor += 1;
+            }
+            if cursor + 1 >= bytes.len() {
+                return bytes.len();
+            }
+            cursor += 2;
+            continue;
+        }
+        if cursor + 1 < bytes.len() && bytes[cursor] == b'/' && bytes[cursor + 1] == b'/' {
+            while cursor < bytes.len() && bytes[cursor] != b'\n' {
+                cursor += 1;
+            }
+            continue;
+        }
+        break;
+    }
+    cursor
 }
 
 fn apply(file: &str, source: &str, edits: &[TextEdit]) -> ShrikeResult<String> {
@@ -927,9 +974,11 @@ fn line_count(bytes: &[u8]) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs;
 
     use shrike_core::Span;
+    use shrike_syntax::ParseStatus;
     use tempfile::tempdir;
 
     use super::{
@@ -1043,6 +1092,112 @@ mod tests {
         assert_eq!(
             apply_all(temp.path(), &edits)[0].1,
             "export const live = 3;\n"
+        );
+    }
+
+    #[test]
+    fn every_single_declarator_removal_preserves_its_live_siblings() {
+        let temp = tempdir().expect("tempdir");
+        let names = ["alpha", "βeta", "café", "delta"];
+        let values = ["1", "\"two\"", "{ x: 1, y: 2 }", "make(1, 2)"];
+        let separators = [", ", ",\n  ", ", /* between */ ", ", // between\n  "];
+        let mut failures = Vec::new();
+        let mut cases = 0;
+        for qualifier in ["", "export "] {
+            for kind in ["const", "let", "var"] {
+                for count in 2..=names.len() {
+                    for removed in 0..count {
+                        for separator in separators {
+                            cases += 1;
+                            let declarators: Vec<String> = (0..count)
+                                .map(|index| format!("{} = {}", names[index], values[index]))
+                                .collect();
+                            let source = format!(
+                                "{qualifier}{kind} {};\nconst keep = 0;\n",
+                                declarators.join(separator)
+                            );
+                            fs::write(temp.path().join("a.ts"), &source).expect("write");
+                            let mut symbols: Vec<SymbolEntry> = (0..count)
+                                .map(|index| symbol("a.ts", names[index]))
+                                .collect();
+                            symbols.push(symbol("a.ts", "keep"));
+                            let snapshot = Snapshot {
+                                files: vec![file_record("a.ts", &source)],
+                                symbols,
+                                ..Snapshot::default()
+                            };
+                            let selected = format!("a.ts#{}", names[removed]);
+                            let label = format!(
+                                "{qualifier}{kind} count={count} removed={removed} separator={separator:?}"
+                            );
+                            let edits = match compute(
+                                temp.path(),
+                                &snapshot,
+                                std::slice::from_ref(&selected),
+                                &[],
+                            ) {
+                                Ok(edits) => edits,
+                                Err(error) => {
+                                    failures.push(format!("{label}: {error}"));
+                                    continue;
+                                }
+                            };
+                            let Some((_, output)) = apply_all(temp.path(), &edits)
+                                .into_iter()
+                                .find(|(file, _)| file == "a.ts")
+                            else {
+                                failures.push(format!("{label}: a.ts was not edited"));
+                                continue;
+                            };
+                            let parsed = shrike_syntax::parse_source("a.ts", &output);
+                            if parsed.parse_status != ParseStatus::Ok {
+                                failures.push(format!(
+                                    "{label}: output did not parse: {output:?}: {}",
+                                    parsed.parse_message.as_deref().unwrap_or("")
+                                ));
+                                continue;
+                            }
+                            let anchor = names[if removed == 0 { 1 } else { 0 }];
+                            let Some(declaration) =
+                                parsed.declarations.iter().find(|declaration| {
+                                    declaration.names.contains(&anchor.to_string())
+                                })
+                            else {
+                                failures.push(format!(
+                                    "{label}: surviving declaration missing: {output:?}"
+                                ));
+                                continue;
+                            };
+                            let expected: BTreeSet<String> = (0..count)
+                                .filter(|index| *index != removed)
+                                .map(|index| names[index].to_string())
+                                .collect();
+                            let actual: BTreeSet<String> =
+                                declaration.names.iter().cloned().collect();
+                            if actual != expected {
+                                failures.push(format!(
+                                    "{label}: names {actual:?} != {expected:?}: {output:?}"
+                                ));
+                                continue;
+                            }
+                            for index in (0..count).filter(|index| *index != removed) {
+                                if !output.contains(values[index]) {
+                                    failures.push(format!(
+                                        "{label}: initializer for {} disappeared: {output:?}",
+                                        names[index]
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} of {cases} cases failed:\n{}",
+            failures.len(),
+            failures.join("\n")
         );
     }
 
