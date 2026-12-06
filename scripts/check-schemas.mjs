@@ -2,10 +2,12 @@
 /** Validate every published schema and every fixture manifest as JSON. */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 
 import { isJsonSchemaOrgSchema } from "./lib/schema-url.mjs";
 
-const root = resolve(new URL("..", import.meta.url).pathname);
+const { values } = parseArgs({ options: { root: { type: "string" } } });
+const root = resolve(values.root ?? new URL("..", import.meta.url).pathname);
 const schemaDir = join(root, "schemas");
 const expected = readdirSync(schemaDir)
   .filter((name) => name.endsWith(".schema.json"))
