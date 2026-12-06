@@ -243,6 +243,218 @@ fn github_action_direct_source_entry_is_live() {
     );
 }
 
+/// Finite model of GitHub Action bundle mapping: `runs.main`/`pre`/`post` for
+/// a `node*` action resolve to the exact analyzed file, or strip one output
+/// prefix (`dist`, `build`, `out`, `bundle`, `lib`, `esm`, `cjs`), drop the
+/// extension, and try `src/`, `source/`, then the package root across every
+/// module extension. Docker and composite actions, a missing source, no
+/// `runs`, and no `using` produce no entry. YAML order and quoting do not
+/// matter.
+#[test]
+fn action_bundle_shapes_map_to_exactly_their_source_entries() {
+    struct Case {
+        directory: &'static str,
+        manifest: &'static str,
+        body: &'static str,
+        sources: &'static [&'static str],
+        expected: &'static [&'static str],
+    }
+    let cases = [
+        Case {
+            directory: "dist",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/main.cjs\n",
+            sources: &["src/main.ts"],
+            expected: &["src/main.ts"],
+        },
+        Case {
+            directory: "build",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node20\n  main: build/tool.js\n",
+            sources: &["source/tool.ts"],
+            expected: &["source/tool.ts"],
+        },
+        Case {
+            directory: "pre",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node16\n  pre: out/pre.mjs\n",
+            sources: &["src/pre.ts"],
+            expected: &["src/pre.ts"],
+        },
+        Case {
+            directory: "post",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  post: bundle/post.js\n",
+            sources: &["src/post.ts"],
+            expected: &["src/post.ts"],
+        },
+        Case {
+            directory: "lib",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: lib/lib.js\n",
+            sources: &["src/lib.ts"],
+            expected: &["src/lib.ts"],
+        },
+        Case {
+            directory: "esm",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: esm/esm.js\n",
+            sources: &["src/esm.ts"],
+            expected: &["src/esm.ts"],
+        },
+        Case {
+            directory: "cjs",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: cjs/cjs.js\n",
+            sources: &["src/cjs.ts"],
+            expected: &["src/cjs.ts"],
+        },
+        Case {
+            directory: "exact",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/direct.ts\n",
+            sources: &["dist/direct.ts"],
+            expected: &["dist/direct.ts"],
+        },
+        Case {
+            directory: "direct",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: src/main.ts\n",
+            sources: &["src/main.ts"],
+            expected: &["src/main.ts"],
+        },
+        Case {
+            directory: "dot",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: ./src/dot.ts\n",
+            sources: &["src/dot.ts"],
+            expected: &["src/dot.ts"],
+        },
+        Case {
+            directory: "fallback",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/fallback.cjs\n",
+            sources: &["fallback.ts"],
+            expected: &["fallback.ts"],
+        },
+        Case {
+            directory: "multi",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/a.cjs\n  pre: dist/b.cjs\n  post: dist/c.cjs\n",
+            sources: &["src/a.ts", "src/b.ts", "src/c.ts"],
+            expected: &["src/a.ts", "src/b.ts", "src/c.ts"],
+        },
+        Case {
+            directory: "docker",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: docker\n  image: Dockerfile\n  main: dist/docker.cjs\n",
+            sources: &["src/docker.ts"],
+            expected: &[],
+        },
+        Case {
+            directory: "composite",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: composite\n  main: dist/composite.cjs\n",
+            sources: &["src/composite.ts"],
+            expected: &[],
+        },
+        Case {
+            directory: "quoted",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: \"node24\"\n  main: \"dist/quoted.cjs\"\n",
+            sources: &["src/quoted.ts"],
+            expected: &["src/quoted.ts"],
+        },
+        Case {
+            directory: "commented",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/commented.cjs # bundle\n",
+            sources: &["src/commented.ts"],
+            expected: &["src/commented.ts"],
+        },
+        Case {
+            directory: "yaml",
+            manifest: "action.yaml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/yaml.cjs\n",
+            sources: &["src/yaml.ts"],
+            expected: &["src/yaml.ts"],
+        },
+        Case {
+            directory: "missing",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/missing.cjs\n",
+            sources: &[],
+            expected: &[],
+        },
+        Case {
+            directory: "no-runs",
+            manifest: "action.yml",
+            body: "name: t\n",
+            sources: &["src/idle.ts"],
+            expected: &[],
+        },
+        Case {
+            directory: "no-using",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  main: dist/no-using.cjs\n",
+            sources: &["src/no-using.ts"],
+            expected: &[],
+        },
+        Case {
+            directory: "extensionless",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/bin\n",
+            sources: &["src/bin.ts"],
+            expected: &["src/bin.ts"],
+        },
+        Case {
+            directory: "reordered",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  main: dist/order.cjs\n  using: node24\n",
+            sources: &["src/order.ts"],
+            expected: &["src/order.ts"],
+        },
+    ];
+    let mut files: Vec<(String, String)> = vec![(
+        "package.json".to_string(),
+        r#"{"name":"actions","private":true,"workspaces":["cases/*"]}"#.to_string(),
+    )];
+    let mut expected: Vec<String> = Vec::new();
+    for case in &cases {
+        files.push((
+            format!("cases/{}/package.json", case.directory),
+            format!(r#"{{"name":"case-{}","private":true}}"#, case.directory),
+        ));
+        files.push((
+            format!("cases/{}/{}", case.directory, case.manifest),
+            case.body.to_string(),
+        ));
+        for source in case.sources {
+            files.push((
+                format!("cases/{}/{source}", case.directory),
+                "export const value = 1;\n".to_string(),
+            ));
+        }
+        for source in case.expected {
+            expected.push(format!("cases/{}/{source}#__module__", case.directory));
+        }
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    let snapshot = snapshot(&files);
+    let mut found: Vec<String> = entry_symbols(&snapshot)
+        .into_iter()
+        .filter(|key| key.ends_with("#__module__"))
+        .map(str::to_string)
+        .collect();
+    found.sort();
+    expected.sort();
+    assert_eq!(expected.len(), 19);
+    assert_eq!(found, expected, "{:?}", entry_symbols(&snapshot));
+}
+
 #[test]
 fn client_server_leaks_follow_the_use_client_cone() {
     let next_snapshot = snapshot(&[
