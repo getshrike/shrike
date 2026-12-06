@@ -1,0 +1,14 @@
+---
+interface Props {
+  title: string;
+  count: number;
+}
+
+const { title, count } = Astro.props;
+const label = `${title} (${count})`;
+---
+
+<section>
+  <h2>{title}</h2>
+  <p>{label}</p>
+</section>
