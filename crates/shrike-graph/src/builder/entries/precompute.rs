@@ -2,6 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use oxc_ast::ast::{
+    CallExpression, ExportAllDeclaration, ExportNamedDeclaration, Expression, ImportDeclaration,
+    ImportExpression, StringLiteral, TSExternalModuleReference, TSInterfaceDeclaration,
+    TSModuleDeclarationName, TSType, TemplateLiteral,
+};
+use oxc_ast_visit::{Visit, walk};
+
 use super::Builder;
 use super::context::EntryContext;
 use super::frameworks::*;
@@ -795,7 +802,7 @@ fn script_modules(builder: &Builder<'_>, workflow_scripts: &BTreeSet<String>) ->
         let Some(source) = builder.resolver.source_text(&path) else {
             continue;
         };
-        for reference in static_script_paths(&source) {
+        for reference in static_script_paths(&path, &source) {
             if let Some(target) = resolve_script_reference(builder, &path, &reference)
                 && modules.insert(target.clone())
             {
@@ -806,10 +813,95 @@ fn script_modules(builder: &Builder<'_>, workflow_scripts: &BTreeSet<String>) ->
     modules
 }
 
-/// Static string literals that look like a script path. Comments and template
-/// interpolation are skipped; this is intentionally lexer-light so a new
-/// quoting style does not hide a reference.
-fn static_script_paths(source: &str) -> Vec<String> {
+/// Static script paths in a child-process-importing module.
+///
+/// A module specifier is a load, not a child-process argument, so imports,
+/// re-exports, dynamic imports, `require()` sources, and type positions are
+/// excluded. Every other runtime string literal is followed, including a
+/// literal held in a variable table that a later `spawn` call reads; that
+/// conservatism keeps script entry detection complete when the call shape is
+/// not statically resolvable. If the module cannot be parsed, fall back to the
+/// lexer-light scan so an unusual syntax cannot hide an entry.
+fn static_script_paths(path: &str, source: &str) -> Vec<String> {
+    let parsed = shrike_syntax::with_semantic(path, source, |program, _| {
+        let mut collector = ScriptLiteralCollector::default();
+        collector.visit_program(program);
+        collector.values
+    });
+    let mut references = match parsed {
+        Some(values) => values
+            .into_iter()
+            .filter(|value| is_script_path(value))
+            .collect(),
+        None => lexer_script_paths(source),
+    };
+    references.sort();
+    references.dedup();
+    references
+}
+
+#[derive(Default)]
+struct ScriptLiteralCollector {
+    values: Vec<String>,
+}
+
+impl<'a> Visit<'a> for ScriptLiteralCollector {
+    fn visit_string_literal(&mut self, literal: &StringLiteral<'a>) {
+        self.values.push(literal.value.to_string());
+    }
+
+    fn visit_template_literal(&mut self, template: &TemplateLiteral<'a>) {
+        if template.expressions.is_empty() {
+            if let Some(quasi) = template.quasis.first() {
+                self.values.push(
+                    quasi
+                        .value
+                        .cooked
+                        .as_ref()
+                        .map_or_else(|| quasi.value.raw.to_string(), ToString::to_string),
+                );
+            }
+            return;
+        }
+        // A dynamic template is not a path, but literals in its expressions
+        // are still runtime values that a call may consume.
+        for expression in &template.expressions {
+            self.visit_expression(expression);
+        }
+    }
+
+    fn visit_import_declaration(&mut self, _declaration: &ImportDeclaration<'a>) {}
+
+    fn visit_export_named_declaration(&mut self, declaration: &ExportNamedDeclaration<'a>) {
+        if let Some(inner) = &declaration.declaration {
+            self.visit_declaration(inner);
+        }
+    }
+
+    fn visit_export_all_declaration(&mut self, _declaration: &ExportAllDeclaration<'a>) {}
+
+    fn visit_import_expression(&mut self, _expression: &ImportExpression<'a>) {}
+
+    fn visit_ts_type(&mut self, _ty: &TSType<'a>) {}
+
+    fn visit_ts_interface_declaration(&mut self, _declaration: &TSInterfaceDeclaration<'a>) {}
+
+    fn visit_ts_external_module_reference(&mut self, _reference: &TSExternalModuleReference<'a>) {}
+
+    fn visit_ts_module_declaration_name(&mut self, _name: &TSModuleDeclarationName<'a>) {}
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if matches!(&call.callee, Expression::Identifier(identifier) if identifier.name == "require")
+        {
+            return;
+        }
+        walk::walk_call_expression(self, call);
+    }
+}
+
+/// Lexer-light fallback: static string literals that look like a script path.
+/// Comments and template interpolation are skipped.
+fn lexer_script_paths(source: &str) -> Vec<String> {
     let mut references = Vec::new();
     let mut chars = source.chars().peekable();
     while let Some(character) = chars.next() {
