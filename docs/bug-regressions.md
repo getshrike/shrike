@@ -59,7 +59,7 @@ just one fixture.
 | `bb976ed` surface script close | A component `<script>` closes correctly when trailing content follows the end tag. | `packages/surface/test/script.test.mjs` | regression |
 | `69f42bf`, `d06a3d2` / `d059d7a`, `00b7f95` AST analyzers | Security, flags, CSS, mutation, similar, and surface analyzers parse syntax instead of matching text. | `crates/shrike-{security,flags,css}/src/tests.rs`, `packages/{mutation,similar,surface}/test` | regression |
 | `b298ca6` dependency bucketing | Dependency ownership is bucketed linearly and uses real package names, including scoped and `.bin` links. | `packages/cli/test/dependencies.test.mjs` (scoped package, `.bin`, mixed case, URLs); `dependencies.properties.test.mjs` (96 generated workspaces, order invariance) | property |
-| `8a774a5` verifier fail-closed | An unverified check cannot produce a `verified` outcome; worktree dependencies are linked for checks. | `packages/verifier/test/classify.test.mjs`, `test-impact.test.mjs`, `packages/cli/test/git.test.mjs` | regression |
+| `8a774a5` verifier fail-closed | An unverified check cannot produce a `verified` outcome; worktree dependencies are linked for checks. | `the outcome lattice never verifies an unproven check` (full input domain, 9 classifications, every pair); H11; `test-impact.test.mjs`, `packages/cli/test/git.test.mjs` | bounded proof |
 
 ## Host, CLI, and protocol
 
