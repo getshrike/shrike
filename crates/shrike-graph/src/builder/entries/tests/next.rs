@@ -1282,6 +1282,12 @@ fn pages_router_data_and_runtime_conflicts_are_build_errors() {
             "pages/renamed.tsx",
             "const load = async () => ({ props: {} });\nexport { load as getStaticProps };\nexport async function getServerSideProps() { return { props: {} }; }\n",
         ),
+        // A declaration named getStaticProps that is only exported under a
+        // different name is not a data-fetching export.
+        (
+            "pages/local-alias.tsx",
+            "function getStaticProps() { return { props: {} }; }\nexport { getStaticProps as loader };\nexport async function getServerSideProps() { return { props: {} }; }\n",
+        ),
         (
             "pages/reexport.tsx",
             "export { getStaticProps } from './data';\nexport async function getServerSideProps() { return { props: {} }; }\n",

@@ -103,6 +103,12 @@ records, `E` the edge records, and `W` the witnesses.
 | P3 | A file is counted once toward the file budget, and one barrel does not merge unrelated targets into one batch. | `build.rs` file accounting | regression: `repeated_files_do_not_consume_the_file_budget`, `one_barrel_does_not_merge_every_target_into_one_batch` |
 | P4 | No entry, public-API, generated, or unknown-scoped symbol reaches a deletion plan. | candidate filter (R5) + plan consumes candidates only | enforced by R5; covered by corpus |
 
+## Analysis diagnostics
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| A1 | A local `export { name }` clause makes its declaration exported, but the clause itself is the export record. A declaration binds its own name in the export map, and counts as a Next.js data-function export, only when the declaration carries the `export` keyword or the clause exports that exact name; otherwise every plain function exported through a clause at the bottom of a file would be diagnosed as a duplicate export, and a declaration renamed by its clause could trigger a Pages Router conflict. | `crates/shrike-graph/src/builder/files.rs` declaration loop and `pages_router_export_span` use `directly_exported`; `crates/shrike-syntax/src/parse/refs.rs::mark_local_exports` still sets `exported` for liveness | regression: `reports_only_a_real_duplicate_not_a_local_export_clause`, `pages_router_data_and_runtime_conflicts_are_build_errors`; requo scan drops 201 false `duplicate_export` warnings |
+
 ## Member diagnostics
 
 | ID | Invariant | Enforced at | Evidence |
@@ -139,6 +145,7 @@ recorded. This log keeps the cases that falsified a statement.
 | Oxc import-clause comment | Parser fidelity assumed every valid TypeScript module parses. TypeScript 5.9 accepts `import impl, // note\n { dead } from "./impl";`, but Oxc 0.90 reports `Unexpected token`. | Fail-closed: the module is unparsed and its symbols are protected from deletion. Recorded as a parser-fidelity gap; the fix belongs upstream or in a span-preserving preprocessing step. |
 | Adjacent import bindings | E1 assumed removing any selected named bindings yields a parseable import. Selecting two adjacent bindings produced overlapping edits (`a.ts: overlapping edits`); after coalescing, a run that started at the first binding left an orphaned separator (`{ , live }`). | Product fix: coalesce touching pure removals and, when the run starts at the first item, consume the trailing separator (`plan_file`). The 1,800-case property now passes for all subsets. |
 | LSP message reader | M1 claimed every resolved instance binding credits a member read, but `packages/lsp/src/rpc.ts#MessageReader.push` was reported unused. `const reader` was declared inside `startLspServer` and read inside an `input.on("data", ...)` callback; the collector dropped every member access whose object was not module-scope, so the local binding never reached the analyzer. | Product fix: the raw `members` list now keeps local-object reads, while `module_members` stays module-scope only. The self-scan false positive disappears and `ANALYSIS_VERSION` moves to 111. |
+| Local export clause | A1 assumed a declaration is bound in the export map only once, but `mark_local_exports` sets `exported` for `function Accordion() {}; export { Accordion }`, so the declaration loop inserted `Accordion` and the clause inserted it again. Requo's shadcn-style components produced 201 `duplicate_export` warnings for a legal pattern. The same flag made `function getStaticProps() {}; export { getStaticProps as loader }` look like a Next.js data export. | Product fix: the declaration loop and `pages_router_export_span` key off `directly_exported`; a local clause remains the export record. `ANALYSIS_VERSION` moves to 112. |
 
 ## Known gaps
 
