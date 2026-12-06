@@ -25,6 +25,17 @@ const EXTENSIONS: &[&str] = &[
     ".json",
 ];
 
+/// Source-shaped extensions. An existing build artifact with one of these
+/// extensions is excluded source, not an unresolved import. Styles, images,
+/// and JSON stay asset imports so the graph can report them as such.
+const SOURCE_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+
+fn is_source_module(path: &str) -> bool {
+    SOURCE_EXTENSIONS
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
 /// TypeScript ESM style: `./x.js` may refer to `./x.ts`. Real `.js` modules
 /// still win over declaration-only `.d.ts` files.
 const EXTENSION_ALIAS: &[(&str, &[&str])] = &[
@@ -567,6 +578,11 @@ impl Resolver {
         {
             return resolved;
         }
+        // An import into generated output names a real file that analysis
+        // intentionally excludes. It is not an unresolved import.
+        if self.excluded_target(&candidate).is_some() {
+            return self.excluded(importer, specifier);
+        }
         self.unresolved(importer, specifier, "relative path not found")
     }
 
@@ -578,6 +594,9 @@ impl Resolver {
             self.resolve_lexical(importer, specifier, &candidate, "relative", false)
         {
             return resolved;
+        }
+        if self.excluded_target(&candidate).is_some() {
+            return self.excluded(importer, specifier);
         }
         self.unresolved(importer, specifier, "relative path not found")
     }
@@ -889,20 +908,27 @@ impl Resolver {
     }
 
     fn probe(&self, candidate: &str) -> Option<String> {
+        self.probe_with(candidate, |path| self.files.contains(path))
+    }
+
+    /// Probe a candidate path with an acceptance predicate. `probe` accepts
+    /// analyzed files; `excluded_target` accepts files that exist in the
+    /// repository view but were pruned from analysis.
+    fn probe_with(&self, candidate: &str, accept: impl Fn(&str) -> bool) -> Option<String> {
         let candidate = normalize_relative(candidate);
         let candidate = candidate.trim_end_matches('/');
-        if self.files.contains(candidate) {
+        if accept(candidate) {
             return Some(candidate.to_string());
         }
         for extension in ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json"] {
             let path = format!("{candidate}.{extension}");
-            if self.files.contains(&path) {
+            if accept(&path) {
                 return Some(path);
             }
         }
         for declaration in ["d.ts", "d.mts", "d.cts"] {
             let path = format!("{candidate}.{declaration}");
-            if self.files.contains(&path) {
+            if accept(&path) {
                 return Some(path);
             }
         }
@@ -910,7 +936,7 @@ impl Resolver {
         if let Some(stem) = candidate.strip_suffix(".js") {
             for extension in ["ts", "tsx", "d.ts"] {
                 let path = format!("{stem}.{extension}");
-                if self.files.contains(&path) {
+                if accept(&path) {
                     return Some(path);
                 }
             }
@@ -918,24 +944,43 @@ impl Resolver {
         if let Some(stem) = candidate.strip_suffix(".mjs") {
             for extension in ["mts", "ts"] {
                 let path = format!("{stem}.{extension}");
-                if self.files.contains(&path) {
+                if accept(&path) {
                     return Some(path);
                 }
             }
         }
         for extension in ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json"] {
             let path = format!("{candidate}/index.{extension}");
-            if self.files.contains(&path) {
+            if accept(&path) {
                 return Some(path);
             }
         }
         for declaration in ["d.ts", "d.mts", "d.cts"] {
             let path = format!("{candidate}/index.{declaration}");
-            if self.files.contains(&path) {
+            if accept(&path) {
                 return Some(path);
             }
         }
         None
+    }
+
+    /// An existing file that was excluded from the analysis set. Relative
+    /// imports into generated output name real files; they are not unresolved.
+    fn excluded_target(&self, candidate: &str) -> Option<String> {
+        self.probe_with(candidate, |path| {
+            is_source_module(path) && self.has_file(path)
+        })
+    }
+
+    fn excluded(&self, importer: &str, specifier: &str) -> ResolvedSpecifier {
+        ResolvedSpecifier {
+            importer: importer.to_string(),
+            specifier: specifier.to_string(),
+            target: None,
+            alternatives: Vec::new(),
+            external: true,
+            reason: "excluded-file".to_string(),
+        }
     }
 
     /// Expand a bundler glob pattern (`import.meta.glob`, `require.context`)

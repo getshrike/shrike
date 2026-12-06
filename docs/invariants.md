@@ -77,6 +77,12 @@ records, `E` the edge records, and `W` the witnesses.
 | R13 | A Node `action.yml` `runs.main`/`pre`/`post` module is an entry, with conventional `dist`/`build` output mapped back to `src`/`source`; unused helpers in that entry's imports remain candidates. | `builder/entries/precompute.rs::action_modules` | regression: `github_action_bundle_maps_to_its_source_entry`, corpus `github-action-node` |
 | R14 | A script module is an entry when a package script/`bin`, a GitHub Actions workflow `run:` step, or an executed script's child-process path names it; the reference is followed transitively only through script entries. An unreferenced script and its called helpers stay candidates. | `builder/entries/precompute.rs::workflow_script_modules`, `script_modules` | regression: `workflow_runs_and_child_process_calls_are_script_entries`; corpus `ci-and-child-process` |
 
+## Resolution
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| R15 | A source-shaped relative or root-relative import whose target exists in the repository view but is excluded from analysis is external: it produces no unresolved diagnostic and no edge. A target that does not exist remains unresolved, and a stylesheet, image, or JSON target remains an asset import. | `shrike-resolve/src/resolver.rs::resolve_relative`, `resolve_root_relative`, `probe_with`, `excluded_target` | regression: `an_existing_generated_target_is_external_not_unresolved` |
+
 ## Discovery
 
 | ID | Invariant | Enforced at | Evidence |
@@ -153,6 +159,7 @@ recorded. This log keeps the cases that falsified a statement.
 | LSP message reader | M1 claimed every resolved instance binding credits a member read, but `packages/lsp/src/rpc.ts#MessageReader.push` was reported unused. `const reader` was declared inside `startLspServer` and read inside an `input.on("data", ...)` callback; the collector dropped every member access whose object was not module-scope, so the local binding never reached the analyzer. | Product fix: the raw `members` list now keeps local-object reads, while `module_members` stays module-scope only. The self-scan false positive disappears and `ANALYSIS_VERSION` moves to 111. |
 | Local export clause | A1 assumed a declaration is bound in the export map only once, but `mark_local_exports` sets `exported` for `function Accordion() {}; export { Accordion }`, so the declaration loop inserted `Accordion` and the clause inserted it again. Requo's shadcn-style components produced 201 `duplicate_export` warnings for a legal pattern. The same flag made `function getStaticProps() {}; export { getStaticProps as loader }` look like a Next.js data export. | Product fix: the declaration loop and `pages_router_export_span` key off `directly_exported`; a local clause remains the export record. `ANALYSIS_VERSION` moves to 112. |
 | Coverage package | F1 assumed a directory named `coverage` is always a report, but `@shrike/coverage` is a workspace package. Its two source files were absent from Shrike's own scan and `scripts/check-cleanup-fixtures.mjs` imported a file the analysis could not see, producing a false `unresolved_dynamic_import`. | Product fix: output pruning asks whether a `coverage` directory contains a package manifest; manifests and generated reports still stay out. `ANALYSIS_VERSION` moves to 113. |
+| Generated import | R15 assumed every relative import without an analyzed target is unresolved, but `packages/cli/bin/shrike.mjs` imports `../dist/main.js`: the file exists and is excluded as build output. | Product fix: a relative target that exists but is not analyzed is external, so the false `unresolved_dynamic_import` disappears. `ANALYSIS_VERSION` moves to 114. |
 
 ## Known gaps
 

@@ -792,3 +792,41 @@ fn resolves_tsconfig_paths_from_a_coverage_package_in_worktree_and_tree() {
         );
     }
 }
+
+#[test]
+fn an_existing_generated_target_is_external_not_unresolved() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("packages/cli/bin")).unwrap();
+    fs::create_dir_all(root.join("packages/cli/dist")).unwrap();
+    fs::write(
+        root.join("packages/cli/bin/shrike.mjs"),
+        "await import(\"../dist/main.js\");\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/cli/dist/main.js"),
+        "export const main = 1;\n",
+    )
+    .unwrap();
+    fs::write(root.join("packages/cli/dist/theme.css"), "body {}\n").unwrap();
+
+    let files = vec!["packages/cli/bin/shrike.mjs".to_string()];
+    let config = EngineConfig::default();
+    let tree = std::sync::Arc::new(source_tree(root));
+    for resolver in [
+        Resolver::new(root, &files, &config),
+        Resolver::new_in_tree(root, &files, &config, tree),
+    ] {
+        let resolved = resolver.resolve("packages/cli/bin/shrike.mjs", "../dist/main.js");
+        assert!(resolved.external, "{resolved:?}");
+        assert!(resolved.target.is_none(), "{resolved:?}");
+        assert_eq!(resolved.reason, "excluded-file");
+
+        // A stylesheet in excluded output stays an asset import: the graph
+        // reports it as not analyzed instead of silently making it external.
+        let asset = resolver.resolve("packages/cli/bin/shrike.mjs", "../dist/theme.css");
+        assert!(!asset.external, "{asset:?}");
+        assert!(asset.target.is_none(), "{asset:?}");
+    }
+}
