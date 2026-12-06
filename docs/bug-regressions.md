@@ -47,7 +47,7 @@ just one fixture.
 | `1757dc8` inline type specifiers | `import { type X }` erases like `import type { X }`: no actionable warning, evidence retained. Mixed, empty, and side-effect imports still warn. | `every_static_import_binding_shape_erases_only_its_type_bindings` (12 shapes); R17; counterexample log | bounded proof |
 | `10ad274` workspace build export | A workspace package export pointing at an existing excluded build file is external, not "entry not found". | `a_workspace_package_target_in_generated_output_is_external`; `workspace_export_targets_resolve_to_source_or_external` | bounded proof |
 | `49c7d3b` adjacent import bindings | Selecting adjacent named bindings coalesces their shared separator, so the remaining import still parses. | `every_import_binding_subset_removal_keeps_the_remaining_import_valid` (1,800 combinations) | bounded proof |
-| `21b1622` / `cdc9abd` / `1e4f22c` coverage package | A directory named `coverage` that contains a package manifest is a workspace package at any depth, including the repository root: its files are analyzed, counted as dependency evidence, and watched; a generated coverage report is still ignored. | `every_output_directory_name_is_pruned_except_a_coverage_package` (10 names × 2 manifest states × root/nested × worktree/tree); `dependency evidence prunes every output directory except a coverage package`; `watch applies the output-directory rule at every depth`; F1 | bounded proof |
+| `21b1622` / `cdc9abd` / `1e4f22c` / `425aeae` / `b2ccb16` coverage package and watcher | A directory named `coverage` that contains a package manifest is a workspace package at any depth, including the repository root: its files are analyzed, counted as dependency evidence, and watched; a generated coverage report is still ignored. The watcher uses the same output-directory list as discovery, including `out/` and `.vercel/`, plus the host-only Rust `target/`. | `every_output_directory_name_is_pruned_except_a_coverage_package` (10 names × 2 manifest states × root/nested × worktree/tree); `dependency evidence prunes every output directory except a coverage package`; `watch applies the output-directory rule at every depth` (10 names × 2 manifest states, plus a nested report and host-only `target`); F1 | bounded proof |
 | `b5e2a4b` root resolution and dynamic imports | Root package imports and function-body dynamic imports resolve without widening the whole repo. | Corpus `dynamic-import-*` (18 cases), `then-dynamic-import`, `const-namespace-dynamic-import`; resolver tests | property |
 | `1279b9d` next dependency gate | Next.js conventions apply only when `next` is a dependency. | `moving_a_next_route_between_packages_moves_its_entry`; corpus non-Next cases; fixture manifests declare no `next` | property |
 | `68381dd` cache config scope | `"use cache"` conventions are scoped to pages and layouts, not every file. | Corpus `use-cache` (20 cases) | property |
@@ -57,7 +57,7 @@ just one fixture.
 | `beb9c36` route conventions per package | Route conventions are scoped to each package root in a monorepo. | `moving_a_next_route_between_packages_moves_its_entry`; corpus `monorepo-client-boundary` (20 cases) | property |
 | `ce4e076` / `edbbaf0` plan grouping | A dead declaration and its barrel specifier share one batch. | `a_dead_declaration_and_its_barrel_specifier_share_a_batch`; `every_subset_keeps_declarations_with_their_barrel_specifiers` (256 subsets) | bounded proof |
 | `3b3f762` cascaded deletion | Removing a caller cascades through the whole dependency chain, and the batch verifies. | `every_chain_length_cascades_the_whole_chain` (lengths 1–12); `scripts/e2e-prune.mjs` cascade scenario | property + integration |
-| `bb976ed` surface script close | A component `<script>` closes correctly when trailing content follows the end tag. | `packages/surface/test/script.test.mjs` | regression |
+| `bb976ed` / `ad0456e` surface script close | A component `<script>` closes correctly when trailing content follows the end tag, with whitespace or attributes between the tag name and `>`. A longer tag name such as `<script-x>` is a different tag and never opens or closes the script. | `every accepted script tag boundary extracts only the script body` (6 openings × 7 closings); `a partial tag name never opens or closes a component script` (6 partial names); `packages/surface/test/script.test.mjs` | bounded proof |
 | `69f42bf`, `d06a3d2` / `d059d7a`, `00b7f95` AST analyzers | Security, flags, CSS, mutation, similar, and surface analyzers parse syntax instead of matching text. | `crates/shrike-{security,flags,css}/src/tests.rs`, `packages/{mutation,similar,surface}/test` | regression |
 | `b298ca6` dependency bucketing | Dependency ownership is bucketed linearly and uses real package names, including scoped and `.bin` links. | `packages/cli/test/dependencies.test.mjs` (scoped package, `.bin`, mixed case, URLs); `dependencies.properties.test.mjs` (96 generated workspaces, order invariance) | property |
 | `8a774a5` verifier fail-closed | An unverified check cannot produce a `verified` outcome; worktree dependencies are linked for checks. | `the outcome lattice never verifies an unproven check` (full input domain, 9 classifications, every pair); H11; `test-impact.test.mjs`, `packages/cli/test/git.test.mjs` | bounded proof |
@@ -101,7 +101,11 @@ Every behavior fix above has named evidence. Rows marked `property` or
 [invariants.md](invariants.md); rows marked `regression` are pinned by a test
 that failed before the fix.
 
-Matrix completeness is auditable: every `fix:` subject in
-`git log --all --grep='^fix'` has its commit hash on this page, with
-cherry-picked duplicates listed beside the fix they repeat. The 2026-12-07
-audit found 75 fix commits and 0 unaccounted hashes.
+Matrix completeness is checked, not just claimed: `scripts/check-regressions.mjs`
+reads `git log HEAD --grep='^fix'` and fails when a fix commit reachable from the
+checked-out branch is absent from this page (cherry-picked duplicates are listed
+beside the fix they repeat). Scanning the branch rather than every ref keeps the
+gate deterministic: an unrelated branch's fix is checked when that branch runs
+or merges, not by this one. It runs as part of `node scripts/check.mjs` and skips
+a shallow clone, where the full history is not present. The 2026-12-07 audit
+across all local and remote refs found 82 fix commits and 0 unaccounted hashes.
