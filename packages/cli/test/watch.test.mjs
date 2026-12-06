@@ -97,3 +97,53 @@ test("watch reports a coverage package but not a coverage report", (t) => {
   assert.equal(ignoredWatchPath(root, join("packages", "web", "coverage", "report.js")), true);
   assert.equal(ignoredWatchPath(root, join("node_modules", "left-pad", "index.js")), true);
 });
+
+test("watch applies the output-directory rule at every depth", (t) => {
+  const root = workspace(t);
+  // Mirrors `OUTPUT_DIRECTORIES` in crates/shrike-core/src/output.rs. A new
+  // output name must be added here and in watch.ts together.
+  const names = [
+    "node_modules",
+    ".git",
+    ".next",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    ".turbo",
+    ".vercel",
+    ".shrike",
+  ];
+  for (const [index, name] of names.entries()) {
+    for (const withManifest of [false, true]) {
+      const directory = join("packages", `case-${index}-${withManifest}`, name);
+      mkdirSync(join(root, directory, "src"), { recursive: true });
+      writeFileSync(join(root, directory, "src", "index.ts"), "export const value = 1;\n");
+      if (withManifest) {
+        writeFileSync(join(root, directory, "package.json"), "{}\n");
+      }
+      const expected = name === "coverage" && withManifest ? false : true;
+      assert.equal(
+        ignoredWatchPath(root, join(directory, "src", "index.ts")),
+        expected,
+        `${name} manifest=${withManifest}`,
+      );
+    }
+  }
+
+  // The report inside a coverage package is still a report; the package's own
+  // sources are not.
+  mkdirSync(join(root, "packages", "coverage", "coverage"), { recursive: true });
+  writeFileSync(join(root, "packages", "coverage", "package.json"), "{}\n");
+  assert.equal(ignoredWatchPath(root, join("packages", "coverage", "src", "index.ts")), false);
+  assert.equal(
+    ignoredWatchPath(root, join("packages", "coverage", "coverage", "report.js")),
+    true,
+  );
+
+  // `target` is host-only output: discovery may scan it, but Cargo should not
+  // wake the watcher.
+  mkdirSync(join(root, "target", "debug"), { recursive: true });
+  writeFileSync(join(root, "target", "debug", "build.ts"), "export const built = 1;\n");
+  assert.equal(ignoredWatchPath(root, join("target", "debug", "build.ts")), true);
+});
