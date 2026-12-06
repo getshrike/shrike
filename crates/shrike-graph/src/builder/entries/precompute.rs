@@ -91,6 +91,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
     let mut expo_config_modules: BTreeSet<String> = BTreeSet::new();
     let mut nuxt_config_packages: BTreeSet<String> = BTreeSet::new();
     let mut router_packages: BTreeMap<String, String> = BTreeMap::new();
+    let github_action_modules = action_modules(builder);
     // Expo Router reads its route root from the `expo-router` config
     // plugin in the app config. The same file may name local config
     // plugins by path. These files are usually JSON and are not parsed as
@@ -598,5 +599,132 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         cypress_support,
         expo_roots,
         router_packages,
+        github_action_modules,
     }
+}
+
+/// Source modules executed by a GitHub Actions `action.yml`.
+///
+/// The metadata usually names a bundled file (`dist/main.cjs`) that is not
+/// part of the analysis set. Map the build directory back to the conventional
+/// source locations so the action's real entry and imports stay live instead
+/// of looking like an unused package.
+fn action_modules(builder: &Builder<'_>) -> BTreeSet<String> {
+    let mut directories: BTreeSet<&str> = builder
+        .resolver
+        .packages()
+        .iter()
+        .map(|package| package.directory.as_str())
+        .collect();
+    directories.insert("");
+    let mut modules = BTreeSet::new();
+    for directory in directories {
+        for name in ["action.yml", "action.yaml"] {
+            let manifest = if directory.is_empty() {
+                name.to_string()
+            } else {
+                format!("{directory}/{name}")
+            };
+            let Some(source) = builder.resolver.source_text(&manifest) else {
+                continue;
+            };
+            for entry in action_node_entries(&source) {
+                if let Some(module) = action_source_module(builder, directory, &entry) {
+                    modules.insert(module);
+                }
+            }
+        }
+    }
+    modules
+}
+
+/// `runs.main`, `runs.pre`, and `runs.post` for a JavaScript action.
+fn action_node_entries(source: &str) -> Vec<String> {
+    let mut in_runs = false;
+    let mut using = None;
+    let mut entries = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed == "runs:" {
+            in_runs = true;
+            continue;
+        }
+        if !in_runs {
+            continue;
+        }
+        if line
+            .as_bytes()
+            .first()
+            .is_some_and(|byte| !byte.is_ascii_whitespace())
+        {
+            break;
+        }
+        let Some((key, value)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let value = yaml_scalar(value);
+        if value.is_empty() {
+            continue;
+        }
+        match key.trim() {
+            "using" => using = Some(value),
+            "main" | "pre" | "post" => entries.push(value.to_string()),
+            _ => {}
+        }
+    }
+    if using.is_some_and(|value| value.starts_with("node")) {
+        entries
+    } else {
+        Vec::new()
+    }
+}
+
+fn yaml_scalar(value: &str) -> &str {
+    let value = value.trim();
+    if let Some(rest) = value.strip_prefix('"') {
+        return rest.split('"').next().unwrap_or(rest);
+    }
+    if let Some(rest) = value.strip_prefix('\'') {
+        return rest.split('\'').next().unwrap_or(rest);
+    }
+    value.split(" #").next().unwrap_or(value).trim()
+}
+
+fn action_source_module(builder: &Builder<'_>, directory: &str, entry: &str) -> Option<String> {
+    let relative = entry.trim_start_matches("./");
+    let path = if directory.is_empty() {
+        shrike_core::normalize_relative(relative)
+    } else {
+        shrike_core::normalize_relative(&format!("{directory}/{relative}"))
+    };
+    if builder.summary_index.contains_key(&path) {
+        return Some(path);
+    }
+    let local = path.strip_prefix(directory)?.trim_start_matches('/');
+    let mut stem = local;
+    for prefix in ["dist/", "build/", "out/", "bundle/", "lib/", "esm/", "cjs/"] {
+        if let Some(rest) = stem.strip_prefix(prefix) {
+            stem = rest;
+            break;
+        }
+    }
+    let stem = stem.rsplit_once('.').map_or(stem, |(stem, _)| stem);
+    for source_dir in ["src/", "source/", ""] {
+        for extension in [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"] {
+            let candidate = if directory.is_empty() {
+                shrike_core::normalize_relative(&format!("{source_dir}{stem}{extension}"))
+            } else {
+                shrike_core::normalize_relative(&format!(
+                    "{directory}/{source_dir}{stem}{extension}"
+                ))
+            };
+            if builder.summary_index.contains_key(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }

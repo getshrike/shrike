@@ -389,6 +389,7 @@ fixtures and in [architecture.md](architecture.md#where-to-make-a-change).
 | Routers | React Router, Remix, TanStack Router, Expo Router, Nuxt, SvelteKit |
 | Tooling | Storybook, Ladle, React Cosmos, Cypress, Docusaurus, Gatsby, Metro platform variants |
 | Packages | `package.json` `exports`/`main`/`bin`, workspace packages, public API surfaces |
+| GitHub Actions | `action.yml`/`action.yaml` Node `runs.main`/`pre`/`post`, with conventional `dist`/`build` output mapped back to `src`/`source` |
 | Config and tests | statically named config/test entry modules; framework-generated types stay live |
 
 Framework entries are gated on the owning package declaring the dependency, so

@@ -61,6 +61,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
     let cypress_support = &ctx.cypress_support;
     let expo_roots = &ctx.expo_roots;
     let router_packages = &ctx.router_packages;
+    let github_action_modules = &ctx.github_action_modules;
 
     for summary in summaries.iter() {
         let path = summary.path.as_str();
@@ -80,6 +81,18 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             .map_or("app", String::as_str);
         let expo_root = expo_roots.get(&package_directory).cloned();
         let module = module_symbol_key(path);
+        // `action.yml` runs this module directly. It is an entry even when the
+        // checked-out metadata points at a build bundle that is not analyzed.
+        if github_action_modules.contains(path) {
+            add(
+                builder,
+                module.clone(),
+                "github-action",
+                "action-entry",
+                None,
+                "both",
+            );
+        }
         if summary.parse_status != ParseStatus::Ok {
             if let Some((framework, kind)) = framework_module(path) {
                 add(builder, module, framework, kind, route_of(path), "both");
