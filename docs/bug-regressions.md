@@ -30,15 +30,21 @@ just one fixture.
 | `edfafaf` destructured component bindings | Every name in a component script destructuring pattern stays live with the imported component, not just the first. | `every_component_script_destructuring_shape_keeps_its_bindings_live` (8 shapes); `component_script_declarations_stay_live_with_the_imported_component`; corpus Astro cases | property |
 | `4e9d805` script target `.` | A package script pointed at the current directory does not mark every file in the package as a script entry. | `a_script_pointed_at_the_current_directory_is_not_a_glob`, `a_lint_target_directory_is_not_a_script_entry` | regression |
 | `5a077f4` docsite directories and static HTML | Documentation roots are scanned; standalone HTML is not treated as a module. | Corpus `docusaurus-docs`; corpus trailing-newline property | property |
-| `be8532c` imported uses and enum reads | A named/default import is credited by the declaration that references it; a qualified enum member read credits the enum. | `removing_the_only_reference...`, `enum_member_reads_keep_the_enum_live`, corpus enum/import cases | property |
-| `e5ebc89` Astro and Nuxt route components | Parsed `.astro`/`.vue` route components and their imported helpers stay live. | Corpus `astro-*`, `nuxt-*` | property |
+| `be8532c` / `f6adf1f` imported uses and enum reads | A named/default import is credited by the declaration that references it; a qualified enum member read credits the enum. | `removing_the_only_reference...`, `enum_member_reads_keep_the_enum_live`, corpus enum/import cases | property |
+| `e5ebc89` / `9cae70f` Astro and Nuxt route components | Parsed `.astro`/`.vue` route components and their imported helpers stay live. | Corpus `astro-*`, `nuxt-*` | property |
 | `9513323` namespace value witness | A known namespace value links the use site to every export; `why` shows the entry path instead of a self-witness. | `namespace_value_uses_record_a_witness_from_the_entry` | regression |
 | `f40bf0c` local class-member reads | A member read through a function-local instance binding, including inside a nested callback, credits the class member. | `credits_members_through_a_function_local_instance` | regression |
 | `bcbca6e` direct versus local exports | A separate `export { name }` clause is the export record; a plain declaration it exports is not a duplicate, and a declaration renamed by the clause is not a Next.js data export. | `reports_only_a_real_duplicate_not_a_local_export_clause`, `pages_router_data_and_runtime_conflicts_are_build_errors` | regression |
 | `2105c5e` / `6e122fc` declarator spans | A single declarator is removed without deleting its siblings or the whole statement, including when comments sit beside the comma. | `crates/shrike-syntax/src/parse/tests.rs`; `every_single_declarator_removal_preserves_its_live_siblings` (216 generated cases); plan/evidence span tests, CLI removal-plan tests | property |
-| `756f758` commented import clause | Removing every named import beside a live default binding keeps the import valid when a comment sits between the comma and the brace. | `removing_every_named_import_skips_a_comment_before_the_clause` | regression |
+| `756f758` commented import clause | Removing every named import beside a live default binding keeps the import valid when a comment sits between the comma and the brace. | `every_import_binding_subset_removal_keeps_the_remaining_import_valid` (1,800 combinations, including a block comment between the default and the clause); `removing_every_named_import_skips_a_comment_before_the_clause` | bounded proof |
 | `f96f7a6` package export targets | A package's own `exports` map resolves to real source targets. | `workspace_export_targets_resolve_to_source_or_external` (5 map shapes × 2 scopes × analyzed/excluded/missing) | bounded proof |
 | `433a481` ancestor tsconfig paths | Path aliases fall back to ancestor `tsconfig` files and prefer runtime files over declarations. | `ancestor_tsconfig_chains_resolve_runtime_or_unresolved` (9 chain/target cases); `crates/shrike-graph/tests/monorepo_resolution.rs` | bounded proof |
+| `6b98215` existing excluded target | A source-shaped import whose target exists but is excluded from analysis is external, not unresolved. | `an_existing_generated_target_is_external_not_unresolved`; R15 | regression |
+| `254ac03` nested HTML entry | A root-relative script in a nested HTML document resolves against that document's package before the repository root. | `a_nested_html_document_resolves_root_relative_scripts_in_its_package`; R16 | regression |
+| `57c9d26` generated type imports | An unresolved `import type` is kept as evidence but produces no actionable warning. | `an_unresolved_type_only_import_is_not_an_actionable_warning`; R17 | regression |
+| `10ad274` workspace build export | A workspace package export pointing at an existing excluded build file is external, not "entry not found". | `a_workspace_package_target_in_generated_output_is_external`; `workspace_export_targets_resolve_to_source_or_external` | bounded proof |
+| `49c7d3b` adjacent import bindings | Selecting adjacent named bindings coalesces their shared separator, so the remaining import still parses. | `every_import_binding_subset_removal_keeps_the_remaining_import_valid` (1,800 combinations) | bounded proof |
+| `21b1622` / `cdc9abd` / `1e4f22c` coverage package | A directory named `coverage` that contains a package manifest is a workspace package: its files are analyzed, counted as dependency evidence, and watched; a generated coverage report is still ignored. | `a_coverage_package_is_source_but_coverage_reports_are_not`; `a coverage package is evidence but a coverage report is not`; `watch reports a coverage package but not a coverage report` | regression |
 | `b5e2a4b` root resolution and dynamic imports | Root package imports and function-body dynamic imports resolve without widening the whole repo. | Corpus `dynamic-import-*` (18 cases), `then-dynamic-import`, `const-namespace-dynamic-import`; resolver tests | property |
 | `1279b9d` next dependency gate | Next.js conventions apply only when `next` is a dependency. | `moving_a_next_route_between_packages_moves_its_entry`; corpus non-Next cases; fixture manifests declare no `next` | property |
 | `68381dd` cache config scope | `"use cache"` conventions are scoped to pages and layouts, not every file. | Corpus `use-cache` (20 cases) | property |
@@ -46,10 +52,10 @@ just one fixture.
 | `84ea4ae` root-only conventions | Root-only Next.js files are recognized only at the app root. | Corpus route-group/monorepo cases | property |
 | `1a68ae0` invalid client export errors | The invalid client-export diagnostic is scoped to client components. | `packages/cli/test/diagnostics.test.mjs` | regression |
 | `beb9c36` route conventions per package | Route conventions are scoped to each package root in a monorepo. | `moving_a_next_route_between_packages_moves_its_entry`; corpus `monorepo-client-boundary` (20 cases) | property |
-| `ce4e076` plan grouping | A dead declaration and its barrel specifier share one batch. | `a_dead_declaration_and_its_barrel_specifier_share_a_batch`; `every_subset_keeps_declarations_with_their_barrel_specifiers` (256 subsets) | bounded proof |
+| `ce4e076` / `edbbaf0` plan grouping | A dead declaration and its barrel specifier share one batch. | `a_dead_declaration_and_its_barrel_specifier_share_a_batch`; `every_subset_keeps_declarations_with_their_barrel_specifiers` (256 subsets) | bounded proof |
 | `3b3f762` cascaded deletion | Removing a caller cascades through the whole dependency chain, and the batch verifies. | `every_chain_length_cascades_the_whole_chain` (lengths 1–12); `scripts/e2e-prune.mjs` cascade scenario | property + integration |
 | `bb976ed` surface script close | A component `<script>` closes correctly when trailing content follows the end tag. | `packages/surface/test/script.test.mjs` | regression |
-| `69f42bf`, `d06a3d2` AST analyzers | Security, flags, CSS, mutation, similar, and surface analyzers parse syntax instead of matching text. | `crates/shrike-{security,flags,css}/src/tests.rs`, `packages/{mutation,similar,surface}/test` | regression |
+| `69f42bf`, `d06a3d2` / `d059d7a`, `00b7f95` AST analyzers | Security, flags, CSS, mutation, similar, and surface analyzers parse syntax instead of matching text. | `crates/shrike-{security,flags,css}/src/tests.rs`, `packages/{mutation,similar,surface}/test` | regression |
 | `b298ca6` dependency bucketing | Dependency ownership is bucketed linearly and uses real package names, including scoped and `.bin` links. | `packages/cli/test/dependencies.test.mjs` (scoped package, `.bin`, mixed case, URLs); `dependencies.properties.test.mjs` (96 generated workspaces, order invariance) | property |
 | `8a774a5` verifier fail-closed | An unverified check cannot produce a `verified` outcome; worktree dependencies are linked for checks. | `packages/verifier/test/classify.test.mjs`, `test-impact.test.mjs`, `packages/cli/test/git.test.mjs` | regression |
 
@@ -58,9 +64,9 @@ just one fixture.
 | Fix | Behavior it established | Evidence | Class |
 | --- | --- | --- | --- |
 | `7246415` UTF-8 spans | Byte offsets are converted to host UTF-16 offsets without slicing a code point. | `every UTF-8 code-point boundary round-trips through the byte bridge`; `packages/protocol/test/offsets.test.mjs` | property |
+| `71c9b89` / `6818dfb` agent hooks | Installed hooks invoke `getshrike`. | `packages/cli/test/install.test.mjs` | regression |
+| `345d582` / `9cf9444` packaged MCP | The packaged MCP resolves the bundled CLI. | `packages/cli/test/contracts.test.mjs`, `command-contract.test.mjs` | regression |
 | `f9e248a` project TypeScript | The CLI loads TypeScript from the analyzed project, not its own install. | `packages/ts-runtime/test/runtime.test.mjs` | regression |
-| `71c9b89` agent hooks | Installed hooks invoke `getshrike`. | `packages/cli/test/install.test.mjs` | regression |
-| `345d582` packaged MCP | The packaged MCP resolves the bundled CLI. | `packages/cli/test/contracts.test.mjs`, `command-contract.test.mjs` | regression |
 | `8848da9` action local CLI | A project-local `getshrike` resolves without a `package.json` export. | `packages/action/test/action.test.mjs` | regression |
 | `7860a2d` JS launcher | `SHRIKE_CLI` JavaScript launchers run through `node` without an executable bit. | `packages/action/test/action.test.mjs` | regression |
 | `e8c4d5a` action git identity | Prune commits supply a git identity in CI. | `packages/action/test/action.test.mjs` prune scenario | regression |
@@ -82,7 +88,7 @@ just one fixture.
 | `4453e5f` CodeQL | Alerts were cleared without changing analysis behavior. | corpus + full gates (no behavior delta) | n/a |
 | `99a3f05`, `37de47d` site CTA | Mobile CTA backdrop sizing. | visual check (no automated assertion) | n/a |
 | `e04d621` README tagline | Documentation copy. | `node scripts/check-docs.mjs` | n/a |
-| `7d43647` fixture schema caches | Generated `.shrike/cache` directories are skipped by the fixture schema check. | `scripts/check-schemas.mjs` | integration |
+| `7d43647` / `b05670e` fixture schema caches | Generated `.shrike/cache` directories are skipped by the fixture schema check. | `scripts/check-schemas.mjs` | integration |
 
 ## Coverage contract
 
@@ -90,3 +96,8 @@ Every behavior fix above has named evidence. Rows marked `property` or
 `bounded proof` carry a finite model recorded in
 [invariants.md](invariants.md); rows marked `regression` are pinned by a test
 that failed before the fix.
+
+Matrix completeness is auditable: every `fix:` subject in
+`git log --all --grep='^fix'` has its commit hash on this page, with
+cherry-picked duplicates listed beside the fix they repeat. The 2026-12-07
+audit found 75 fix commits and 0 unaccounted hashes.
