@@ -1083,6 +1083,117 @@ fn a_workspace_package_target_in_generated_output_is_external() {
     assert_eq!(resolved.reason, "excluded-file");
 }
 
+/// Finite model of source-shaped import targets: relative and root-relative
+/// forms, exact and extensionless, each analyzed, present but excluded from
+/// analysis, or missing. An existing source target that analysis did not see is
+/// external; a missing target stays unresolved; a stylesheet target stays an
+/// asset import and is never external.
+#[test]
+fn existing_unanalyzed_source_targets_are_external_in_every_import_form() {
+    const FORMS: &[(&str, &str)] = &[
+        ("../src/main.js", "packages/cli/src/main.ts"),
+        ("../src/main", "packages/cli/src/main.ts"),
+        ("../../../src/main.ts", "src/main.ts"),
+        ("/packages/cli/src/main.ts", "packages/cli/src/main.ts"),
+        ("/src/main.ts", "src/main.ts"),
+    ];
+    for (specifier, target) in FORMS {
+        for state in ["analyzed", "excluded", "missing"] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path();
+            fs::create_dir_all(root.join("packages/cli/bin")).unwrap();
+            fs::write(
+                root.join("package.json"),
+                r#"{"name":"repo","private":true}"#,
+            )
+            .unwrap();
+            fs::write(
+                root.join("packages/cli/package.json"),
+                r#"{"name":"cli","private":true}"#,
+            )
+            .unwrap();
+            fs::write(
+                root.join("packages/cli/bin/shrike.mjs"),
+                format!("import {target} from \"{specifier}\";\nexport const run = {target};\n"),
+            )
+            .unwrap();
+            let mut files = vec![
+                "package.json".to_string(),
+                "packages/cli/package.json".to_string(),
+                "packages/cli/bin/shrike.mjs".to_string(),
+            ];
+            if state != "missing" {
+                fs::create_dir_all(root.join(target).parent().unwrap()).unwrap();
+                fs::write(root.join(target), "export const main = 1;\n").unwrap();
+            }
+            if state == "analyzed" {
+                files.push((*target).to_string());
+            }
+            let resolver = Resolver::new(root, &files, &EngineConfig::default());
+            let resolved = resolver.resolve("packages/cli/bin/shrike.mjs", specifier);
+            match state {
+                "analyzed" => {
+                    assert_eq!(
+                        resolved.target.as_deref(),
+                        Some(*target),
+                        "{specifier}: {resolved:?}"
+                    );
+                    assert!(!resolved.external, "{specifier}: {resolved:?}");
+                }
+                "excluded" => {
+                    assert!(resolved.external, "{specifier}: {resolved:?}");
+                    assert!(resolved.target.is_none(), "{specifier}: {resolved:?}");
+                    assert_eq!(
+                        resolved.reason, "excluded-file",
+                        "{specifier}: {resolved:?}"
+                    );
+                }
+                _ => {
+                    assert!(!resolved.external, "{specifier}: {resolved:?}");
+                    assert!(resolved.target.is_none(), "{specifier}: {resolved:?}");
+                }
+            }
+        }
+    }
+
+    for present in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("packages/cli/bin")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"repo","private":true}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("packages/cli/package.json"),
+            r#"{"name":"cli","private":true}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("packages/cli/bin/shrike.mjs"),
+            "import \"../src/theme.css\";\n",
+        )
+        .unwrap();
+        if present {
+            fs::create_dir_all(root.join("packages/cli/src")).unwrap();
+            fs::write(root.join("packages/cli/src/theme.css"), "body {}\n").unwrap();
+        }
+        let files = vec![
+            "package.json".to_string(),
+            "packages/cli/package.json".to_string(),
+            "packages/cli/bin/shrike.mjs".to_string(),
+        ];
+        let resolver = Resolver::new(root, &files, &EngineConfig::default());
+        let resolved = resolver.resolve("packages/cli/bin/shrike.mjs", "../src/theme.css");
+        assert!(!resolved.external, "asset present={present}: {resolved:?}");
+        assert!(
+            resolved.target.is_none(),
+            "asset present={present}: {resolved:?}"
+        );
+    }
+}
+
 /// A finite model of package export maps: each shape is exercised with an
 /// analyzed source file, a target that exists on disk but is excluded, and a
 /// missing target, for both the root and a subpath export.
