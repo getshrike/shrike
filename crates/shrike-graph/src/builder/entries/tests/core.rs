@@ -69,50 +69,112 @@ fn a_lint_target_directory_is_not_a_script_entry() {
     }
 }
 
+/// Finite model of script entry detection: package scripts, workflow `run:`
+/// scalars, and static child-process literals mark a file as an entry, and the
+/// reference resolves importer-relative before repository-root. Comments,
+/// template interpolation, a non-`run` workflow key, and a literal in a module
+/// that never imports `child_process` do not mark anything.
 #[test]
 fn workflow_runs_and_child_process_calls_are_script_entries() {
     let snapshot = snapshot(&[
         (
             "package.json",
-            r#"{"name":"ci-scripts","private":true,"scripts":{"check":"node scripts/check.mjs"}}"#,
+            r#"{"name":"ci-scripts","private":true,"scripts":{"check":"node scripts/pkg.mjs","tools":"tsx tools/runner.mjs"}}"#,
         ),
         (
             ".github/workflows/ci.yml",
-            "name: ci\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/ci-run.mjs --strict\n      - run: |\n          node scripts/block.mjs\n",
+            "name: node scripts/not-a-run-target.mjs\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/single.mjs --strict\n      - run: |\n          node scripts/block.mjs\n",
         ),
         (
-            "scripts/check.mjs",
-            "import { spawnSync } from \"node:child_process\";\nconst steps = [[\"child\", [\"scripts/spawned.mjs\"]]];\nfor (const [, args] of steps) {\n  spawnSync(process.execPath, args);\n}\n",
+            "scripts/pkg.mjs",
+            "import { spawnSync } from \"node:child_process\";\n// spawnSync(process.execPath, [\"scripts/commented.mjs\"]);\nconst name = \"dynamic\";\nconst steps = [[\"child\", [\"scripts/child.mjs\"]], [`scripts/${name}.mjs`]];\nfor (const [, args] of steps) {\n  spawnSync(process.execPath, args);\n}\n",
         ),
         (
-            "scripts/spawned.mjs",
-            "export function spawnedHelper() { return 1; }\nspawnedHelper();\n",
+            "scripts/child.mjs",
+            "import { spawnSync } from \"node:child_process\";\nimport { helper } from \"./helper.mjs\";\nspawnSync(process.execPath, [\"scripts/transitive.mjs\"]);\nhelper();\n",
         ),
         (
-            "scripts/ci-run.mjs",
-            "export function ciRun() { return 1; }\nciRun();\n",
+            "scripts/transitive.mjs",
+            "import { spawnSync } from \"node:child_process\";\nspawnSync(process.execPath, [\"scripts/deep.mjs\"]);\n",
+        ),
+        ("scripts/deep.mjs", "export const deep = 1;\n"),
+        (
+            "scripts/helper.mjs",
+            "export function helper() { return 1; }\nexport function untaken() { return 2; }\n",
+        ),
+        ("scripts/single.mjs", "export const single = 1;\n"),
+        ("scripts/block.mjs", "export const block = 1;\n"),
+        ("scripts/root-only.mjs", "export const rootOnly = 1;\n"),
+        ("scripts/orphan.mjs", "export const orphaned = 1;\n"),
+        ("shared.mjs", "export const rootShadowed = 1;\n"),
+        (
+            "src/strings.mjs",
+            "export const lookalike = \"scripts/lookalike.mjs\";\n",
         ),
         (
-            "scripts/block.mjs",
-            "export function blockRun() { return 1; }\nblockRun();\n",
+            "scripts/lookalike.mjs",
+            "export const lookalikeTarget = 1;\n",
         ),
         (
-            "scripts/orphan.mjs",
-            "export function orphaned() { return 1; }\norphaned();\n",
+            "tools/runner.mjs",
+            "import { spawnSync } from \"node:child_process\";\nfor (const target of [\"./shared.mjs\", \"scripts/local.mjs\", \"scripts/root-only.mjs\", \"tools/own.mjs\", \"https://example.com/scripts/remote.mjs\"]) {\n  spawnSync(process.execPath, [target]);\n}\n",
         ),
+        ("tools/shared.mjs", "export const localShared = 1;\n"),
+        ("tools/scripts/local.mjs", "export const local = 1;\n"),
+        ("tools/own.mjs", "export const own = 1;\n"),
     ]);
     let entries = entry_symbols(&snapshot);
-    for key in [
-        "scripts/check.mjs#__module__",
-        "scripts/spawned.mjs#__module__",
-        "scripts/ci-run.mjs#__module__",
+    let mut module_entries: Vec<&str> = entries
+        .iter()
+        .copied()
+        .filter(|key| key.ends_with("#__module__"))
+        .collect();
+    module_entries.sort_unstable();
+    let mut expected = [
+        "scripts/pkg.mjs#__module__",
+        "scripts/single.mjs#__module__",
         "scripts/block.mjs#__module__",
+        "scripts/child.mjs#__module__",
+        "scripts/transitive.mjs#__module__",
+        "scripts/deep.mjs#__module__",
+        "tools/runner.mjs#__module__",
+        "tools/shared.mjs#__module__",
+        "scripts/root-only.mjs#__module__",
+        "tools/scripts/local.mjs#__module__",
+        "tools/own.mjs#__module__",
+    ];
+    expected.sort_unstable();
+    // Known over-approximation (recorded in the counterexample log): the
+    // lexer-light scan follows every static script-extension literal in a
+    // `child_process` module, including this import specifier, so the imported
+    // helper's module symbol is an entry. Pin that behavior so a future AST
+    // narrowing changes this model deliberately.
+    let mut expected_with_import = expected.to_vec();
+    expected_with_import.push("scripts/helper.mjs#__module__");
+    expected_with_import.sort_unstable();
+    assert_eq!(module_entries, expected_with_import, "{entries:?}");
+    for key in [
+        "scripts/commented.mjs#__module__",
+        "scripts/dynamic.mjs#__module__",
+        "scripts/not-a-run-target.mjs#__module__",
+        "scripts/lookalike.mjs#__module__",
+        "scripts/orphan.mjs#__module__",
+        "shared.mjs#__module__",
     ] {
-        assert!(entries.contains(&key), "missing {key}: {entries:?}");
+        assert!(
+            !entries.contains(&key),
+            "unexpected entry {key}: {entries:?}"
+        );
     }
     assert!(
-        !entries.contains(&"scripts/orphan.mjs#__module__"),
-        "an unreferenced script stays a candidate: {entries:?}"
+        snapshot.is_live("scripts/helper.mjs#helper"),
+        "an imported helper stays live: {:?}",
+        snapshot.candidates
+    );
+    assert!(
+        snapshot.is_candidate("scripts/helper.mjs#untaken"),
+        "an entry protects its module symbol, not an unused export: {:?}",
+        snapshot.candidates
     );
     assert!(
         snapshot.is_candidate("scripts/orphan.mjs#orphaned"),

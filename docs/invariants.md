@@ -76,7 +76,7 @@ records, `E` the edge records, and `W` the witnesses.
 | R11 | Every top-level binding declared in a `.vue`, `.svelte`, or `.astro` component script is live whenever the component module is live, because the unparsed template can read any binding, including every name in a destructuring pattern. | `builder/edges.rs::component declaration edges` | regression: `component_script_declarations_stay_live_with_the_imported_component`; bounded proof: `every_component_script_destructuring_shape_keeps_its_bindings_live` (8 binding shapes: shorthand, rename, default, rest, nested, array, `let`, mixed) |
 | R12 | A package script or `bin` target marks a file as an entry only when the token resolves to that file; a directory token such as `.`, `./`, or `src/..` never marks every file in the package, including in a nested workspace package. | `shrike-resolve/src/config.rs::package_script_files` | regression: `a_lint_target_directory_is_not_a_script_entry`; bounded proof: `directory_shaped_script_tokens_never_expand_to_package_files` (2 package depths × 5 spellings) |
 | R13 | A Node `action.yml` `runs.main`/`pre`/`post` module is an entry, with conventional `dist`/`build` output mapped back to `src`/`source`; unused helpers in that entry's imports remain candidates. | `builder/entries/precompute.rs::action_modules` | regression: `github_action_bundle_maps_to_its_source_entry`, corpus `github-action-node` |
-| R14 | A script module is an entry when a package script/`bin`, a GitHub Actions workflow `run:` step, or an executed script's child-process path names it; the reference is followed transitively only through script entries. An unreferenced script and its called helpers stay candidates. | `builder/entries/precompute.rs::workflow_script_modules`, `script_modules` | regression: `workflow_runs_and_child_process_calls_are_script_entries`; corpus `ci-and-child-process` |
+| R14 | A script module is an entry when a package script/`bin` token, a GitHub Actions workflow `run:` scalar, or a static script-extension string literal in a script that imports `child_process` names it. Literal resolution prefers the importer directory over the repository root, and is followed transitively only through script entries. Comments, template interpolation, wildcard/URL tokens, a non-`run` workflow key, and literals in modules without a `child_process` import create no entry. An entry protects its module symbol; its unused exports remain candidates. | `builder/entries/precompute.rs::workflow_script_modules`, `script_modules`, `resolve_script_reference` | bounded proof: `workflow_runs_and_child_process_calls_are_script_entries` (11 executed references plus 6 non-entries across package scripts, workflow scalars, and child-process literals, including importer-relative/root precedence); corpus `ci-and-child-process` |
 
 ## Resolution
 
@@ -174,6 +174,7 @@ recorded. This log keeps the cases that falsified a statement.
 | Workspace build export | R15 covered relative and root-relative imports, but a workspace package whose `exports` points at an existing `dist/index.js` fell through to `workspace package entry not found`, even though the file exists and is excluded build output. | Product fix: the workspace-package fallback checks the excluded target before reporting unresolved. `ANALYSIS_VERSION` moves to 117. |
 | Greedy plan packing | "The plan is minimal in batch count." Four indivisible groups of 3, 3, 2, and 2 symbols with `maxSymbols: 5` admit a two-batch partition, but the file-order greedy packer emits three. | Invariant refined, not a product bug: the plan promises coverage, non-splitting, and capacity except for one indivisible group, not a minimal batch count. Pinned by `file_order_packing_is_not_minimal`. |
 | Symbol key separator | "A symbol key always recovers its file." A file named `src/a#b.ts` produces `src/a#b.ts#x`, and `file_of_symbol_key` returns `src/a` because `#` is the separator. A string-literal export named `a#b` creates the same ambiguity in the other direction. | Known encoding limit, not a corpus failure: D7 proves the no-`#` domain. Escaping would change the wire key format, so it is documented rather than implemented. |
+| Script literal over-approximation | R14 described an executed child-process *path*, but the lexer-light scan follows every static script-extension literal in a `child_process`-importing script, including an import specifier. `import { helper } from "./helper.mjs"` marks `scripts/helper.mjs#__module__` as an entry even though nothing spawns it. | Safe over-approximation: only the module symbol is protected; the helper's unused export stays a candidate. Pinned in the R14 model (`expected_with_import`, `untaken`). |
 
 ## Known gaps
 
@@ -197,6 +198,11 @@ counterexample.
   `maxSymbols: 5` admit a two-batch partition, but the file-order greedy packer
   emits three (see the counterexample log). Minimal bin packing is NP-hard and
   is not a product requirement.
+- **Script references.** R14's model covers the three entry channels and
+  importer-relative/root resolution, but the child-process scan is lexer-light:
+  a script-extension literal anywhere in a `child_process`-importing script is
+  followed, including an import specifier (module symbol only). An AST-narrowed
+  scan would need literal spans in the summary format.
 - **Cross-platform paths.** Ordering assumes byte-wise path comparison on the
   host filesystem; case-folding filesystems are covered by convention, not by a
   property.
