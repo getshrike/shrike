@@ -133,7 +133,7 @@ records, `E` the edge records, and `W` the witnesses.
 
 | ID | Invariant | Enforced at | Evidence |
 | --- | --- | --- | --- |
-| M1 | A class-member warning credits a member read through any resolved instance binding, including a binding declared inside a function and read inside a nested callback. A binding name reused in different scopes credits every class bound under that name; the last declaration never shadows the others. A local object never creates a graph edge, but it does remain visible to the local member analyzer. | `crates/shrike-syntax/src/parse/collector.rs` raw `members`; `crates/shrike-graph/src/builder/class_members.rs::class_binding_keys`, `collect_class_refs` | regression: `credits_members_through_a_function_local_instance`; `credits_every_class_bound_to_a_reused_local_name` |
+| M1 | A class-member warning credits a member read through any resolved instance binding, including a binding declared inside a function and read inside a nested callback. A binding name reused in different scopes credits every class bound under that name; the last declaration never shadows the others. A local object never creates a graph edge, but it does remain visible to the local member analyzer. | `crates/shrike-syntax/src/parse/collector.rs` raw `members`; `crates/shrike-graph/src/builder/class_members.rs::class_binding_keys`, `collect_class_refs` | regression: `credits_members_through_a_function_local_instance`; bounded proof: `every_reused_class_binding_name_keeps_its_own_credits` (1–4 reusing scopes × 2 declaration orders) |
 
 ## Host, protocol, and receipts
 

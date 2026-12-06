@@ -701,61 +701,64 @@ export function start(input: { on(event: string, handler: () => void): void }) {
         assert!(findings[0].message.contains("`unused`"));
     }
 
+    /// Finite model of binding-name reuse: 1–4 function scopes each bind the
+    /// same local name to a different class, in declaration order and
+    /// reversed. Every `used` member must be credited in every arrangement;
+    /// only the `dead` members are reported.
     #[test]
-    fn credits_every_class_bound_to_a_reused_local_name() {
-        // Two function scopes can reuse `item` for different classes. The
-        // name-keyed binding map must not let the last declaration hide the
-        // first class's used member.
-        let snapshot = snapshot(&[
-            ("package.json", package()),
-            (
-                "src/alpha.ts",
-                r#"
-export class Alpha {
-  usedAlpha() {}
-  deadAlpha() {}
-}
-"#,
-            ),
-            (
-                "src/beta.ts",
-                r#"
-export class Beta {
-  usedBeta() {}
-  deadBeta() {}
-}
-"#,
-            ),
-            (
-                "src/index.ts",
-                r#"
-import { Alpha } from "./alpha";
-import { Beta } from "./beta";
-
-export function first() {
-  const item = new Alpha();
-  item.usedAlpha();
-}
-
-export function second() {
-  const item = new Beta();
-  item.usedBeta();
-}
-"#,
-            ),
-        ]);
-        let findings = class_diagnostics(&snapshot);
-        assert_eq!(findings.len(), 2, "{findings:?}");
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.message.contains("`deadAlpha`"))
-        );
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.message.contains("`deadBeta`"))
-        );
+    fn every_reused_class_binding_name_keeps_its_own_credits() {
+        for count in 1..=4 {
+            for reverse in [false, true] {
+                let mut order: Vec<usize> = (0..count).collect();
+                if reverse {
+                    order.reverse();
+                }
+                let mut files: Vec<(String, String)> =
+                    vec![("package.json".to_string(), package().to_string())];
+                for index in 0..count {
+                    files.push((
+                        format!("src/class-{index}.ts"),
+                        format!(
+                            "export class Class{index} {{\n  used{index}() {{}}\n  dead{index}() {{}}\n}}\n"
+                        ),
+                    ));
+                }
+                let mut consumer = String::new();
+                for index in 0..count {
+                    consumer.push_str(&format!(
+                        "import {{ Class{index} }} from \"./class-{index}\";\n"
+                    ));
+                }
+                consumer.push('\n');
+                for index in &order {
+                    consumer.push_str(&format!(
+                        "export function use{index}() {{\n  const item = new Class{index}();\n  item.used{index}();\n}}\n"
+                    ));
+                }
+                files.push(("src/index.ts".to_string(), consumer));
+                let files: Vec<(&str, &str)> = files
+                    .iter()
+                    .map(|(path, source)| (path.as_str(), source.as_str()))
+                    .collect();
+                let snapshot = snapshot(&files);
+                let findings = class_diagnostics(&snapshot);
+                assert_eq!(findings.len(), count, "{count} {reverse}: {findings:?}");
+                for index in 0..count {
+                    assert!(
+                        findings
+                            .iter()
+                            .any(|finding| finding.message.contains(&format!("`dead{index}`"))),
+                        "{count} {reverse}: missing dead{index}: {findings:?}"
+                    );
+                    assert!(
+                        !findings
+                            .iter()
+                            .any(|finding| finding.message.contains(&format!("`used{index}`"))),
+                        "{count} {reverse}: used{index} was reported: {findings:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
