@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,7 +9,9 @@ import {
   FAMILIES,
   STATUSES,
   auditCoverage,
+  auditEvidence,
   auditInvariants,
+  evidenceTokens,
   loadWorkspaceMembers,
   parseCoverageExclusions,
 } from "../check-invariants.mjs";
@@ -94,6 +97,7 @@ test("the checked-in catalog classifies every row", () => {
   for (const row of rows) {
     assert.ok(STATUSES.has(row.cells[3]), `${row.id}: ${row.cells[3]}`);
   }
+  assert.deepEqual(auditEvidence(doc, root), []);
 });
 
 function coverageDoc(exclusions = "") {
@@ -150,4 +154,29 @@ test("every checked-in workspace member is covered or excluded", () => {
   assert.ok(members.includes("crates/shrike-engine"));
   assert.ok(members.includes("packages/platform/linux-x64"));
   assert.deepEqual(auditCoverage(doc, members), []);
+});
+
+test("evidence tokens are unique snake_case citations", () => {
+  const doc = table([[
+    "S1",
+    "proved",
+    "property: `some_property_name`, `case`, `notSnake`, `two_words`",
+  ]]);
+  assert.deepEqual(evidenceTokens(doc), ["some_property_name", "two_words"]);
+});
+
+test("every evidence token must exist in non-doc source", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shrike-invariants-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "crates/a/src"), { recursive: true });
+  writeFileSync(join(root, "crates/a/src/lib.rs"), "fn existing_property() {}\n");
+  const present = table([["S1", "proved", "property: `existing_property`"]]);
+  assert.deepEqual(auditEvidence(present, root), []);
+
+  mkdirSync(join(root, "docs"), { recursive: true });
+  writeFileSync(join(root, "docs/invariants.md"), "`missing_property`\n");
+  const missing = table([["S1", "proved", "property: `missing_property`"]]);
+  assert.deepEqual(auditEvidence(missing, root), [
+    "evidence token `missing_property` is not present in non-doc source",
+  ]);
 });

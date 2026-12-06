@@ -27,10 +27,11 @@ Every row also carries an audit status:
 | **out of scope** | The statement is structural or integration-only and is named in Known gaps with the reason no input model exists yet. |
 
 `scripts/check-invariants.mjs` parses every row, rejects an unclassified or
-empty row, requires each family to number contiguously, and requires every
-`out of scope` row to be named in Known gaps. That is the enumeration audit:
-adding a row without a status, skipping an id, or duplicating an id fails the
-gate.
+empty row, requires each family to number contiguously, requires every
+`out of scope` row to be named in Known gaps, and requires every snake_case
+evidence token to appear in non-doc source, so a renamed test cannot leave a
+stale citation. That is the enumeration audit: adding a row without a status,
+skipping an id, or duplicating an id fails the gate.
 
 ## Running the evidence
 

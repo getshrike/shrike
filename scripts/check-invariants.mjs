@@ -8,11 +8,13 @@
  *   - out of scope: named in Known gaps with the reason it is not modeled
  *
  * The gate also requires unique, contiguous family numbering, so a new family
- * cannot be half-enumerated without failing. Finally, every Cargo/pnpm
- * workspace member must be named by a row or listed in Coverage exclusions.
+ * cannot be half-enumerated without failing. Every snake_case evidence token
+ * must appear in non-doc source, so a renamed test cannot leave stale evidence.
+ * Finally, every Cargo/pnpm workspace member must be named by a row or listed
+ * in Coverage exclusions.
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -94,6 +96,67 @@ export function auditInvariants(doc) {
   }
 
   return { rows, problems };
+}
+
+const EVIDENCE_TOKEN = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
+const EVIDENCE_EXTENSIONS = new Set([
+  ".rs",
+  ".ts",
+  ".mjs",
+  ".js",
+  ".json",
+  ".toml",
+  ".yaml",
+  ".yml",
+]);
+const EVIDENCE_SKIP = new Set(["target", "node_modules", ".git", ".shrike", "dist", ".next", "docs"]);
+
+/** Snake_case test or helper names cited by an invariant row's evidence cell. */
+export function evidenceTokens(doc) {
+  const tokens = new Set();
+  for (const row of parseInvariantRows(doc)) {
+    if (row.cells.length !== 5) continue;
+    for (const match of row.cells[4].matchAll(/`([^`]+)`/g)) {
+      if (EVIDENCE_TOKEN.test(match[1])) tokens.add(match[1]);
+    }
+  }
+  return [...tokens].sort();
+}
+
+function evidenceSource(root) {
+  const parts = [];
+  const walk = (relative) => {
+    let entries;
+    try {
+      entries = readdirSync(join(root, relative), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const path = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (EVIDENCE_SKIP.has(entry.name)) continue;
+        walk(path);
+      } else if (entry.isFile() && EVIDENCE_EXTENSIONS.has(extname(entry.name))) {
+        try {
+          parts.push(readFileSync(join(root, path), "utf8"));
+        } catch {
+          // An unreadable file cannot certify evidence; the token stays missing.
+        }
+      }
+    }
+  };
+  walk("");
+  return parts.join("\n");
+}
+
+/** Every snake_case evidence token must name code that still exists. */
+export function auditEvidence(doc, root) {
+  const source = evidenceSource(root);
+  return evidenceTokens(doc)
+    .filter((token) => !source.includes(token))
+    .map((token) => `evidence token \`${token}\` is not present in non-doc source`);
 }
 
 /** Expand one workspace pattern such as `crates/*` into existing directories. */
@@ -235,6 +298,7 @@ function main() {
   const { rows, problems } = auditInvariants(doc);
   const members = loadWorkspaceMembers(root);
   problems.push(...auditCoverage(doc, members));
+  problems.push(...auditEvidence(doc, root));
   if (problems.length) {
     for (const problem of problems) {
       console.error(`FAIL invariants: ${problem}`);
