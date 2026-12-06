@@ -40,12 +40,12 @@ just one fixture.
 | `f96f7a6` package export targets | A package's own `exports` map resolves to real source targets. | `workspace_export_targets_resolve_to_source_or_external` (5 map shapes × 2 scopes × analyzed/excluded/missing) | bounded proof |
 | `433a481` ancestor tsconfig paths | Path aliases fall back to ancestor `tsconfig` files and prefer runtime files over declarations. | `ancestor_tsconfig_chains_resolve_runtime_or_unresolved` (9 chain/target cases); `crates/shrike-graph/tests/monorepo_resolution.rs` | bounded proof |
 | `b5e2a4b` root resolution and dynamic imports | Root package imports and function-body dynamic imports resolve without widening the whole repo. | Corpus `dynamic-import-*` (18 cases), `then-dynamic-import`, `const-namespace-dynamic-import`; resolver tests | property |
-| `1279b9d` next dependency gate | Next.js conventions apply only when `next` is a dependency. | Corpus non-Next cases; fixture manifests declare no `next` | property |
+| `1279b9d` next dependency gate | Next.js conventions apply only when `next` is a dependency. | `moving_a_next_route_between_packages_moves_its_entry`; corpus non-Next cases; fixture manifests declare no `next` | property |
 | `68381dd` cache config scope | `"use cache"` conventions are scoped to pages and layouts, not every file. | Corpus `use-cache` (20 cases) | property |
 | `d27ddff` framework exports per file type | Route export rules depend on the file's role (`page`, `layout`, `route`, client boundary). | Corpus `next-pages`, `next-config`, `monorepo-client-boundary` | property |
 | `84ea4ae` root-only conventions | Root-only Next.js files are recognized only at the app root. | Corpus route-group/monorepo cases | property |
 | `1a68ae0` invalid client export errors | The invalid client-export diagnostic is scoped to client components. | `packages/cli/test/diagnostics.test.mjs` | regression |
-| `beb9c36` route conventions per package | Route conventions are scoped to each package root in a monorepo. | Corpus `monorepo-client-boundary` (20 cases) | property |
+| `beb9c36` route conventions per package | Route conventions are scoped to each package root in a monorepo. | `moving_a_next_route_between_packages_moves_its_entry`; corpus `monorepo-client-boundary` (20 cases) | property |
 | `ce4e076` plan grouping | A dead declaration and its barrel specifier share one batch. | `a_dead_declaration_and_its_barrel_specifier_share_a_batch`; `every_subset_keeps_declarations_with_their_barrel_specifiers` (256 subsets) | bounded proof |
 | `3b3f762` cascaded deletion | Removing a caller cascades through the whole dependency chain, and the batch verifies. | `every_chain_length_cascades_the_whole_chain` (lengths 1–12); `scripts/e2e-prune.mjs` cascade scenario | property + integration |
 | `bb976ed` surface script close | A component `<script>` closes correctly when trailing content follows the end tag. | `packages/surface/test/script.test.mjs` | regression |
@@ -84,14 +84,9 @@ just one fixture.
 | `e04d621` README tagline | Documentation copy. | `node scripts/check-docs.mjs` | n/a |
 | `7d43647` fixture schema caches | Generated `.shrike/cache` directories are skipped by the fixture schema check. | `scripts/check-schemas.mjs` | integration |
 
-## Gaps and next upgrades
+## Coverage contract
 
-These fixes are protected by named regressions rather than a generated family.
-They are candidates for the next property upgrade:
-
-- **Next.js scoping** (`1279b9d`–`beb9c36`): the corpus covers false positives;
-  add a metamorphic case that moving a route between the app root and a nested
-  package flips the expected entry set.
-
-When one of these becomes a property, move its row to the property class and
-record the harness in [invariants.md](invariants.md).
+Every behavior fix above has named evidence. Rows marked `property` or
+`bounded proof` carry a finite model recorded in
+[invariants.md](invariants.md); rows marked `regression` are pinned by a test
+that failed before the fix.

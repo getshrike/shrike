@@ -395,6 +395,58 @@ fn client_server_leaks_follow_the_use_client_cone() {
 }
 
 #[test]
+fn moving_a_next_route_between_packages_moves_its_entry() {
+    let route = "export default function Page() { return null; }\n";
+
+    let root_app = snapshot(&[
+        (
+            "package.json",
+            r#"{"name":"root-app","dependencies":{"next":"^16.0.0","react":"^19.0.0"}}"#,
+        ),
+        ("app/dashboard/page.tsx", route),
+    ]);
+    assert!(
+        entry_symbols(&root_app).contains(&"app/dashboard/page.tsx#default"),
+        "a root Next app route is an entry: {:?}",
+        entry_symbols(&root_app)
+    );
+
+    let nested_app = snapshot(&[
+        (
+            "package.json",
+            r#"{"name":"repo","private":true,"workspaces":["packages/*"]}"#,
+        ),
+        (
+            "packages/admin/package.json",
+            r#"{"name":"admin","dependencies":{"next":"^16.0.0","react":"^19.0.0"}}"#,
+        ),
+        ("packages/admin/app/dashboard/page.tsx", route),
+    ]);
+    assert!(
+        entry_symbols(&nested_app).contains(&"packages/admin/app/dashboard/page.tsx#default"),
+        "the route is an entry in its own Next package: {:?}",
+        entry_symbols(&nested_app)
+    );
+
+    let nested_plain = snapshot(&[
+        (
+            "package.json",
+            r#"{"name":"repo","private":true,"workspaces":["packages/*"]}"#,
+        ),
+        (
+            "packages/admin/package.json",
+            r#"{"name":"admin","dependencies":{"react":"^19.0.0"}}"#,
+        ),
+        ("packages/admin/app/dashboard/page.tsx", route),
+    ]);
+    assert!(
+        nested_plain.is_candidate("packages/admin/app/dashboard/page.tsx#default"),
+        "without next the app-shaped directory is ordinary code: {:?}",
+        nested_plain.candidates
+    );
+}
+
+#[test]
 fn nested_root_only_app_stems_do_not_decorate_routes() {
     let snapshot = snapshot(&[
         (
