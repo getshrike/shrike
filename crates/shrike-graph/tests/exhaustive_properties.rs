@@ -55,6 +55,12 @@ fn analyze(bits: u16) -> GraphSnapshot {
         "app/page.tsx",
         &format!("{page_imports}export default function Page() {{ return {page_calls}0; }}\n"),
     );
+    // A second route gives the entry collection more than one record to order.
+    write(
+        root,
+        "app/about/page.tsx",
+        "export default function About() { return null; }\n",
+    );
 
     for (module_index, module) in MODULES.iter().enumerate() {
         let mut imports = String::new();
@@ -168,11 +174,114 @@ fn assert_witnesses(snapshot: &GraphSnapshot) {
     }
 }
 
+fn assert_ordering(snapshot: &GraphSnapshot, label: &str) {
+    for pair in snapshot.symbols.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        assert!(
+            (
+                a.file.as_str(),
+                a.span.start,
+                a.kind.as_str(),
+                a.key.as_str()
+            ) < (
+                b.file.as_str(),
+                b.span.start,
+                b.kind.as_str(),
+                b.key.as_str()
+            ),
+            "{label}: symbols are not strictly ordered: {a:?} then {b:?}"
+        );
+    }
+
+    for pair in snapshot.edges.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        assert!(
+            (
+                a.source.as_str(),
+                a.target.as_str(),
+                a.kind.as_str(),
+                a.file.as_str(),
+                a.span.start
+            ) <= (
+                b.source.as_str(),
+                b.target.as_str(),
+                b.kind.as_str(),
+                b.file.as_str(),
+                b.span.start,
+            ),
+            "{label}: edges are not sorted: {a:?} then {b:?}"
+        );
+    }
+    let mut edges = BTreeSet::new();
+    for edge in &snapshot.edges {
+        assert!(
+            edges.insert((
+                &edge.source,
+                &edge.target,
+                &edge.kind,
+                &edge.file,
+                edge.span.start,
+                edge.span.end,
+                edge.span.line,
+                edge.span.column,
+                edge.span.end_line,
+                &edge.certainty,
+            )),
+            "{label}: duplicate edge survived dedup: {edge:?}"
+        );
+    }
+
+    for pair in snapshot.entries.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        assert!(
+            (a.symbol.as_str(), a.framework.as_str()) <= (b.symbol.as_str(), b.framework.as_str()),
+            "{label}: entries are not sorted: {a:?} then {b:?}"
+        );
+    }
+    let mut entries = BTreeSet::new();
+    for entry in &snapshot.entries {
+        assert!(
+            entries.insert((&entry.symbol, &entry.framework)),
+            "{label}: duplicate entry survived dedup: {entry:?}"
+        );
+    }
+
+    for component in &snapshot.sccs {
+        for pair in component.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "{label}: SCC members are not sorted: {:?}",
+                component
+            );
+        }
+    }
+    for pair in snapshot.sccs.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        assert!(
+            (a.first(), a.len()) <= (b.first(), b.len()),
+            "{label}: SCC components are not sorted: {a:?} then {b:?}"
+        );
+    }
+
+    for pair in snapshot.live.windows(2) {
+        assert!(
+            pair[0] < pair[1],
+            "{label}: live set is not strictly sorted: {:?}",
+            snapshot.live
+        );
+    }
+}
+
 #[test]
-fn all_four_node_import_graphs_preserve_reachability() {
+fn all_four_node_import_graphs_preserve_reachability_and_emitted_order() {
+    let mut saw_multiple_entries = false;
+    let mut saw_cycle = false;
     for bits in 0..(1 << 9) {
         let snapshot = analyze(bits);
         let distances = expected_distances(bits);
+        assert_ordering(&snapshot, &format!("bits {bits:#011b}"));
+        saw_multiple_entries |= snapshot.entries.len() >= 2;
+        saw_cycle |= snapshot.sccs.iter().any(|component| component.len() > 1);
         for module in MODULES {
             let key = format!("lib/{module}.ts#{module}");
             if let Some(distance) = distances.get(module) {
@@ -210,4 +319,12 @@ fn all_four_node_import_graphs_preserve_reachability() {
         );
         assert_witnesses(&snapshot);
     }
+    assert!(
+        saw_multiple_entries,
+        "no enumerated graph produced more than one entry, so entry ordering was vacuous"
+    );
+    assert!(
+        saw_cycle,
+        "no enumerated graph produced an SCC, so SCC ordering was vacuous"
+    );
 }
