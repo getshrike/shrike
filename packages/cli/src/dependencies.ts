@@ -170,6 +170,17 @@ const IGNORED_DIRECTORIES = new Set([
   "vendor",
 ]);
 
+/**
+ * `coverage` names both generated reports and, rarely, a workspace package.
+ * A report has no manifest; a package does. Other output names stay pruned
+ * even with a manifest because published build output carries one.
+ */
+function isIgnoredDirectory(root: string, path: string, name: string): boolean {
+  if (!IGNORED_DIRECTORIES.has(name)) return false;
+  if (name !== "coverage") return true;
+  return !existsSync(join(root, path, "package.json"));
+}
+
 // Standalone examples and shared test infrastructure are executed directly or
 // belong to a nested package. Their imports are not the parent package's
 // dependency declarations.
@@ -329,10 +340,11 @@ function discoverPackageDirectories(root: string, cache: ScanCache): string[] {
     if (depth > 3) return;
     const entries = readdirCached(root, directory, cache);
     for (const entry of entries) {
-      if (!entry.isDirectory() || IGNORED_DIRECTORIES.has(entry.name) || entry.name.startsWith(".")) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) {
         continue;
       }
       const relative = directory === "" ? entry.name : `${directory}/${entry.name}`;
+      if (isIgnoredDirectory(root, relative, entry.name)) continue;
       const childEntries = readdirCached(root, relative, cache);
       if (childEntries.some((child) => child.name === "package.json" && child.isFile())) {
         directories.add(relative);
@@ -483,7 +495,7 @@ export function primeDependencyEvidence(root: string): ScanCache {
         } else if (mode === "tool") {
           if (IGNORED_TOOL_CACHE_DIRS.has(entry.name)) continue;
         } else {
-          if (IGNORED_DIRECTORIES.has(entry.name)) continue;
+          if (isIgnoredDirectory(root, path, entry.name)) continue;
           if (entry.name.startsWith(".") && !PRIMED_HIDDEN_DIRS.has(entry.name)) continue;
         }
         walk(path, PRIMED_TOOL_DIRS.has(entry.name) ? "tool" : mode === "hooks" ? "hooks" : "normal");
@@ -947,7 +959,7 @@ function collectPackageSurfaces(
     for (const entry of readdirCached(root, relative, cache)) {
       const path = relative === "" ? entry.name : `${relative}/${entry.name}`;
       if (entry.isDirectory()) {
-        if (IGNORED_DIRECTORIES.has(entry.name) || entry.name.startsWith(".")) continue;
+        if (isIgnoredDirectory(root, path, entry.name) || entry.name.startsWith(".")) continue;
         if (depth < 5) walk(path, depth + 1);
       } else if (entry.isFile()) {
         if (depth <= 4) {
