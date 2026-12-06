@@ -11,10 +11,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_ast::ast::{
-    AccessorProperty, BindingPattern, BindingPatternKind, Class, ClassElement, Declaration,
-    ExportDefaultDeclarationKind, Expression, FormalParameter, Function, MethodDefinition,
-    MethodDefinitionKind, MethodDefinitionType, PropertyDefinition, PropertyDefinitionType,
-    PropertyKey, Statement, TSAccessibility, TSType, TSTypeName, VariableDeclaration,
+    AccessorProperty, ArrayExpressionElement, BindingPattern, BindingPatternKind, Class,
+    ClassElement, Declaration, ExportDefaultDeclarationKind, Expression, FormalParameter, Function,
+    MethodDefinition, MethodDefinitionKind, MethodDefinitionType, PropertyDefinition,
+    PropertyDefinitionType, PropertyKey, Statement, TSAccessibility, TSType, TSTypeName,
+    VariableDeclaration,
 };
 use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk::{
@@ -733,8 +734,22 @@ impl BindingHarvest<'_> {
                 if let Some(class) = type_class.clone().or_else(|| init.and_then(new_class_name)) {
                     self.opaque_classes.insert(class);
                 }
-                for element in array.elements.iter().flatten() {
-                    self.harvest_pattern(element, None);
+                // `const [widget] = [new Widget()]` binds the element, not the
+                // array. Match each pattern element to its initializer element
+                // so member reads through the binding are credited; a hole,
+                // spread, or shorter initializer leaves the element unbound.
+                let initializer = init.and_then(|init| match unwrap_expression(init) {
+                    Expression::ArrayExpression(values) => Some(values),
+                    _ => None,
+                });
+                for (index, element) in array.elements.iter().enumerate() {
+                    let Some(element) = element else {
+                        continue;
+                    };
+                    let element_init = initializer
+                        .and_then(|values| values.elements.get(index))
+                        .and_then(ArrayExpressionElement::as_expression);
+                    self.harvest_pattern(element, element_init);
                 }
                 if let Some(rest) = &array.rest {
                     self.harvest_pattern(&rest.argument, None);

@@ -761,6 +761,169 @@ export function start(input: { on(event: string, handler: () => void): void }) {
         }
     }
 
+    /// Finite model of receiver forms. Every form that the collector can
+    /// resolve must credit the read member and report only the dead one. A
+    /// form it cannot resolve must abstain (zero findings) rather than report
+    /// the read member. The read member `push` is never reported in any case.
+    #[test]
+    fn every_receiver_form_credits_or_conservatively_abstains() {
+        const CASES: &[(&str, &str, usize)] = &[
+            (
+                "direct",
+                "const widget = new Widget();\nwidget.push(\"x\");\n",
+                1,
+            ),
+            (
+                "optional",
+                "const widget = new Widget();\nwidget?.push(\"x\");\n",
+                1,
+            ),
+            (
+                "computed",
+                "const widget = new Widget();\nwidget[\"push\"](\"x\");\n",
+                1,
+            ),
+            (
+                "methodref",
+                "const widget = new Widget();\nconst visit = widget.push;\nvisit(\"x\");\n",
+                1,
+            ),
+            (
+                "parameter",
+                "export function read(widget: Widget) {\n  widget.push(\"x\");\n}\n",
+                1,
+            ),
+            (
+                "let",
+                "let widget = new Widget();\nwidget.push(\"x\");\n",
+                1,
+            ),
+            (
+                "var",
+                "var widget = new Widget();\nwidget.push(\"x\");\n",
+                1,
+            ),
+            (
+                "nested",
+                "function outer() {\n  const widget = new Widget();\n  return () => widget.push(\"x\");\n}\nouter();\n",
+                1,
+            ),
+            (
+                "destructured",
+                "const { push } = new Widget();\npush(\"x\");\n",
+                1,
+            ),
+            ("prototype", "Widget.prototype.push(\"x\");\n", 1),
+            (
+                "array",
+                "const [widget] = [new Widget()];\nwidget.push(\"x\");\n",
+                1,
+            ),
+            (
+                "array_second",
+                "const [, second] = [0, new Widget()];\nsecond.push(\"x\");\n",
+                1,
+            ),
+            (
+                "nested_array",
+                "const [[widget]] = [[new Widget()]];\nwidget.push(\"x\");\n",
+                1,
+            ),
+            (
+                "alias",
+                "const widget = new Widget();\nconst alias = widget;\nalias.push(\"x\");\n",
+                0,
+            ),
+            (
+                "paren",
+                "const widget = new Widget();\n(widget).push(\"x\");\n",
+                0,
+            ),
+            (
+                "nonnull",
+                "const widget = new Widget();\nwidget!.push(\"x\");\n",
+                0,
+            ),
+            (
+                "field",
+                "class Host {\n  widget = new Widget();\n  run() { this.widget.push(\"x\"); }\n}\nnew Host().run();\n",
+                0,
+            ),
+            (
+                "reassign",
+                "let widget = new Widget();\nwidget = new Widget();\nwidget.push(\"x\");\n",
+                0,
+            ),
+        ];
+        let mut files: Vec<(String, String)> =
+            vec![("package.json".to_string(), package().to_string())];
+        let mut imports = String::new();
+        let mut names = Vec::new();
+        for (name, body, _) in CASES {
+            files.push((
+                format!("src/{name}.ts"),
+                format!(
+                    "export class Widget {{\n  push(value: string) {{ return value; }}\n  dead() {{}}\n}}\n{body}"
+                ),
+            ));
+            imports.push_str(&format!(
+                "import {{ Widget as Case{} }} from \"./{name}\";\n",
+                to_pascal(name)
+            ));
+            names.push(format!("Case{}.name", to_pascal(name)));
+        }
+        files.push((
+            "src/index.ts".to_string(),
+            format!(
+                "{imports}export function names() {{\n  return [{}];\n}}\n",
+                names.join(", ")
+            ),
+        ));
+        let borrowed: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, content)| (path.as_str(), content.as_str()))
+            .collect();
+        let snapshot = snapshot(&borrowed);
+        let findings = class_diagnostics(&snapshot);
+        for (name, _, expected) in CASES {
+            let file = format!("src/{name}.ts");
+            let for_file: Vec<_> = findings
+                .iter()
+                .filter(|finding| finding.file.as_deref() == Some(file.as_str()))
+                .collect();
+            assert_eq!(
+                for_file.len(),
+                *expected,
+                "{name}: {for_file:?}; all: {findings:?}"
+            );
+            assert!(
+                !findings.iter().any(|finding| {
+                    finding.file.as_deref() == Some(file.as_str())
+                        && finding.message.contains("`push`")
+                }),
+                "{name} reported the read member: {findings:?}"
+            );
+            if *expected == 1 {
+                assert!(
+                    for_file[0].message.contains("`dead`"),
+                    "{name}: {for_file:?}"
+                );
+            }
+        }
+    }
+
+    fn to_pascal(name: &str) -> String {
+        name.split('_')
+            .map(|part| {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                    None => String::new(),
+                }
+            })
+            .collect()
+    }
+
     #[test]
     fn credits_new_and_prototype_accesses() {
         let snapshot = snapshot(&[
