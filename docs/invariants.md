@@ -42,7 +42,7 @@ node scripts/check.mjs                 # full repository gate
 
 | ID | Invariant | Enforced at | Evidence |
 | --- | --- | --- | --- |
-| S1 | On the finite oracle domain, Shrike's top-level declaration names, import sources/bindings, local exports, re-exports, and export-alls equal the TypeScript compiler's AST. | `crates/shrike-syntax/src/parse`, `scripts/check-parser-oracle.mjs` | bounded proof: 28 cases against TypeScript 5.9.3; `typescript_oracle` |
+| S1 | On the finite oracle domain, Shrike's top-level declaration names, import sources/bindings, local exports, re-exports, and export-alls equal the TypeScript compiler's AST. | `crates/shrike-syntax/src/parse`, `scripts/check-parser-oracle.mjs` | bounded proof: 40 cases against TypeScript 5.9.3; `typescript_oracle` |
 
 ## Determinism and serialization
 
@@ -131,7 +131,7 @@ recorded. This log keeps the cases that falsified a statement.
 These are not claimed as proved. They are the next places to look for a
 counterexample.
 
-- **Parser fidelity.** S1 compares 28 syntax families with TypeScript 5.9.3,
+- **Parser fidelity.** S1 compares 40 syntax families with TypeScript 5.9.3,
   but it is not a full-fidelity claim. In particular, Oxc 0.90 rejects a line
   comment between a default import and its named clause (see the
   counterexample log), and type-checking semantics remain outside the oracle.

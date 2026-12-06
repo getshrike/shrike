@@ -289,6 +289,85 @@ const cases = [
       "\n",
     ),
   },
+  {
+    id: "default-expression",
+    file: "default-expression.ts",
+    source: ["const answer = 42;", "export default answer;", ""].join("\n"),
+  },
+  {
+    id: "anonymous-default-function",
+    file: "anonymous-function.ts",
+    source: ["export default function () { return 1; }", ""].join("\n"),
+  },
+  {
+    id: "anonymous-default-class",
+    file: "anonymous-class.ts",
+    source: ["export default class { render() { return null; } }", ""].join("\n"),
+  },
+  {
+    id: "default-interface",
+    file: "default-interface.ts",
+    source: ["export default interface Props { value: string; }", ""].join("\n"),
+  },
+  {
+    id: "export-as-namespace",
+    file: "umd.ts",
+    source: ["export as namespace MyLibrary;", ""].join("\n"),
+  },
+  {
+    id: "empty-export",
+    file: "empty-export.ts",
+    source: ["export {};", ""].join("\n"),
+  },
+  {
+    id: "default-aliases",
+    file: "default-aliases.ts",
+    source: [
+      "const value = 1;",
+      "export { value as default };",
+      'export { default as other } from "./m";',
+      "",
+    ].join("\n"),
+  },
+  {
+    id: "declaration-modifiers",
+    file: "modifiers.ts",
+    source: [
+      "export declare const version: string;",
+      "export declare function ping(): void;",
+      "export abstract class Base { abstract run(): void; }",
+      "export default abstract class Derived extends Base { run() {} }",
+      "export const enum Mode { Read = 1, Write = 2 }",
+      "",
+    ].join("\n"),
+  },
+  {
+    id: "default-namespace-import",
+    file: "default-namespace.ts",
+    source: ['import value, * as ns from "./m";', ""].join("\n"),
+  },
+  {
+    id: "type-import-equals",
+    file: "type-equals.ts",
+    source: ['import type Settings = require("./settings");', ""].join("\n"),
+  },
+  {
+    id: "decorated-export",
+    file: "decorated-export.ts",
+    source: ["@sealed", "export class Sealed {", "  @logged method() {}", "}", ""].join(
+      "\n",
+    ),
+  },
+  {
+    id: "interface-merge",
+    file: "interface-merge.ts",
+    source: [
+      "interface Settings { name: string; }",
+      "interface Settings { value: number; }",
+      "export { Settings };",
+      "",
+    ].join("\n"),
+  },
 ];
 
 function textOf(name) {
@@ -319,8 +398,13 @@ function declarationNames(statement) {
     ts.isTypeAliasDeclaration(statement) ||
     ts.isEnumDeclaration(statement)
   ) {
-    return statement.name ? [textOf(statement.name)] : [];
+    if (statement.name) return [textOf(statement.name)];
+    const isDefault = statement.modifiers?.some(
+      (modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword,
+    );
+    return isDefault ? ["default"] : [];
   }
+  if (ts.isExportAssignment(statement)) return ["default"];
   if (ts.isModuleDeclaration(statement)) {
     return [textOf(statement.name)];
   }
