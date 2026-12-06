@@ -393,3 +393,162 @@ fn generated_import_graphs_preserve_the_reachability_invariants() {
         assert_reachability_invariants(&snapshot);
     }
 }
+
+/// Finite model of namespace value uses. A namespace binding consumed as a
+/// value (spread, array, alias, shorthand, call argument, return, destructure)
+/// must link the consumer to every export of the target module and witness
+/// each export from a consumer entry, never as its own witness. A static or
+/// literal-computed member read must resolve only the read export instead of
+/// widening the module.
+#[test]
+fn every_module_level_namespace_value_shape_reaches_every_export() {
+    let value_shapes = [
+        (
+            "spread",
+            "const holder = { ...lib };\nexport default function Page() { return holder; }\n",
+        ),
+        (
+            "array",
+            "const holder = [lib];\nexport default function Page() { return holder; }\n",
+        ),
+        (
+            "alias",
+            "const holder = lib;\nexport default function Page() { return holder; }\n",
+        ),
+        (
+            "shorthand",
+            "const holder = { lib };\nexport default function Page() { return holder; }\n",
+        ),
+        (
+            "call",
+            "collect(lib);\nexport default function Page() { return null; }\n",
+        ),
+        (
+            "return",
+            "function pass() { return lib; }\nexport default function Page() { return pass(); }\n",
+        ),
+        (
+            "destructure",
+            "const { used } = lib;\nexport default function Page() { return used; }\n",
+        ),
+    ];
+    let member_shapes = [
+        (
+            "member",
+            "export default function Page() { return lib.used; }\n",
+        ),
+        (
+            "computed",
+            "export default function Page() { return lib[\"used\"]; }\n",
+        ),
+    ];
+    let mut files: Vec<(String, String)> = vec![(
+        "lib/collect.ts".to_string(),
+        "export function collect(value: unknown) { return value; }\n".to_string(),
+    )];
+    for (name, body) in &value_shapes {
+        files.push((
+            format!("lib/lib-{name}.ts"),
+            "export const used = 1;\nexport const other = 2;\n".to_string(),
+        ));
+        files.push((
+            format!("app/{name}/page.tsx"),
+            format!(
+                "import * as lib from \"../../lib/lib-{name}\";\nimport {{ collect }} from \"../../lib/collect\";\n{body}"
+            ),
+        ));
+    }
+    for (name, body) in &member_shapes {
+        files.push((
+            format!("lib/lib-{name}.ts"),
+            "export const used = 1;\nexport const other = 2;\n".to_string(),
+        ));
+        files.push((
+            format!("app/{name}/page.tsx"),
+            format!(
+                "import * as lib from \"../../lib/lib-{name}\";\nimport {{ collect }} from \"../../lib/collect\";\n{body}"
+            ),
+        ));
+    }
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_str()))
+        .collect();
+    let snapshot = analyze(&borrowed);
+
+    for (name, _) in &value_shapes {
+        let target = format!("lib/lib-{name}.ts");
+        assert!(
+            !snapshot.unknowns.iter().any(|unknown| {
+                unknown.file == target
+                    && unknown.reason.contains("namespace import used as a value")
+            }),
+            "{name} widened instead of linking known exports: {:?}",
+            snapshot.unknowns
+        );
+        let entries = [
+            format!("app/{name}/page.tsx#__module__"),
+            format!("app/{name}/page.tsx#default"),
+        ];
+        for export in ["used", "other"] {
+            let symbol = format!("lib/lib-{name}.ts#{export}");
+            assert!(
+                snapshot.is_live(&symbol),
+                "{name} {export} should be live: {:?}",
+                snapshot.candidates
+            );
+            let witness = snapshot
+                .witnesses
+                .iter()
+                .find(|witness| witness.symbol == symbol)
+                .unwrap_or_else(|| panic!("{name} {export} has no witness"));
+            assert!(
+                witness.path.len() > 1,
+                "{name} {export} must not be its own witness: {witness:?}"
+            );
+            assert!(
+                entries.contains(&witness.path[0]),
+                "{name} {export} witness should start at a consumer entry: {witness:?}"
+            );
+            assert_eq!(
+                witness.path.last().map(String::as_str),
+                Some(symbol.as_str()),
+                "{name} {export}: {witness:?}"
+            );
+        }
+    }
+
+    for (name, _) in &member_shapes {
+        let used = format!("lib/lib-{name}.ts#used");
+        let other = format!("lib/lib-{name}.ts#other");
+        assert!(
+            snapshot.is_live(&used),
+            "{name} should resolve the read member: {:?}",
+            snapshot.candidates
+        );
+        let witness = snapshot
+            .witnesses
+            .iter()
+            .find(|witness| witness.symbol == used)
+            .unwrap_or_else(|| panic!("{name} used has no witness"));
+        assert!(
+            witness
+                .path
+                .contains(&format!("app/{name}/page.tsx#default")),
+            "{name} witness should pass through the page: {witness:?}"
+        );
+        assert!(
+            snapshot.is_candidate(&other),
+            "{name} must not widen to an unread export: {:?}",
+            snapshot.live
+        );
+        assert!(
+            !snapshot
+                .unknowns
+                .iter()
+                .any(|unknown| unknown.file == format!("lib/lib-{name}.ts")),
+            "{name} should resolve without an unknown: {:?}",
+            snapshot.unknowns
+        );
+    }
+}
