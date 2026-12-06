@@ -50,6 +50,7 @@ pnpm --filter getshrike test           # UTF-8 span bridge, daemon client
 pnpm --filter @shrike/receipts test    # receipt validation
 pnpm --filter @shrike/coverage --filter @shrike/similar --filter @shrike/mutation --filter @shrike/surface --filter @shrike/type-aware test
 pnpm --filter @shrike/reporters --filter @shrike/agent --filter @shrike/action --filter @shrike/ts-runtime test
+pnpm --filter @shrike/plugins --filter @shrike/migrate test
 node scripts/check-determinism.mjs     # byte-identical output across thread counts
 node scripts/check-invariants.mjs      # rows classified, numbered, and every workspace member covered or excluded
 node scripts/check-version-sync.mjs    # Cargo.lock matches the workspace version
@@ -179,6 +180,8 @@ cannot make a report disagree with its own records.
 | O12 | Hook installation is an idempotent, closed edit: installing twice changes nothing, unrelated settings survive, uninstall removes exactly the managed registration once, and invalid or non-object configuration is refused without writing. The OpenCode installer manages only its own plugin registration. | `packages/agent/src/hooks/claude.ts`, `cursor.ts`, `opencode.ts` | proved | property: `hook installers are idempotent, preserve unrelated entries, and uninstall exactly once`, `the OpenCode installer manages only its plugin registration and leaves other plugins`, `hook installers refuse invalid or non-object configuration without writing` |
 | O13 | Action inputs resolve by exact precedence: CLI path configuration, project install versus PATH, a JavaScript launcher through `node`, a base ref from event/input/fallback, and a complete git identity only when the runner has none. Prune treats the CLI exit code as authoritative and never rewrites success or failure. | `packages/action/src/inputs.ts`, `cli.ts`, `prune.ts` | proved | property: `resolveCli follows configuration precedence for every launcher shape`, `resolveCli prefers a project install and falls back to PATH only when its launcher is absent`, `a configured JavaScript launcher runs through node without an executable bit`, `the base ref precedence is exact for every input combination`, `prune supplies a complete git identity exactly when the runner has none`, `runPrune treats the CLI exit code as authoritative across failure and success shapes` |
 | O14 | The project TypeScript loader resolves the compiler from the analyzed project, keeps one module per root, loads it only on first property access, and names the project root when no compiler is available. Every supported package layout resolves from the analyzed project, including a hoisted compiler reached from a nested workspace root. | `packages/ts-runtime/src/index.ts::lazyTypeScript` | proved | bounded proof: `resolves the compiler from the analyzed project`, `keeps one module per analyzed root`, `loads the compiler only on first property access`, `an unavailable compiler names the project root`, `every supported TypeScript package layout resolves from the analyzed project`, `a nested workspace root resolves the hoisted compiler from the project tree` |
+| O15 | Plugin validation is total and closed: `validatePluginManifest` returns a manifest exactly when every field satisfies its rule, normalizes only the accepted fields, and reports the offending path; unknown keys fail. `checkPlugin` never imports the entry, requires an in-root existing entry when capabilities are declared, and reports containment, read, and JSON failures. `loadPlugin` imports only after validation, gates each adapter by declared capability, sorts entry globs and reporter keys, and dedupes and sorts file types. | `packages/plugins/src/check.ts::validatePluginManifest`, `checkPlugin`; `load.ts::loadPlugin` | proved | property: `the validator accepts exactly its documented manifest shapes` (40 generated manifests plus 15 invalid mutations), `checkPlugin validates containment and never imports the entry` (5 manifest shapes plus unreadable and outside-root paths), `loadPlugin gates each adapter by capability and normalizes the result` (capability gating and invalid adapter shapes) |
+| O16 | The migration JSONC reader accepts comments and trailing commas as its only extensions: stripping them reproduces exactly the JSON value, comment markers inside strings remain data, and other JavaScript literals fail. `renderConfig` emits a fixed key order and a parseable patch, and `diffConfig` hides only the common prefix and suffix while emitting the exact changed middle. | `packages/migrate/src/jsonc.ts::parseJsonc`; `generate.ts::renderConfig`, `diffConfig` | proved | property: `JSONC accepts comments and trailing commas without changing the value` (60 generated values), `comment markers inside strings are data, not syntax`, `comments, trailing commas, and JavaScript literals are the only boundary`, `renderConfig emits a fixed key order and a parseable patch` (24 patches), `diffConfig keeps exactly the changed middle` (40 line pairs) |
 
 ## Host, protocol, and receipts
 
@@ -273,9 +276,9 @@ counterexample.
   property, bounded proof, corpus, or state sequence, or is counterexample-backed
   by a recorded regression. An `out of scope` row is still permitted, but the
   audit forces it to be named in this section with a reason.
-- **Opt-in analysis semantics.** O1–O14 prove report/record projections,
+- **Opt-in analysis semantics.** O1–O16 prove report/record projections,
   canonical order, bounded generation, idempotent installer edits, input
-  precedence, loader resolution, and deletability gates, not the semantic
+  precedence, loader resolution, JSONC boundaries, and deletability gates, not the semantic
   precision of clone grouping, complexity scoring, architecture zone matching,
   class-usage scanning, source-to-sink taint, coverage-to-symbol attribution,
   similarity recall, mutation adequacy, surface reference coverage, or
@@ -297,7 +300,6 @@ fails.
 
 | Member | Reason |
 | --- | --- |
-| `packages/plugins`, `packages/migrate` | Adapters: plugin manifest validation and config import. They transform inputs but do not compute reachability. |
 | `packages/platform/*` | Native binary packaging metadata; no runtime analysis code. |
 | `apps/*` | Documentation and marketing site; not shipped analysis code. |
 
