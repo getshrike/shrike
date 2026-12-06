@@ -82,11 +82,12 @@ just one fixture.
 
 | Fix | Behavior it established | Evidence | Class |
 | --- | --- | --- | --- |
-| `903ea42` idempotent version setter | Re-running the version setter is safe and updates workspace pins. | `scripts/test/set-version.test.mjs` | regression |
-| `2292486` / `289fa17` version pins | Workspace crates and platform packages share the release version. | `scripts/test/set-version.test.mjs`; `scripts/check-package.mjs` | regression |
+| `903ea42` idempotent version setter | Re-running the version setter is safe and updates workspace pins; a second run is byte-identical. | `every release shape updates workspace versions and is idempotent`; H12 | bounded proof |
+| `2292486` / `289fa17` version pins | Workspace crates and platform packages share the release version. | `every release shape updates workspace versions and is idempotent` (platform layout); H12; `scripts/check-package.mjs` integration | bounded proof + integration |
 | `bff62f8` Windows package | The Windows platform package publishes as `getshrike-windows-x64`. | `scripts/release-manifest.mjs`, `scripts/stage-platform.mjs` | integration |
 | `7c5fd43` lockfile sync | `Cargo.lock` follows the workspace version. | release script + CI | integration |
-| `2a33ada` dependency pins | The version setter updates workspace dependency pins only. | `scripts/test/set-version.test.mjs` | regression |
+| `2a33ada` dependency pins | The version setter updates workspace dependency pins only, in either field order, and leaves third-party pins alone. | `every release shape updates workspace versions and is idempotent` (both pin orders); H12 | bounded proof |
+| `f4c7f4f` reordered Cargo pin | A `shrike-*` workspace dependency table updates its version regardless of whether `version` or `path` comes first. | `every release shape updates workspace versions and is idempotent`; H12; counterexample log | bounded proof |
 | `657dc93` / `f040801` npm propagation | Release smoke waits for npm propagation. | `.github/workflows` release job | integration |
 | `4453e5f` CodeQL | Alerts were cleared without changing analysis behavior. | corpus + full gates (no behavior delta) | n/a |
 | `99a3f05`, `37de47d` site CTA | Mobile CTA backdrop sizing. | visual check (no automated assertion) | n/a |
