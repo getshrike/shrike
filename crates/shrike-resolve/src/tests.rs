@@ -457,6 +457,73 @@ fn a_script_pointed_at_the_current_directory_is_not_a_glob() {
     );
 }
 
+/// The `eslint .` fix must hold for every spelling that normalizes back to the
+/// package directory, in the root package and in a nested workspace package.
+/// Before the guard, the empty relative path expanded to a `/` prefix at the
+/// root, and a nested package path expanded to every file under that package.
+#[test]
+fn directory_shaped_script_tokens_never_expand_to_package_files() {
+    for directory in ["", "packages/web"] {
+        for spelling in [".", "./", "./.", "src/..", ".//."] {
+            let prefix = |path: &str| {
+                if directory.is_empty() {
+                    path.to_string()
+                } else {
+                    format!("{directory}/{path}")
+                }
+            };
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path();
+            fs::create_dir_all(root.join(prefix("src"))).unwrap();
+            fs::create_dir_all(root.join(prefix("db"))).unwrap();
+            let manifest = format!(
+                r#"{{"name":"web","scripts":{{"lint":"eslint {spelling}","seed":"tsx db/seed.ts"}}}}"#
+            );
+            if directory.is_empty() {
+                fs::write(root.join("package.json"), manifest).unwrap();
+            } else {
+                fs::write(
+                    root.join("package.json"),
+                    r#"{"name":"repo","private":true,"workspaces":["packages/*"]}"#,
+                )
+                .unwrap();
+                fs::write(root.join(prefix("package.json")), manifest).unwrap();
+            }
+            fs::write(
+                root.join(prefix("src/index.ts")),
+                "export const value = 1;\n",
+            )
+            .unwrap();
+            fs::write(
+                root.join(prefix("src/other.ts")),
+                "export const other = 1;\n",
+            )
+            .unwrap();
+            fs::write(root.join(prefix("db/seed.ts")), "export const seed = 1;\n").unwrap();
+            let mut files = vec![
+                prefix("src/index.ts"),
+                prefix("src/other.ts"),
+                prefix("db/seed.ts"),
+            ];
+            if directory.is_empty() {
+                files.push("package.json".to_string());
+            } else {
+                files.push("package.json".to_string());
+                files.push(prefix("package.json"));
+            }
+            let resolver = Resolver::new(root, &files, &EngineConfig::default());
+            let package = resolver
+                .package_for(&prefix("src/index.ts"))
+                .unwrap_or_else(|| panic!("{directory:?} package"));
+            assert_eq!(
+                package.script_files,
+                BTreeSet::from([prefix("db/seed.ts")]),
+                "{directory:?} with `eslint {spelling}`"
+            );
+        }
+    }
+}
+
 #[test]
 fn resolves_paths_from_jsonc_tsconfig() {
     let temp = tempfile::tempdir().unwrap();
