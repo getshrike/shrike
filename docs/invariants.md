@@ -48,6 +48,7 @@ cargo test -p shrike-syntax --test typescript_oracle
 node scripts/check-parser-oracle.mjs   # regenerate with --write after a case change
 pnpm --filter getshrike test           # UTF-8 span bridge, daemon client
 pnpm --filter @shrike/receipts test    # receipt validation
+pnpm --filter @shrike/coverage --filter @shrike/similar --filter @shrike/mutation --filter @shrike/surface --filter @shrike/type-aware test
 node scripts/check-determinism.mjs     # byte-identical output across thread counts
 node scripts/check-invariants.mjs      # rows classified, numbered, and every workspace member covered or excluded
 node scripts/check-version-sync.mjs    # Cargo.lock matches the workspace version
@@ -168,6 +169,11 @@ cannot make a report disagree with its own records.
 | O3 | Every architecture cycle is the file projection of the non-trivial symbol SCCs, merged only when two SCCs share the identical file set. `size`, `symbols`, and `packages` are exact projections, and `path` is a closed walk of real edges inside its own cycle. | `crates/shrike-arch/src/analyze.rs::analyze` | proved | property: `every_cycle_is_an_scc_projection` (all 512 directed three-symbol graphs, checked against an independent reachability SCC oracle) |
 | O4 | With no dynamic usage, the unused-class set is exactly the defined classes minus static references. A class is deletable only in module scope or allowed global scope, never under advisory global scope or dynamic usage, and a removable class carries the exact whole-rule span. | `crates/shrike-css/src/scan.rs::analyze` | proved | property: `unused_classes_are_exactly_the_unreferenced_defined_set` (48 generated class sets across module, advisory-global, allowed-global, and dynamic modes) |
 | O5 | Every security candidate is summary-consistent and canonically ordered, `sanitized` is equivalent to `confidence == "unknown"`, sink and source are known values, spans lie inside the file, a sanitizer marks a flow sanitized instead of dropping it, and an empty report carries exactly the no-findings diagnostic. | `crates/shrike-security/src/scan.rs::analyze` | proved | property: `candidates_are_summary_consistent_and_sanitizers_are_preserved` (10 sinks × 4 sources × 5 taint forms = 200 cases) |
+| O6 | Coverage ingestion is a total projection of the snapshot and parsed input: one record per snapshot symbol in canonical file/symbol order, `summary` is the exact status partition, `files` is the sorted union of snapshot and coverage paths with exact symbol/covered counts, and `advisories` is exactly the uncovered ∩ live records. A missing coverage file yields `unknown`, never `uncovered`, and no coverage input can create a deletion candidate. | `packages/coverage/src/index.ts::analyzeCoverage` | proved | property: `coverage records, files, summary, and advisories are exact projections` (32 generated Istanbul/byte inputs), `every format is detected from the shape it parses` |
+| O7 | A similarity report is exactly the pairs the structural model scores at or above the requested threshold: scores are the rounded cosine of the emitted vectors, pairs are distinct and key-ordered, the list is ordered by `(score desc, a, b)` and capped by `maxCandidates`, and the cap emits one `candidates-truncated` diagnostic. Non-function kinds and empty spans never enter the model, the input hash depends only on model and body text, and a cached run equals an uncached run. | `packages/similar/src/index.ts::analyzeSimilar` | proved | property: `at threshold zero every scored pair is reported in canonical order` (2–6 generated functions × 12 seeds), `thresholds, caps, and disclaimers are exact projections` (12 seeds × 5 thresholds × 3 caps), `maxCandidates truncates and records exactly one diagnostic`, `non-functions and empty spans never enter the model`, `input hash and candidates depend only on the structural bodies`, `a cached run matches an uncached run` |
+| O8 | Mutation generation is a pure, bounded, canonical projection of source bytes: every mutant's `original` is exactly its span, no two mutants describe the same `(start, end, mutator)` edit, mutants are ordered by `(file, span.start, mutator)`, and `maxMutants` is a prefix of that order. Vendor paths, generated markers, public files, missing files, and files that execute at module load are skipped unless the corresponding opt-in is set. | `packages/mutation/src/index.ts::generateMutants`, `mutantsForSource`, `hasTopLevelSideEffect` | proved | property: `generated mutants describe exact, unique, canonical edits` (40 generated modules), `operator, boolean, optional-chain, and string mutants use the documented replacement`, `maxMutants is a prefix bound over the canonical order`, `vendor, generated, public, and side-effecting files are gated`, `module-load side effects are classified outside function bodies` |
+| O9 | The env surface search is one-sided: every statically read declaration is suppressed, and any dynamic access withdraws the whole family for that source file with exactly one blocker. Candidates are ordered by `(file, key, kind)`, `summary` counts each family and the blockers, a disabled family contributes nothing, and the cache is keyed by every input file's bytes and invalidates on content change. | `packages/surface/src/index.ts::analyzeSurface`, `envAnalysis`; `script.ts::scriptText` | proved | property: `env candidates are exactly the statically unread declarations` (32 seeds × 5 static forms + 4 dynamic forms), `every env file contributes declarations with its own line numbers`, `families are opt-in and disabled families contribute nothing`, `surface cache round-trips and invalidates on content`; bounded proof: `every accepted script tag boundary extracts only the script body` |
+| O10 | A type-aware report is total over its candidate list: exactly one record per input in canonical order, status is one of the three declared values, and `summary` is the exact status partition. Module and empty names use the fixed module reason, declaration files are confirmed live, and compiler errors, oversized programs, and invalid declaration offsets become `unknown`, never `confirmed-dead`. Cache reuse requires a matching program hash and corrupt entries are rebuilt. | `packages/type-aware/src/index.ts::analyzeTypeAware` | proved | property: `every candidate gets exactly one record in canonical order` (10 generated programs), `program limits and compiler errors turn every candidate unknown`, `cache reuse and corrupt-cache rebuild preserve the report`, `the program hash ignores the checkout directory` |
 
 ## Host, protocol, and receipts
 
@@ -262,10 +268,12 @@ counterexample.
   property, bounded proof, corpus, or state sequence, or is counterexample-backed
   by a recorded regression. An `out of scope` row is still permitted, but the
   audit forces it to be named in this section with a reason.
-- **Opt-in analysis semantics.** O1–O5 prove report/record projections and
-  deletability gates, not the semantic precision of clone grouping, complexity
-  scoring, architecture zone matching, class-usage scanning, or source-to-sink
-  taint. Those remain fixture- and corpus-covered.
+- **Opt-in analysis semantics.** O1–O10 prove report/record projections,
+  canonical order, bounded generation, and deletability gates, not the semantic
+  precision of clone grouping, complexity scoring, architecture zone matching,
+  class-usage scanning, source-to-sink taint, coverage-to-symbol attribution,
+  similarity recall, mutation adequacy, surface reference coverage, or
+  type-aware reference resolution. Those remain fixture- and corpus-covered.
 - **Catalog completeness is member-level.** The audit proves every workspace
   member is named by a row or listed in Coverage exclusions, and every row is
   classified. It cannot prove that every implicit invariant inside a covered
@@ -283,7 +291,6 @@ fails.
 
 | Member | Reason |
 | --- | --- |
-| `packages/coverage`, `packages/type-aware`, `packages/similar`, `packages/mutation`, `packages/surface` | Host-side optional analyses. Their reports are schema-checked by `scripts/validate-instances.mjs` and their behavior by package tests; none feeds the engine's deletion proof. |
 | `packages/plugins`, `packages/migrate`, `packages/reporters` | Adapters and projections: plugin manifests, config import, and report formatting. They transform inputs or outputs but do not compute reachability. |
 | `packages/agent`, `packages/action`, `packages/ts-runtime` | Thin integration surfaces: agent hooks/MCP, the GitHub Action wrapper, and the project TypeScript loader. They delegate to the CLI or the analyzed project. |
 | `packages/platform/*` | Native binary packaging metadata; no runtime analysis code. |
