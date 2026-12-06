@@ -113,8 +113,9 @@ recorded. This log keeps the cases that falsified a statement.
 | `eval-dynamic-code` | The same original statement failed for a file-scope `eval`: a widened module symbol legitimately has a singleton witness because the unknown, not an edge, is its root. | Invariant refined, not a product bug: R2 now allows singleton witnesses for widening roots (R6). |
 | `astro-destructured-props` | R11 claimed every component script binding stays live, but a destructuring pattern linked only its first name; `const { title, count } = Astro.props` left `title` reportable. | Product fix: link every binding in `declaration.names` (`edfafaf`); the corpus now protects all destructured props. |
 | `eslint-current-directory` | R12 claimed a package script names executed files, but `"lint": "eslint ."` normalized to the package directory and marked every file under it as a script entry. | Product fix: a token that normalizes back to the package directory names a directory, not a file (`4e9d805`). |
-| Corpus trailing-newline mutation | If classification depended on file length or a trailing newline, a semantics-preserving edit would change the report. | No counterexample found across 324 cases. |
-| Corpus leading-comment mutation | If classification depended on the first line's byte offset or on comments being absent, adding a comment would change the report. | No counterexample found across 324 cases. |
+| Corpus trailing-newline mutation | If classification depended on file length or a trailing newline, a semantics-preserving edit would change the report. | No counterexample found across 325 cases. |
+| Corpus leading-comment mutation | If classification depended on the first line's byte offset or on comments being absent, adding a comment would change the report. | No counterexample found across 325 cases. |
+| Oxc import-clause comment | Parser fidelity assumed every valid TypeScript module parses. TypeScript 5.9 accepts `import impl, // note\n { dead } from "./impl";`, but Oxc 0.90 reports `Unexpected token`. | Fail-closed: the module is unparsed and its symbols are protected from deletion. Recorded as a parser-fidelity gap; the fix belongs upstream or in a span-preserving preprocessing step. |
 
 ## Known gaps
 
