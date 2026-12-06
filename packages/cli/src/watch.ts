@@ -1,5 +1,5 @@
-import { watch, type FSWatcher } from "node:fs";
-import { sep } from "node:path";
+import { existsSync, watch, type FSWatcher } from "node:fs";
+import { join, sep } from "node:path";
 
 /** Path segments that never trigger a re-analysis. */
 const IGNORED = new Set([
@@ -26,8 +26,22 @@ export interface WatchHandle {
   close(): void;
 }
 
-function ignored(path: string): boolean {
-  return path.split(sep).some((segment) => IGNORED.has(segment));
+/**
+ * `coverage` names both generated reports and, rarely, a workspace package.
+ * A report has no manifest; a package does. Other ignored names stay ignored
+ * even with a manifest because published build output carries one.
+ */
+export function ignoredWatchPath(root: string, path: string): boolean {
+  let directory = "";
+  for (const segment of path.split(sep)) {
+    directory = directory === "" ? segment : join(directory, segment);
+    if (!IGNORED.has(segment)) continue;
+    if (segment === "coverage" && existsSync(join(root, directory, "package.json"))) {
+      continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -48,7 +62,7 @@ export function watchRepository(root: string, options: WatchOptions): WatchHandl
         pending.add(".");
       } else {
         const path = String(filename);
-        if (ignored(path)) return;
+        if (ignoredWatchPath(root, path)) return;
         pending.add(path.split(sep).join("/"));
       }
       if (timer) clearTimeout(timer);
