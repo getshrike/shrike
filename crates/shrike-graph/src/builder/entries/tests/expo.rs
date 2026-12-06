@@ -285,6 +285,124 @@ fn invalid_client_exports_are_build_errors_in_client_routes() {
     }
 }
 
+/// Finite model of the client-route export rule: every route role × client
+/// directive × export name × owning package. Next.js rejects a server-only
+/// export only from a `"use client"` page, layout, or route in a package that
+/// declares `next`; the same export in a server component, a non-route stem,
+/// or a React-only package stays legal.
+#[test]
+fn client_route_export_shapes_report_exactly_the_server_only_names() {
+    const ROLES: &[(&str, &str, &[&str])] = &[
+        (
+            "page",
+            "tsx",
+            &[
+                "metadata",
+                "generateMetadata",
+                "viewport",
+                "generateViewport",
+                "revalidate",
+            ],
+        ),
+        (
+            "layout",
+            "tsx",
+            &[
+                "metadata",
+                "generateMetadata",
+                "viewport",
+                "generateViewport",
+                "revalidate",
+            ],
+        ),
+        (
+            "route",
+            "ts",
+            &["metadata", "generateMetadata", "revalidate"],
+        ),
+        ("template", "tsx", &[]),
+        ("loading", "tsx", &[]),
+        ("error", "tsx", &[]),
+        ("not-found", "tsx", &[]),
+        ("widget", "tsx", &[]),
+    ];
+    const EXPORTS: &[&str] = &[
+        "metadata",
+        "generateMetadata",
+        "viewport",
+        "generateViewport",
+        "revalidate",
+        "dynamic",
+        "dynamicParams",
+        "fetchCache",
+        "runtime",
+        "preferredRegion",
+        "maxDuration",
+        "GET",
+    ];
+
+    let mut files: Vec<(String, String)> = vec![
+        (
+            "package.json".to_string(),
+            r#"{"name":"app","private":true,"dependencies":{"next":"^16.0.0","react":"^19.0.0"}}"#
+                .to_string(),
+        ),
+        (
+            "packages/plain/package.json".to_string(),
+            r#"{"name":"plain","private":true,"dependencies":{"react":"^19.0.0"}}"#.to_string(),
+        ),
+    ];
+    let mut expected: Vec<(String, String)> = Vec::new();
+    for (package_directory, package_uses_next) in [("", true), ("packages/plain/", false)] {
+        for &(role, extension, server_only) in ROLES {
+            for client in [true, false] {
+                for &name in EXPORTS {
+                    let directive = if client { "client" } else { "server" };
+                    let path = format!(
+                        "{package_directory}app/model/{role}/{directive}/{name}/{role}.{extension}"
+                    );
+                    let header = if client { "\"use client\";\n" } else { "" };
+                    let export = if name == "GET" || name.starts_with("generate") {
+                        format!("export function {name}() {{ return null; }}\n")
+                    } else {
+                        format!("export const {name} = 1;\n")
+                    };
+                    files.push((path.clone(), format!("{header}{export}")));
+                    if package_uses_next && client && server_only.contains(&name) {
+                        expected.push((path, name.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    let snapshot = snapshot(&files);
+    let mut found: Vec<(String, String)> = snapshot
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "invalid_client_export")
+        .map(|diagnostic| {
+            let message = &diagnostic.message;
+            let start = message.find('`').expect("opening quote") + 1;
+            let end = message[start..].find('`').expect("closing quote") + start;
+            assert_eq!(diagnostic.severity, shrike_core::Severity::Error);
+            assert!(diagnostic.actionable);
+            assert!(message.contains("fails the build"));
+            (
+                diagnostic.file.clone().expect("file"),
+                message[start..end].to_string(),
+            )
+        })
+        .collect();
+    found.sort();
+    expected.sort();
+    assert_eq!(expected.len(), 13);
+    assert_eq!(found, expected, "{:?}", snapshot.diagnostics);
+}
+
 #[test]
 fn invalid_server_exports_are_project_gated_warnings() {
     let next_snapshot = snapshot(&[

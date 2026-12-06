@@ -50,7 +50,7 @@ just one fixture.
 | `68381dd` cache config scope | `"use cache"` conventions are scoped to pages and layouts, not every file. | Corpus `use-cache` (20 cases) | property |
 | `d27ddff` framework exports per file type | Route export rules depend on the file's role (`page`, `layout`, `route`, client boundary). | Corpus `next-pages`, `next-config`, `monorepo-client-boundary` | property |
 | `84ea4ae` root-only conventions | Root-only Next.js files are recognized only at the app root. | Corpus route-group/monorepo cases | property |
-| `1a68ae0` invalid client export errors | The invalid client-export diagnostic is scoped to client components. | `packages/cli/test/diagnostics.test.mjs` | regression |
+| `1a68ae0` invalid client export errors | The invalid client-export diagnostic is scoped to client route roles and Next.js packages. | `client_route_export_shapes_report_exactly_the_server_only_names` (8 roles × 2 directives × 12 exports × 2 packages = 384 files); `packages/cli/test/diagnostics.test.mjs` | bounded proof |
 | `beb9c36` route conventions per package | Route conventions are scoped to each package root in a monorepo. | `moving_a_next_route_between_packages_moves_its_entry`; corpus `monorepo-client-boundary` (20 cases) | property |
 | `ce4e076` / `edbbaf0` plan grouping | A dead declaration and its barrel specifier share one batch. | `a_dead_declaration_and_its_barrel_specifier_share_a_batch`; `every_subset_keeps_declarations_with_their_barrel_specifiers` (256 subsets) | bounded proof |
 | `3b3f762` cascaded deletion | Removing a caller cascades through the whole dependency chain, and the batch verifies. | `every_chain_length_cascades_the_whole_chain` (lengths 1–12); `scripts/e2e-prune.mjs` cascade scenario | property + integration |
