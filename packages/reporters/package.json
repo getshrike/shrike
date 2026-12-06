@@ -1,6 +1,6 @@
 {
   "name": "@shrike/reporters",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "type": "module",
   "description": "SARIF, CodeClimate, GitLab, and GitHub projections of the cleanup report.",

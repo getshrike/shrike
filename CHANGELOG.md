@@ -4,6 +4,62 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] — 2026-12-07
+
+A speed, accuracy, and verification release. The engine now serves repeated
+requests from a resident Unix-socket daemon, analysis uses deterministic fast
+maps and parallel hashing, and the remaining catalog invariants are backed by
+bounded proofs. Accuracy fixes cover script entries, editing edge cases,
+coverage packages, and resolved bindings; the recorded benchmark clears the
+100× warm-delta target.
+
+### Added
+
+- A resident engine daemon and CLI routing over one Unix socket, with a
+  deterministic warm-delta benchmark and a 100× gate.
+- Cached verified analysis sidecars and lean delta snapshots, documented with
+  the cache-reuse contract.
+- A catalog of implicit invariants with executable evidence, a TypeScript
+  parser oracle, and property suites for graph, delta, plan, protocol, host,
+  release, receipts, CLI, site, and gate behavior.
+- An accuracy ledger mapping every historical fix commit to its regression
+  evidence, plus audits that reject manual or unaccounted evidence classes.
+
+### Changed
+
+- Analyzer internals use deterministic fast maps and parallel hashing; ordering
+  remains byte-identical across thread counts.
+- Child-process script entry scanning parses the AST and follows runtime string
+  literals only; import/export specifiers, dynamic imports, bare `require()`
+  sources, TypeScript type positions, and ambient module names no longer create
+  false entries.
+- Release version synchronization checks the workspace package section and
+  accepts `shrike-*` pins regardless of Cargo table field order.
+- Static keys in environment/config destructuring are reported as flags; the
+  GitHub Action base-ref precedence is shared in one helper.
+
+### Fixed
+
+- Preserve comments and commas when editing list clauses and default imports.
+- Credit every class binding that shares a local name, member reads through
+  local instances, and array-destructured initializers.
+- Keep imported helper symbols live through their use site, erase inline
+  type-only imports from actionable warnings, and stop treating unresolved
+  type-only imports as warnings.
+- Analyze a coverage package at the repository root, apply output-directory
+  rules while watching, and treat excluded workspace build targets as external.
+- Bound script tokens shaped like directories and script/child-process targets,
+  require a tag-name boundary for surface matches, and keep build evidence from
+  augmenting unrelated scans.
+- Stop daemon response buffering per chunk and tolerate a peer closing a split
+  harness connection.
+
+### Removed
+
+- The generated corpus `expected.json` projection, an unused hook command and
+  protocol alias, and the codebase-size goal document.
+- Host-specific absolute paths from recorded benchmark artifacts and eval notes.
+
 ## [1.6.0] — 2026-12-06
 
 A site release. The header Features menu now leads to six dedicated feature

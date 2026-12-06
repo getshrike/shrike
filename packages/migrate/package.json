@@ -1,6 +1,6 @@
 {
   "name": "@shrike/migrate",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "type": "module",
   "description": "Read Knip, Fallow, jscpd, ts-prune, depcheck, and unimported configs into a Shrike config.",
