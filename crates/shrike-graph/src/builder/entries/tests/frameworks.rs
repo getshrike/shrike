@@ -891,6 +891,76 @@ fn destructured_component_script_bindings_stay_live_with_the_component() {
     }
 }
 
+/// The template is opaque, so every binding a component script exposes must
+/// stay live with the component module. The historical bug linked only the
+/// first name of a destructuring pattern; this model exercises the binding
+/// shapes the parser can produce, not just one comma-separated list.
+#[test]
+fn every_component_script_destructuring_shape_keeps_its_bindings_live() {
+    struct Shape {
+        declaration: &'static str,
+        bindings: &'static [&'static str],
+    }
+    const SHAPES: &[Shape] = &[
+        Shape {
+            declaration: "const { alpha, beta } = Astro.props;",
+            bindings: &["alpha", "beta"],
+        },
+        Shape {
+            declaration: "const { alpha: renamed } = Astro.props;",
+            bindings: &["renamed"],
+        },
+        Shape {
+            declaration: "const { alpha = 1 } = Astro.props;",
+            bindings: &["alpha"],
+        },
+        Shape {
+            declaration: "const { alpha, ...rest } = Astro.props;",
+            bindings: &["alpha", "rest"],
+        },
+        Shape {
+            declaration: "const { nested: { deep } } = Astro.props;",
+            bindings: &["deep"],
+        },
+        Shape {
+            declaration: "const { list: [first, second] } = Astro.props;",
+            bindings: &["first", "second"],
+        },
+        Shape {
+            declaration: "let { alpha: renamed, beta } = Astro.props;",
+            bindings: &["renamed", "beta"],
+        },
+        Shape {
+            declaration: "const { a: { b: renamed }, c = 1, ...rest } = Astro.props;",
+            bindings: &["renamed", "c", "rest"],
+        },
+    ];
+    for shape in SHAPES {
+        let source = format!("---\n{}\n---\n<p>template</p>\n", shape.declaration);
+        let snapshot = snapshot(&[
+            (
+                "src/main.test.ts",
+                "import App from './App.astro';\nApp();\n",
+            ),
+            ("src/App.astro", source.as_str()),
+        ]);
+        for name in shape.bindings {
+            let key = format!("src/App.astro#{name}");
+            assert!(
+                snapshot.is_live(&key),
+                "{}: {key} is not live: {:?}",
+                shape.declaration,
+                snapshot.candidates
+            );
+            assert!(
+                !snapshot.is_candidate(&key),
+                "{}: a template binding is never a deletion candidate: {key}",
+                shape.declaration
+            );
+        }
+    }
+}
+
 #[test]
 fn modern_declaration_files_are_public_api() {
     let snapshot = snapshot(&[
