@@ -15,6 +15,9 @@ function writeSummary(text) {
   if (path) (0, import_node_fs.appendFileSync)(path, `${text}
 `);
 }
+function baseRef(configured, env = process.env) {
+  return configured || env.GITHUB_BASE_REF || "origin/main";
+}
 function isForkPullRequest() {
   const eventName = process.env.GITHUB_EVENT_NAME ?? "";
   if (!eventName.startsWith("pull_request")) return false;
@@ -180,7 +183,7 @@ Outcome: **${outcome}**
 // src/main.ts
 function run() {
   const root = process.env.GITHUB_WORKSPACE ?? process.cwd();
-  const base = input("base") || process.env.GITHUB_BASE_REF || "origin/main";
+  const base = baseRef(input("base"), process.env);
   const mode = input("mode", "delta");
   const maxItems = Number(input("max-items", "0"));
   const failOn = input("fail-on", "never");
