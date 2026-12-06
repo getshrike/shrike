@@ -11,6 +11,7 @@ import {
   auditCoverage,
   auditEvidence,
   auditInvariants,
+  evidencePaths,
   evidenceTokens,
   loadWorkspaceMembers,
   parseCoverageExclusions,
@@ -156,13 +157,14 @@ test("every checked-in workspace member is covered or excluded", () => {
   assert.deepEqual(auditCoverage(doc, members), []);
 });
 
-test("evidence tokens are unique snake_case citations", () => {
+test("evidence tokens are unique non-path citations", () => {
   const doc = table([[
     "S1",
     "proved",
-    "property: `some_property_name`, `case`, `notSnake`, `two_words`",
+    "property: `some_property_name`, `case`, `notSnake`, `two_words`, `crates/a/src/lib.rs::f`, `a/b`",
   ]]);
-  assert.deepEqual(evidenceTokens(doc), ["some_property_name", "two_words"]);
+  assert.deepEqual(evidenceTokens(doc), ["case", "notSnake", "some_property_name", "two_words"]);
+  assert.deepEqual(evidencePaths(doc), ["crates/a/src/lib.rs"]);
 });
 
 test("every evidence token must exist in non-doc source", (t) => {
@@ -178,5 +180,10 @@ test("every evidence token must exist in non-doc source", (t) => {
   const missing = table([["S1", "proved", "property: `missing_property`"]]);
   assert.deepEqual(auditEvidence(missing, root), [
     "evidence token `missing_property` is not present in non-doc source",
+  ]);
+
+  const moved = table([["S1", "proved", "property: `crates/missing/src/lib.rs::gone`"]]);
+  assert.deepEqual(auditEvidence(moved, root), [
+    "evidence path `crates/missing/src/lib.rs` does not exist",
   ]);
 });

@@ -8,8 +8,9 @@
  *   - out of scope: named in Known gaps with the reason it is not modeled
  *
  * The gate also requires unique, contiguous family numbering, so a new family
- * cannot be half-enumerated without failing. Every snake_case evidence token
- * must appear in non-doc source, so a renamed test cannot leave stale evidence.
+ * cannot be half-enumerated without failing. Every text evidence token must
+ * appear in non-doc source and every cited source path must exist, so a renamed
+ * test or moved module cannot leave stale evidence.
  * Finally, every Cargo/pnpm workspace member must be named by a row or listed
  * in Coverage exclusions.
  */
@@ -98,7 +99,6 @@ export function auditInvariants(doc) {
   return { rows, problems };
 }
 
-const EVIDENCE_TOKEN = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
 const EVIDENCE_EXTENSIONS = new Set([
   ".rs",
   ".ts",
@@ -111,16 +111,34 @@ const EVIDENCE_EXTENSIONS = new Set([
 ]);
 const EVIDENCE_SKIP = new Set(["target", "node_modules", ".git", ".shrike", "dist", ".next", "docs"]);
 
-/** Snake_case test or helper names cited by an invariant row's evidence cell. */
+const STATUS_TEXT = new Set(["proved", "counterexample-backed", "out of scope"]);
+const SOURCE_PATH = /^(?:crates|packages|scripts|schemas|benchmarks)\//;
+
+/** Text evidence tokens: test names, fields, and concepts rather than paths. */
 export function evidenceTokens(doc) {
   const tokens = new Set();
   for (const row of parseInvariantRows(doc)) {
     if (row.cells.length !== 5) continue;
     for (const match of row.cells[4].matchAll(/`([^`]+)`/g)) {
-      if (EVIDENCE_TOKEN.test(match[1])) tokens.add(match[1]);
+      const token = match[1];
+      if (STATUS_TEXT.has(token) || token.includes("/") || /\.[a-z0-9]+$/i.test(token)) continue;
+      tokens.add(token);
     }
   }
   return [...tokens].sort();
+}
+
+/** Cited source paths, with any `::item` suffix removed. */
+export function evidencePaths(doc) {
+  const paths = new Set();
+  for (const row of parseInvariantRows(doc)) {
+    if (row.cells.length !== 5) continue;
+    for (const match of row.cells[4].matchAll(/`([^`]+)`/g)) {
+      const path = match[1].split("::")[0];
+      if (SOURCE_PATH.test(path)) paths.add(path);
+    }
+  }
+  return [...paths].sort();
 }
 
 function evidenceSource(root) {
@@ -151,12 +169,21 @@ function evidenceSource(root) {
   return parts.join("\n");
 }
 
-/** Every snake_case evidence token must name code that still exists. */
+/** Every evidence token and source path must still exist. */
 export function auditEvidence(doc, root) {
   const source = evidenceSource(root);
-  return evidenceTokens(doc)
-    .filter((token) => !source.includes(token))
-    .map((token) => `evidence token \`${token}\` is not present in non-doc source`);
+  const problems = [];
+  for (const token of evidenceTokens(doc)) {
+    if (!source.includes(token)) {
+      problems.push(`evidence token \`${token}\` is not present in non-doc source`);
+    }
+  }
+  for (const path of evidencePaths(doc)) {
+    if (!existsSync(join(root, path))) {
+      problems.push(`evidence path \`${path}\` does not exist`);
+    }
+  }
+  return problems;
 }
 
 /** Expand one workspace pattern such as `crates/*` into existing directories. */
