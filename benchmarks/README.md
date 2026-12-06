@@ -33,6 +33,9 @@ node benchmarks/engine.mjs --files 10000 --runs 5
 # Resident daemon: repeated warm delta over one socket (100x target)
 node benchmarks/daemon.mjs --files 10000 --runs 30
 
+# Opt-in flags analyzer: labeled destructuring accuracy, before/after two engines
+node benchmarks/flags-accuracy.mjs --before <engine> --after <engine>
+
 # Render the report and run the gate
 node benchmarks/report.mjs benchmarks/results/2026-12-02.json
 node benchmarks/verify.mjs benchmarks/results/2026-12-02.json

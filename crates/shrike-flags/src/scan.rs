@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use oxc_ast::ast::{
     BindingIdentifier, BindingPattern, BindingPatternKind, CallExpression,
     ComputedMemberExpression, ExportNamedDeclaration, Expression, IdentifierReference, IfStatement,
-    Statement, StaticMemberExpression, UnaryOperator, VariableDeclaration,
+    PropertyKey, Statement, StaticMemberExpression, UnaryOperator, VariableDeclaration,
 };
 use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk;
@@ -112,6 +112,28 @@ fn env_prefix_len(path: &[String]) -> Option<usize> {
 
 fn is_flag_object(name: &str) -> bool {
     FLAG_OBJECTS.contains(&name)
+}
+
+fn property_name<'a>(key: &'a PropertyKey<'a>) -> Option<&'a str> {
+    match key {
+        PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.as_str()),
+        PropertyKey::StringLiteral(literal) => Some(literal.value.as_str()),
+        _ => None,
+    }
+}
+
+/// The provider a destructuring initializer reads from, when the whole
+/// initializer is a flag container (`process.env`, `import.meta.env`, or a
+/// known flag object). A narrower path such as `process.env.NODE_ENV` is a
+/// value, not a container.
+fn container_provider(path: &[String]) -> Option<&'static str> {
+    if env_prefix_len(path) == Some(path.len()) {
+        Some("env")
+    } else if path.last().is_some_and(|name| is_flag_object(name)) {
+        Some("config")
+    } else {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -233,6 +255,28 @@ impl<'a> Visit<'a> for FactCollector<'_> {
     fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
         let line_prefix = line_prefix_is_whitespace(self.source, declaration.span.start as usize);
         for declarator in &declaration.declarations {
+            if let Some(provider) = declarator
+                .init
+                .as_ref()
+                .and_then(path_segments)
+                .as_deref()
+                .and_then(container_provider)
+                && let BindingPatternKind::ObjectPattern(pattern) = &declarator.id.kind
+            {
+                for property in &pattern.properties {
+                    match property_name(&property.key) {
+                        Some(name) => {
+                            self.add_read(name.to_string(), provider, property.key.span());
+                        }
+                        None => self.dynamic = true,
+                    }
+                }
+                if pattern.rest.is_some() {
+                    // A rest binding can read any remaining key, so retirement
+                    // evidence cannot claim the container is fully enumerated.
+                    self.dynamic = true;
+                }
+            }
             let Some(identifier) = simple_binding(&declarator.id) else {
                 continue;
             };
