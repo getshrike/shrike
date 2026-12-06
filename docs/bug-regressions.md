@@ -50,7 +50,7 @@ just one fixture.
 | `3b3f762` cascaded deletion | Removing a caller cascades through the whole dependency chain, and the batch verifies. | `every_chain_length_cascades_the_whole_chain` (lengths 1–12); `scripts/e2e-prune.mjs` cascade scenario | property + integration |
 | `bb976ed` surface script close | A component `<script>` closes correctly when trailing content follows the end tag. | `packages/surface/test/script.test.mjs` | regression |
 | `69f42bf`, `d06a3d2` AST analyzers | Security, flags, CSS, mutation, similar, and surface analyzers parse syntax instead of matching text. | `crates/shrike-{security,flags,css}/src/tests.rs`, `packages/{mutation,similar,surface}/test` | regression |
-| `b298ca6` dependency bucketing | Dependency ownership is bucketed linearly and uses real package names, including scoped and `.bin` links. | `packages/cli/test/dependencies.test.mjs` (scoped package, `.bin`, mixed case, URLs) | regression |
+| `b298ca6` dependency bucketing | Dependency ownership is bucketed linearly and uses real package names, including scoped and `.bin` links. | `packages/cli/test/dependencies.test.mjs` (scoped package, `.bin`, mixed case, URLs); `dependencies.properties.test.mjs` (96 generated workspaces, order invariance) | property |
 | `8a774a5` verifier fail-closed | An unverified check cannot produce a `verified` outcome; worktree dependencies are linked for checks. | `packages/verifier/test/classify.test.mjs`, `test-impact.test.mjs`, `packages/cli/test/git.test.mjs` | regression |
 
 ## Host, CLI, and protocol
@@ -92,9 +92,6 @@ They are candidates for the next property upgrade:
 - **Resolver export maps** (`f96f7a6`, `433a481`): generate random
   `package.json` `exports`/`imports` maps and ancestor `tsconfig` chains, then
   assert resolution is total or explicitly external.
-- **Dependency buckets** (`b298ca6`): generate manifests with nested
-  workspaces, scoped names, and `.bin` links, and assert analysis is invariant
-  under file order.
 - **Next.js scoping** (`1279b9d`–`beb9c36`): the corpus covers false positives;
   add a metamorphic case that moving a route between the app root and a nested
   package flips the expected entry set.
