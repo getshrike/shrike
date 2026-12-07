@@ -1,0 +1,212 @@
+//! Exhaustive property checks for deletion batching.
+//!
+//! The historical failure was a declaration and its barrel specifier landing in
+//! different batches: the first batch deleted the declaration while the live
+//! barrel still named it. This harness enumerates every subset of a small graph
+//! with three declarations, their three re-exports, and two unrelated symbols,
+//! so the grouping rule is checked for all 256 inputs rather than one layout.
+
+use std::collections::{BTreeSet, HashMap};
+
+use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, EngineConfig, PROTOCOL_VERSION, Span};
+use shrike_delta::{Cascade, CommitRef, DeltaItem, DeltaReport, HeadRef, Trigger};
+use shrike_graph::{EdgeRecord, GraphSnapshot, SymbolRecord};
+use shrike_plan::build_plan;
+
+const DECLS: [&str; 3] = ["d0", "d1", "d2"];
+const UNRELATED: [&str; 2] = ["u0", "u1"];
+
+fn symbol(file: &str, name: &str, kind: &str) -> SymbolRecord {
+    SymbolRecord {
+        key: format!("{file}#{name}"),
+        name: name.to_string(),
+        kind: kind.to_string(),
+        file: file.to_string(),
+        span: Span::new(0, 1, 1, 1),
+        declarator_span: None,
+        exported: true,
+        entry: false,
+        public_api: false,
+        generated: false,
+        type_only: false,
+        lines: 1,
+    }
+}
+
+fn re_export(name: &str) -> EdgeRecord {
+    EdgeRecord {
+        source: format!("lib/index.ts#{name}"),
+        target: format!("lib/a.ts#{name}"),
+        kind: "re-export".to_string(),
+        certainty: "certain".to_string(),
+        file: "lib/index.ts".to_string(),
+        span: Span::new(0, 1, 1, 1),
+    }
+}
+
+fn all_symbols() -> Vec<SymbolRecord> {
+    let mut symbols = Vec::new();
+    for name in DECLS {
+        symbols.push(symbol("lib/a.ts", name, "function"));
+        symbols.push(symbol("lib/index.ts", name, "re-export"));
+    }
+    for name in UNRELATED {
+        symbols.push(symbol("lib/b.ts", name, "function"));
+    }
+    symbols
+}
+
+fn snapshot(symbols: Vec<SymbolRecord>) -> GraphSnapshot {
+    GraphSnapshot {
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
+        protocol_version: PROTOCOL_VERSION.to_string(),
+        tool_version: "test".to_string(),
+        config_hash: "config".to_string(),
+        resolver_hash: "resolver".to_string(),
+        files: Vec::new(),
+        symbols,
+        modules: Vec::new(),
+        entries: Vec::new(),
+        edges: DECLS.iter().map(|name| re_export(name)).collect(),
+        sccs: Vec::new(),
+        live: Vec::new(),
+        candidates: Vec::new(),
+        unused_files: Vec::new(),
+        internal_only: Vec::new(),
+        witnesses: Vec::new(),
+        proofs: Vec::new(),
+        unknowns: Vec::new(),
+        diagnostics: Vec::new(),
+        graph_hash: "graph".to_string(),
+    }
+}
+
+fn item(record: &SymbolRecord) -> DeltaItem {
+    DeltaItem {
+        symbol: record.key.clone(),
+        kind: record.kind.clone(),
+        file: record.file.clone(),
+        last_witness: Vec::new(),
+        trigger: Trigger {
+            file: record.file.clone(),
+            kind: "reference".to_string(),
+            change: "removed".to_string(),
+            certainty: "certain".to_string(),
+        },
+        confidence: "certain".to_string(),
+        estimated_lines: record.lines,
+    }
+}
+
+fn delta(selected: &[&SymbolRecord]) -> DeltaReport {
+    DeltaReport {
+        schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
+        base: CommitRef {
+            r#ref: None,
+            commit: "a".to_string(),
+        },
+        head: HeadRef {
+            commit: "b".to_string(),
+            dirty: false,
+        },
+        newly_dead: selected.iter().map(|record| item(record)).collect(),
+        newly_dead_files: Vec::new(),
+        cascade: Cascade {
+            symbols: 0,
+            files: 0,
+            lines: 0,
+        },
+        batches: Vec::new(),
+        incomparable: None,
+        diagnostics: Vec::new(),
+    }
+}
+
+fn selected(mask: u16, symbols: &[SymbolRecord]) -> BTreeSet<String> {
+    symbols
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| mask & (1 << index) != 0)
+        .map(|(_, symbol)| symbol.key.clone())
+        .collect()
+}
+
+#[test]
+fn every_subset_keeps_declarations_with_their_barrel_specifiers() {
+    let symbols = all_symbols();
+    let config = EngineConfig::default();
+    for mask in 0..(1 << symbols.len()) {
+        let chosen = selected(mask, &symbols);
+        let chosen_symbols: Vec<&SymbolRecord> = symbols
+            .iter()
+            .filter(|symbol| chosen.contains(&symbol.key))
+            .collect();
+        let snapshot = snapshot(symbols.clone());
+        let plan = build_plan(&snapshot, &delta(&chosen_symbols), &config);
+
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        for (index, batch) in plan.batches.iter().enumerate() {
+            for key in &batch.symbols {
+                let previous = seen.insert(key.as_str(), index);
+                assert!(
+                    previous.is_none(),
+                    "mask {mask:#011b}: {key} appears in more than one batch"
+                );
+            }
+        }
+        assert_eq!(
+            seen.len(),
+            chosen.len(),
+            "mask {mask:#011b}: plan does not cover every selected symbol, seen={seen:?}"
+        );
+        for key in &chosen {
+            assert!(
+                seen.contains_key(key.as_str()),
+                "mask {mask:#011b}: selected {key} is missing from the plan"
+            );
+        }
+        for name in DECLS {
+            let declaration = format!("lib/a.ts#{name}");
+            let alias = format!("lib/index.ts#{name}");
+            if chosen.contains(&declaration) && chosen.contains(&alias) {
+                assert_eq!(
+                    seen.get(declaration.as_str()),
+                    seen.get(alias.as_str()),
+                    "mask {mask:#011b}: {declaration} and its specifier {alias} split batches"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_subset_has_an_order_independent_plan() {
+    let mut symbols = all_symbols();
+    let config = EngineConfig::default();
+    for mask in 0..(1 << symbols.len()) {
+        let chosen = selected(mask, &symbols);
+        let chosen_symbols: Vec<&SymbolRecord> = symbols
+            .iter()
+            .filter(|symbol| chosen.contains(&symbol.key))
+            .collect();
+        let forward = build_plan(&snapshot(symbols.clone()), &delta(&chosen_symbols), &config);
+
+        symbols.reverse();
+        let chosen_symbols: Vec<&SymbolRecord> = symbols
+            .iter()
+            .filter(|symbol| chosen.contains(&symbol.key))
+            .collect();
+        let reversed = build_plan(&snapshot(symbols.clone()), &delta(&chosen_symbols), &config);
+        symbols.reverse();
+
+        assert_eq!(
+            forward.id, reversed.id,
+            "mask {mask:#011b}: plan id depends on input order"
+        );
+        assert_eq!(
+            serde_json::to_value(&forward.batches).expect("forward batches"),
+            serde_json::to_value(&reversed.batches).expect("reversed batches"),
+            "mask {mask:#011b}: batches depend on input order"
+        );
+    }
+}
