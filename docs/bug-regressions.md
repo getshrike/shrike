@@ -65,6 +65,8 @@ just one fixture.
 | `b298ca6` dependency bucketing | Dependency ownership is bucketed linearly and uses real package names, including scoped and `.bin` links. | `packages/cli/test/dependencies.test.mjs` (scoped package, `.bin`, mixed case, URLs); `dependencies.properties.test.mjs` (96 generated workspaces, order invariance) | property |
 | `8a774a5` verifier fail-closed | An unverified check cannot produce a `verified` outcome; worktree dependencies are linked for checks. | `the outcome lattice never verifies an unproven check` (full input domain, 9 classifications, every pair); H11; `test-impact.test.mjs`, `packages/cli/test/git.test.mjs` | bounded proof |
 
+| `3b463e3` / `a1847e8` / `0fc8033` / `a3293cf` / `522b3d4` / `fdb6071` / `85f304f` / `6cc8004` squash-merged fix hashes | Squash merging a PR changes commit addresses; these are the same fixes already documented above. | `scripts/check-regressions.mjs` | bounded proof |
+
 ## Host, CLI, and protocol
 
 | Fix | Behavior it established | Evidence | Class |
