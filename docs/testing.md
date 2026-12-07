@@ -139,6 +139,19 @@ Budgets: 1,000 files ≤ 1.5 s cold / ≤ 400 ms warm; 10,000 files ≤ 6 s cold
 machine-specific — report the machine and commit with any measurement, and
 never treat a local number as a CI gate.
 
+The resident-daemon benchmark isolates the engine request from host work:
+
+```bash
+cargo build --release -p shrike-engine
+node benchmarks/daemon.mjs --files 10000 --runs 30
+```
+
+It exits non-zero unless the warm delta median beats the 100x target, the
+planted symbol is present, and repeated calls return identical JSON. A measured
+run on 2026-12-06 recorded a 0.49 ms median against a 362.5 ms baseline
+(743x). That number is the protocol round trip; a warm CLI `delta` also pays
+for the base and head snapshot payloads and host-side suppression scanning.
+
 `pnpm bench:verify` checks generator determinism, label invariants, scoring on
 hand-computed examples, and result shape. It runs in `node scripts/check.mjs`.
 Committed observations, including machine metadata and tool versions, live in
