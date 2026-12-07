@@ -12,3 +12,4 @@ serde = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+shrike-syntax = { workspace = true }
