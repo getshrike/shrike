@@ -55,6 +55,31 @@ mod tests {
     }
 
     #[test]
+    fn symbol_keys_recover_the_file_when_components_avoid_the_separator() {
+        let files = [
+            "src/a.ts",
+            "src/A.ts",
+            "src/café.ts",
+            "src/with space.ts",
+            ".hidden/x.ts",
+            "src/a.b.c",
+            "src/emoji-🙂.ts",
+        ];
+        let names = ["foo", "$value", "_private", "café", "default", "__module__"];
+        let mut checked = 0;
+        for file in files {
+            for name in names {
+                assert!(!file.contains('#') && !name.contains('#'));
+                let key = symbol_key(file, name);
+                assert_eq!(file_of_symbol_key(&key), file, "{key}");
+                assert_eq!(key.matches('#').count(), 1, "{key}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, files.len() * names.len());
+    }
+
+    #[test]
     fn declaration_and_component_paths_cover_modern_spellings() {
         assert!(is_declaration_file("src/types.d.ts"));
         assert!(is_declaration_file("src/types.d.mts"));

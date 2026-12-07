@@ -69,50 +69,112 @@ fn a_lint_target_directory_is_not_a_script_entry() {
     }
 }
 
+/// Finite model of script entry detection: package scripts, workflow `run:`
+/// scalars, and static child-process literals mark a file as an entry, and the
+/// reference resolves importer-relative before repository-root. Comments,
+/// template interpolation, a non-`run` workflow key, and a literal in a module
+/// that never imports `child_process` do not mark anything.
 #[test]
 fn workflow_runs_and_child_process_calls_are_script_entries() {
     let snapshot = snapshot(&[
         (
             "package.json",
-            r#"{"name":"ci-scripts","private":true,"scripts":{"check":"node scripts/check.mjs"}}"#,
+            r#"{"name":"ci-scripts","private":true,"scripts":{"check":"node scripts/pkg.mjs","tools":"tsx tools/runner.mjs"}}"#,
         ),
         (
             ".github/workflows/ci.yml",
-            "name: ci\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/ci-run.mjs --strict\n      - run: |\n          node scripts/block.mjs\n",
+            "name: node scripts/not-a-run-target.mjs\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/single.mjs --strict\n      - run: |\n          node scripts/block.mjs\n",
         ),
         (
-            "scripts/check.mjs",
-            "import { spawnSync } from \"node:child_process\";\nconst steps = [[\"child\", [\"scripts/spawned.mjs\"]]];\nfor (const [, args] of steps) {\n  spawnSync(process.execPath, args);\n}\n",
+            "scripts/pkg.mjs",
+            "import { spawnSync } from \"node:child_process\";\n// spawnSync(process.execPath, [\"scripts/commented.mjs\"]);\nconst name = \"dynamic\";\nconst steps = [[\"child\", [\"scripts/child.mjs\"]], [`scripts/${name}.mjs`]];\nfor (const [, args] of steps) {\n  spawnSync(process.execPath, args);\n}\n",
         ),
         (
-            "scripts/spawned.mjs",
-            "export function spawnedHelper() { return 1; }\nspawnedHelper();\n",
+            "scripts/child.mjs",
+            "import { spawnSync } from \"node:child_process\";\nimport { helper } from \"./helper.mjs\";\nspawnSync(process.execPath, [\"scripts/transitive.mjs\"]);\nhelper();\n",
         ),
         (
-            "scripts/ci-run.mjs",
-            "export function ciRun() { return 1; }\nciRun();\n",
+            "scripts/transitive.mjs",
+            "import { spawnSync } from \"node:child_process\";\nspawnSync(process.execPath, [\"scripts/deep.mjs\"]);\n",
+        ),
+        ("scripts/deep.mjs", "export const deep = 1;\n"),
+        (
+            "scripts/helper.mjs",
+            "export function helper() { return 1; }\nexport function untaken() { return 2; }\n",
+        ),
+        ("scripts/single.mjs", "export const single = 1;\n"),
+        ("scripts/block.mjs", "export const block = 1;\n"),
+        ("scripts/root-only.mjs", "export const rootOnly = 1;\n"),
+        ("scripts/orphan.mjs", "export const orphaned = 1;\n"),
+        ("shared.mjs", "export const rootShadowed = 1;\n"),
+        (
+            "src/strings.mjs",
+            "export const lookalike = \"scripts/lookalike.mjs\";\n",
         ),
         (
-            "scripts/block.mjs",
-            "export function blockRun() { return 1; }\nblockRun();\n",
+            "scripts/lookalike.mjs",
+            "export const lookalikeTarget = 1;\n",
         ),
         (
-            "scripts/orphan.mjs",
-            "export function orphaned() { return 1; }\norphaned();\n",
+            "tools/runner.mjs",
+            "import { spawnSync } from \"node:child_process\";\nfor (const target of [\"./shared.mjs\", \"scripts/local.mjs\", \"scripts/root-only.mjs\", \"tools/own.mjs\", \"https://example.com/scripts/remote.mjs\"]) {\n  spawnSync(process.execPath, [target]);\n}\n",
         ),
+        ("tools/shared.mjs", "export const localShared = 1;\n"),
+        ("tools/scripts/local.mjs", "export const local = 1;\n"),
+        ("tools/own.mjs", "export const own = 1;\n"),
     ]);
     let entries = entry_symbols(&snapshot);
-    for key in [
-        "scripts/check.mjs#__module__",
-        "scripts/spawned.mjs#__module__",
-        "scripts/ci-run.mjs#__module__",
+    let mut module_entries: Vec<&str> = entries
+        .iter()
+        .copied()
+        .filter(|key| key.ends_with("#__module__"))
+        .collect();
+    module_entries.sort_unstable();
+    let mut expected = [
+        "scripts/pkg.mjs#__module__",
+        "scripts/single.mjs#__module__",
         "scripts/block.mjs#__module__",
+        "scripts/child.mjs#__module__",
+        "scripts/transitive.mjs#__module__",
+        "scripts/deep.mjs#__module__",
+        "tools/runner.mjs#__module__",
+        "tools/shared.mjs#__module__",
+        "scripts/root-only.mjs#__module__",
+        "tools/scripts/local.mjs#__module__",
+        "tools/own.mjs#__module__",
+    ];
+    expected.sort_unstable();
+    // Known over-approximation (recorded in the counterexample log): the
+    // lexer-light scan follows every static script-extension literal in a
+    // `child_process` module, including this import specifier, so the imported
+    // helper's module symbol is an entry. Pin that behavior so a future AST
+    // narrowing changes this model deliberately.
+    let mut expected_with_import = expected.to_vec();
+    expected_with_import.push("scripts/helper.mjs#__module__");
+    expected_with_import.sort_unstable();
+    assert_eq!(module_entries, expected_with_import, "{entries:?}");
+    for key in [
+        "scripts/commented.mjs#__module__",
+        "scripts/dynamic.mjs#__module__",
+        "scripts/not-a-run-target.mjs#__module__",
+        "scripts/lookalike.mjs#__module__",
+        "scripts/orphan.mjs#__module__",
+        "shared.mjs#__module__",
     ] {
-        assert!(entries.contains(&key), "missing {key}: {entries:?}");
+        assert!(
+            !entries.contains(&key),
+            "unexpected entry {key}: {entries:?}"
+        );
     }
     assert!(
-        !entries.contains(&"scripts/orphan.mjs#__module__"),
-        "an unreferenced script stays a candidate: {entries:?}"
+        snapshot.is_live("scripts/helper.mjs#helper"),
+        "an imported helper stays live: {:?}",
+        snapshot.candidates
+    );
+    assert!(
+        snapshot.is_candidate("scripts/helper.mjs#untaken"),
+        "an entry protects its module symbol, not an unused export: {:?}",
+        snapshot.candidates
     );
     assert!(
         snapshot.is_candidate("scripts/orphan.mjs#orphaned"),
@@ -179,6 +241,218 @@ fn github_action_direct_source_entry_is_live() {
         "the action entry imports the helper: {:?}",
         snapshot.candidates
     );
+}
+
+/// Finite model of GitHub Action bundle mapping: `runs.main`/`pre`/`post` for
+/// a `node*` action resolve to the exact analyzed file, or strip one output
+/// prefix (`dist`, `build`, `out`, `bundle`, `lib`, `esm`, `cjs`), drop the
+/// extension, and try `src/`, `source/`, then the package root across every
+/// module extension. Docker and composite actions, a missing source, no
+/// `runs`, and no `using` produce no entry. YAML order and quoting do not
+/// matter.
+#[test]
+fn action_bundle_shapes_map_to_exactly_their_source_entries() {
+    struct Case {
+        directory: &'static str,
+        manifest: &'static str,
+        body: &'static str,
+        sources: &'static [&'static str],
+        expected: &'static [&'static str],
+    }
+    let cases = [
+        Case {
+            directory: "dist",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/main.cjs\n",
+            sources: &["src/main.ts"],
+            expected: &["src/main.ts"],
+        },
+        Case {
+            directory: "build",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node20\n  main: build/tool.js\n",
+            sources: &["source/tool.ts"],
+            expected: &["source/tool.ts"],
+        },
+        Case {
+            directory: "pre",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node16\n  pre: out/pre.mjs\n",
+            sources: &["src/pre.ts"],
+            expected: &["src/pre.ts"],
+        },
+        Case {
+            directory: "post",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  post: bundle/post.js\n",
+            sources: &["src/post.ts"],
+            expected: &["src/post.ts"],
+        },
+        Case {
+            directory: "lib",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: lib/lib.js\n",
+            sources: &["src/lib.ts"],
+            expected: &["src/lib.ts"],
+        },
+        Case {
+            directory: "esm",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: esm/esm.js\n",
+            sources: &["src/esm.ts"],
+            expected: &["src/esm.ts"],
+        },
+        Case {
+            directory: "cjs",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: cjs/cjs.js\n",
+            sources: &["src/cjs.ts"],
+            expected: &["src/cjs.ts"],
+        },
+        Case {
+            directory: "exact",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/direct.ts\n",
+            sources: &["dist/direct.ts"],
+            expected: &["dist/direct.ts"],
+        },
+        Case {
+            directory: "direct",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: src/main.ts\n",
+            sources: &["src/main.ts"],
+            expected: &["src/main.ts"],
+        },
+        Case {
+            directory: "dot",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: ./src/dot.ts\n",
+            sources: &["src/dot.ts"],
+            expected: &["src/dot.ts"],
+        },
+        Case {
+            directory: "fallback",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/fallback.cjs\n",
+            sources: &["fallback.ts"],
+            expected: &["fallback.ts"],
+        },
+        Case {
+            directory: "multi",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/a.cjs\n  pre: dist/b.cjs\n  post: dist/c.cjs\n",
+            sources: &["src/a.ts", "src/b.ts", "src/c.ts"],
+            expected: &["src/a.ts", "src/b.ts", "src/c.ts"],
+        },
+        Case {
+            directory: "docker",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: docker\n  image: Dockerfile\n  main: dist/docker.cjs\n",
+            sources: &["src/docker.ts"],
+            expected: &[],
+        },
+        Case {
+            directory: "composite",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: composite\n  main: dist/composite.cjs\n",
+            sources: &["src/composite.ts"],
+            expected: &[],
+        },
+        Case {
+            directory: "quoted",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: \"node24\"\n  main: \"dist/quoted.cjs\"\n",
+            sources: &["src/quoted.ts"],
+            expected: &["src/quoted.ts"],
+        },
+        Case {
+            directory: "commented",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/commented.cjs # bundle\n",
+            sources: &["src/commented.ts"],
+            expected: &["src/commented.ts"],
+        },
+        Case {
+            directory: "yaml",
+            manifest: "action.yaml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/yaml.cjs\n",
+            sources: &["src/yaml.ts"],
+            expected: &["src/yaml.ts"],
+        },
+        Case {
+            directory: "missing",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/missing.cjs\n",
+            sources: &[],
+            expected: &[],
+        },
+        Case {
+            directory: "no-runs",
+            manifest: "action.yml",
+            body: "name: t\n",
+            sources: &["src/idle.ts"],
+            expected: &[],
+        },
+        Case {
+            directory: "no-using",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  main: dist/no-using.cjs\n",
+            sources: &["src/no-using.ts"],
+            expected: &[],
+        },
+        Case {
+            directory: "extensionless",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  using: node24\n  main: dist/bin\n",
+            sources: &["src/bin.ts"],
+            expected: &["src/bin.ts"],
+        },
+        Case {
+            directory: "reordered",
+            manifest: "action.yml",
+            body: "name: t\nruns:\n  main: dist/order.cjs\n  using: node24\n",
+            sources: &["src/order.ts"],
+            expected: &["src/order.ts"],
+        },
+    ];
+    let mut files: Vec<(String, String)> = vec![(
+        "package.json".to_string(),
+        r#"{"name":"actions","private":true,"workspaces":["cases/*"]}"#.to_string(),
+    )];
+    let mut expected: Vec<String> = Vec::new();
+    for case in &cases {
+        files.push((
+            format!("cases/{}/package.json", case.directory),
+            format!(r#"{{"name":"case-{}","private":true}}"#, case.directory),
+        ));
+        files.push((
+            format!("cases/{}/{}", case.directory, case.manifest),
+            case.body.to_string(),
+        ));
+        for source in case.sources {
+            files.push((
+                format!("cases/{}/{source}", case.directory),
+                "export const value = 1;\n".to_string(),
+            ));
+        }
+        for source in case.expected {
+            expected.push(format!("cases/{}/{source}#__module__", case.directory));
+        }
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    let snapshot = snapshot(&files);
+    let mut found: Vec<String> = entry_symbols(&snapshot)
+        .into_iter()
+        .filter(|key| key.ends_with("#__module__"))
+        .map(str::to_string)
+        .collect();
+    found.sort();
+    expected.sort();
+    assert_eq!(expected.len(), 19);
+    assert_eq!(found, expected, "{:?}", entry_symbols(&snapshot));
 }
 
 #[test]
