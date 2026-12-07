@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use shrike_core::{EngineConfig, FastMap, SourceTree, fast_map_with_capacity, normalize_relative};
+use shrike_core::{
+    EngineConfig, FastMap, SourceTree, fast_map_with_capacity, is_output_directory,
+    normalize_relative,
+};
 
 use crate::path::{normalize_path, parent_dir};
 use crate::types::PackageInfo;
@@ -22,22 +25,34 @@ pub(crate) fn discover_tsconfigs(
             || name == "jsconfig.json"
             || (name.starts_with("tsconfig.") && name.ends_with(".json"))
     }
-    const SKIP: &[&str] = &[
-        "node_modules",
-        ".git",
-        ".next",
-        "dist",
-        "build",
-        "out",
-        "coverage",
-        ".shrike",
-    ];
+    fn in_output_directory(root: &Path, tree: Option<&SourceTree>, path: &str) -> bool {
+        let mut directory = String::new();
+        for segment in path.split('/') {
+            if !directory.is_empty() {
+                directory.push('/');
+            }
+            directory.push_str(segment);
+            if is_output_directory(segment, has_manifest(root, tree, &directory)) {
+                return true;
+            }
+        }
+        false
+    }
+    fn has_manifest(root: &Path, tree: Option<&SourceTree>, directory: &str) -> bool {
+        let manifest = if directory.is_empty() {
+            "package.json".to_string()
+        } else {
+            format!("{directory}/package.json")
+        };
+        match tree {
+            Some(tree) => tree.is_file(&manifest),
+            None => root.join(manifest).is_file(),
+        }
+    }
     if let Some(paths) = discovered {
         let mut configs = BTreeMap::new();
         for path in paths {
-            if path.matches('/').count() > 8
-                || path.split('/').any(|segment| SKIP.contains(&segment))
-            {
+            if path.matches('/').count() > 8 || in_output_directory(root, tree, path) {
                 continue;
             }
             let name = path.rsplit('/').next().unwrap_or(path);
@@ -57,9 +72,7 @@ pub(crate) fn discover_tsconfigs(
     if let Some(tree) = tree {
         let mut configs = BTreeMap::new();
         for path in tree.paths() {
-            if path.matches('/').count() > 8
-                || path.split('/').any(|segment| SKIP.contains(&segment))
-            {
+            if path.matches('/').count() > 8 || in_output_directory(root, Some(tree), path) {
                 continue;
             }
             let name = path.rsplit('/').next().unwrap_or(path);
@@ -84,7 +97,7 @@ pub(crate) fn discover_tsconfigs(
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             if path.is_dir() {
-                if SKIP.contains(&name.as_str()) {
+                if is_output_directory(&name, path.join("package.json").is_file()) {
                     continue;
                 }
                 children.push(path);
@@ -270,17 +283,7 @@ pub(crate) fn load_workspaces(
                     continue;
                 }
                 let name = entry.file_name().to_string_lossy().to_string();
-                if matches!(
-                    name.as_str(),
-                    "node_modules"
-                        | ".git"
-                        | ".next"
-                        | "dist"
-                        | "build"
-                        | "out"
-                        | "coverage"
-                        | ".shrike"
-                ) {
+                if is_output_directory(&name, path.join("package.json").is_file()) {
                     continue;
                 }
                 if path.join("package.json").is_file()

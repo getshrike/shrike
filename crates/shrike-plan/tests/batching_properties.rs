@@ -8,9 +8,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, EngineConfig, PROTOCOL_VERSION, Span};
+use shrike_core::{
+    BatchPolicy, DEFAULT_REPORT_SCHEMA_VERSION, EngineConfig, PROTOCOL_VERSION, Span,
+};
 use shrike_delta::{Cascade, CommitRef, DeltaItem, DeltaReport, HeadRef, Trigger};
-use shrike_graph::{EdgeRecord, GraphSnapshot, SymbolRecord};
+use shrike_graph::{EdgeRecord, GraphSnapshot, SymbolRecord, deletion_groups};
 use shrike_plan::build_plan;
 
 const DECLS: [&str; 3] = ["d0", "d1", "d2"];
@@ -209,4 +211,88 @@ fn every_subset_has_an_order_independent_plan() {
             "mask {mask:#011b}: batches depend on input order"
         );
     }
+}
+
+fn symbol_counts(files: &[(&str, usize)]) -> Vec<SymbolRecord> {
+    files
+        .iter()
+        .flat_map(|(file, count)| {
+            (0..*count).map(move |index| symbol(file, &format!("s{index}"), "function"))
+        })
+        .collect()
+}
+
+/// The capacity contract is not "every batch fits the caps". A deletion group
+/// is indivisible: splitting it could delete a declaration while its barrel
+/// specifier waits in another batch. The contract is that only an indivisible
+/// group may exceed a cap, and then it is alone in its batch.
+#[test]
+fn every_batch_fits_capacity_or_is_one_indivisible_group() {
+    let symbols = symbol_counts(&[("lib/a.ts", 3), ("lib/b.ts", 2), ("lib/c.ts", 1)]);
+    let mut config = EngineConfig::default();
+    config.batch_policy = BatchPolicy {
+        max_symbols: 2,
+        max_files: 1,
+        ..config.batch_policy
+    };
+    for mask in 0..(1 << symbols.len()) {
+        let chosen = selected(mask, &symbols);
+        let chosen_symbols: Vec<&SymbolRecord> = symbols
+            .iter()
+            .filter(|symbol| chosen.contains(&symbol.key))
+            .collect();
+        let snapshot = snapshot(symbols.clone());
+        let plan = build_plan(&snapshot, &delta(&chosen_symbols), &config);
+        let groups = deletion_groups(&snapshot, &chosen);
+        for batch in &plan.batches {
+            let files: BTreeSet<&str> = batch.files.iter().map(String::as_str).collect();
+            if batch.symbols.len() <= 2 && files.len() <= 1 {
+                continue;
+            }
+            let batch_set: BTreeSet<&str> = batch.symbols.iter().map(String::as_str).collect();
+            assert!(
+                groups.iter().any(|group| {
+                    group.iter().map(String::as_str).collect::<BTreeSet<_>>() == batch_set
+                }),
+                "mask {mask:#08b}: an over-capacity batch is not one indivisible group: {batch:?}"
+            );
+        }
+    }
+}
+
+/// Four indivisible groups of 3, 3, 2, and 2 symbols with `maxSymbols: 5`
+/// admit a two-batch partition (`3+2` twice), but the file-order greedy packer
+/// emits three (`3`, `3+2`, `2`). This pins the documented limit: the planner
+/// promises coverage, non-splitting, and capacity except for one group, not a
+/// minimal batch count. Replace this pin with an optimality proof if the packer
+/// changes.
+#[test]
+fn file_order_packing_is_not_minimal() {
+    let symbols = symbol_counts(&[
+        ("lib/a.ts", 3),
+        ("lib/b.ts", 3),
+        ("lib/c.ts", 2),
+        ("lib/d.ts", 2),
+    ]);
+    let mut config = EngineConfig::default();
+    config.batch_policy = BatchPolicy {
+        max_symbols: 5,
+        max_files: 10,
+        ..config.batch_policy
+    };
+    let snapshot = snapshot(symbols.clone());
+    let chosen: Vec<&SymbolRecord> = symbols.iter().collect();
+    let plan = build_plan(&snapshot, &delta(&chosen), &config);
+    assert_eq!(plan.totals.symbols, 10);
+    let lower_bound = 10_usize.div_ceil(5);
+    assert_eq!(lower_bound, 2);
+    assert_eq!(
+        plan.batches.len(),
+        3,
+        "greedy packing changed; update the plan-optimality invariant and counterexample log"
+    );
+    assert!(
+        plan.batches.len() > lower_bound,
+        "the counterexample no longer shows a non-minimal plan"
+    );
 }

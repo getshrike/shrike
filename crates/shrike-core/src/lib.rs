@@ -14,6 +14,7 @@ mod glob;
 mod hash;
 mod ids;
 mod order;
+mod output;
 mod source_tree;
 mod span;
 
@@ -39,6 +40,7 @@ pub use ids::{
     module_symbol_key, symbol_key,
 };
 pub use order::cmp_longest_first;
+pub use output::is_output_directory;
 pub use source_tree::SourceTree;
 pub use span::{LineIndex, Span};
 

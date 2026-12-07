@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { watchRepository } from "../src/watch.ts";
+import { ignoredWatchPath, watchRepository } from "../src/watch.ts";
 
 function workspace(t) {
   const root = mkdtempSync(join(tmpdir(), "shrike-watch-"));
@@ -85,4 +85,15 @@ test("closing the watcher stops callbacks", async (t) => {
   writeFileSync(join(root, "late.ts"), "export const late = 1;\n");
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(calls, 0);
+});
+
+test("watch reports a coverage package but not a coverage report", (t) => {
+  const root = workspace(t);
+  mkdirSync(join(root, "packages", "coverage", "src"), { recursive: true });
+  writeFileSync(join(root, "packages", "coverage", "package.json"), "{}\n");
+  mkdirSync(join(root, "packages", "web", "coverage"), { recursive: true });
+
+  assert.equal(ignoredWatchPath(root, join("packages", "coverage", "src", "index.ts")), false);
+  assert.equal(ignoredWatchPath(root, join("packages", "web", "coverage", "report.js")), true);
+  assert.equal(ignoredWatchPath(root, join("node_modules", "left-pad", "index.js")), true);
 });
