@@ -957,3 +957,22 @@ test("skips https URL schemes, preserves declared mixed-case packages, and credi
   assert.deepEqual(unusedNames(report), []);
   assert.deepEqual(unlistedNames(report), []);
 });
+
+test("a coverage package is evidence but a coverage report is not", (t) => {
+  const root = makeRepo(t);
+  manifest(root, { name: "root" });
+  manifest(
+    root,
+    { name: "@probe/coverage", devDependencies: { "cov-tool": "^1.0.0" } },
+    "packages/coverage/package.json",
+  );
+  write(root, "packages/coverage/src/index.ts", "export const analyze = 1;\n");
+  write(root, "packages/coverage/coverage/report.js", "export const report = 1;\n");
+
+  const cache = primeDependencyEvidence(root);
+  assert.deepEqual(cache.primed.files, [
+    "package.json",
+    "packages/coverage/package.json",
+    "packages/coverage/src/index.ts",
+  ]);
+});

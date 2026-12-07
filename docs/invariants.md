@@ -72,10 +72,26 @@ records, `E` the edge records, and `W` the witnesses.
 | R8 | `internal_only ⊆ L` and an export is internal-only only when every cross-file use is dead or same-file. Type-only and re-export edges propagate visibility. | `builder/analysis.rs::internal_only` | property: `internal_only_requires_no_live_cross_file_use` |
 | R9 | A namespace import used as a value links the use site to every known export of the target; only targets with no known exports widen. | `builder/edges.rs::mark_namespace_value_uses` | regression: `namespace_value_uses_record_a_witness_from_the_entry` |
 | R10 | Every protected symbol in the must-not-report corpus stays out of `candidates`. Semantics-preserving edits (one added trailing newline per text file, one leading `//` comment per script file) do not change any classification. Candidate proofs name only edges that exist. | corpus runner + harness | property: `every_corpus_case_keeps_its_protected_symbols_out_of_candidates`, `trailing_newlines_do_not_change_corpus_classification`, `leading_comments_do_not_change_corpus_classification` |
-| R11 | Every top-level binding declared in a `.vue`, `.svelte`, or `.astro` component script is live whenever the component module is live, because the unparsed template can read any binding, including every name in a destructuring pattern. | `builder/edges.rs::component declaration edges` | regression: `destructured_component_script_bindings_stay_live_with_the_component`, `component_script_declarations_stay_live_with_the_imported_component` |
+| R11 | Every top-level binding declared in a `.vue`, `.svelte`, or `.astro` component script is live whenever the component module is live, because the unparsed template can read any binding, including every name in a destructuring pattern. | `builder/edges.rs::component declaration edges` | regression: `component_script_declarations_stay_live_with_the_imported_component`; bounded proof: `every_component_script_destructuring_shape_keeps_its_bindings_live` (8 binding shapes: shorthand, rename, default, rest, nested, array, `let`, mixed) |
 | R12 | A package script or `bin` target marks a file as an entry only when the token resolves to that file; a directory token such as `.` never marks every file in the package. | `shrike-resolve/src/config.rs::package_script_files` | regression: `a_script_pointed_at_the_current_directory_is_not_a_glob`, `a_lint_target_directory_is_not_a_script_entry` |
 | R13 | A Node `action.yml` `runs.main`/`pre`/`post` module is an entry, with conventional `dist`/`build` output mapped back to `src`/`source`; unused helpers in that entry's imports remain candidates. | `builder/entries/precompute.rs::action_modules` | regression: `github_action_bundle_maps_to_its_source_entry`, corpus `github-action-node` |
 | R14 | A script module is an entry when a package script/`bin`, a GitHub Actions workflow `run:` step, or an executed script's child-process path names it; the reference is followed transitively only through script entries. An unreferenced script and its called helpers stay candidates. | `builder/entries/precompute.rs::workflow_script_modules`, `script_modules` | regression: `workflow_runs_and_child_process_calls_are_script_entries`; corpus `ci-and-child-process` |
+
+## Resolution
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| R15 | A source-shaped relative, root-relative, or workspace-package export target whose file exists in the repository view but is excluded from analysis is external: it produces no unresolved diagnostic and no edge. A target that does not exist remains unresolved, and a stylesheet, image, or JSON target remains an asset import. | `shrike-resolve/src/resolver.rs::resolve_relative`, `resolve_root_relative`, `resolve_workspace_package`, `probe_with`, `excluded_target` | regression: `an_existing_generated_target_is_external_not_unresolved`, `a_workspace_package_target_in_generated_output_is_external`; bounded proof: `workspace_export_targets_resolve_to_source_or_external` (5 export shapes × 2 scopes × analyzed/excluded/missing) |
+| R16 | An HTML document's root-relative module script starts at the site root that serves it. When the document is in a nested package, the script resolves against that package before the repository root, so `/src/main.ts` never binds to an unrelated file at the repository root. A document at the repository root keeps the existing repository-root behavior. | `shrike-resolve/src/resolver.rs::resolve_root_relative`, `is_html_document` | regression: `a_nested_html_document_resolves_root_relative_scripts_in_its_package`, `a_nested_html_entry_resolves_against_its_own_package` |
+| R17 | `import type` is erased before execution. An unresolved type-only static import stays in `ModuleRecord.unresolved` as evidence but produces no actionable unresolved-import warning; an unresolved value import still does. | `shrike-graph/src/builder/imports.rs::collect_file_imports` | regression: `an_unresolved_type_only_import_is_not_an_actionable_warning` |
+| R18 | An alias that comes only from an ancestor `tsconfig` resolves through the ancestor, while a nearest `tsconfig` with paths wins when its target exists. An `extends` chain inherits the root map and a nearest override wins; a nearest target that is missing falls back to the ancestor; runtime targets beat declaration siblings; no mapping anywhere leaves the specifier unresolved. | `shrike-resolve/src/resolver.rs::resolve_tsconfig_alias`, `resolve_paths_in_tsconfig`, `probe` | bounded proof: `ancestor_tsconfig_chains_resolve_runtime_or_unresolved` (9 chain/target cases) |
+| R19 | Next.js conventions are scoped to the package root that declares `next`. Moving a route from the root `app/` to a nested package's `app/` keeps its entry status at the new path; the same app-shaped directory in a package without `next` is ordinary code and its page stays a candidate. | `builder/entries/detect.rs::package_uses_next`, `frameworks.rs::package_declares_next` | metamorphic regression: `moving_a_next_route_between_packages_moves_its_entry` |
+
+## Discovery
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| F1 | A directory named after generated output is pruned at any depth, except a `coverage` directory that contains a package manifest: that is a workspace package, not a report. Source discovery, manifest discovery, resolver configuration, host dependency evidence, and file watching apply the same rule. | `crates/shrike-core/src/output.rs::is_output_directory`; `crates/shrike-graph/src/discovery.rs`; `crates/shrike-engine/src/manifests.rs`; `crates/shrike-resolve/src/config.rs`; `packages/cli/src/dependencies.ts`; `packages/cli/src/watch.ts` | regression: `a_coverage_package_is_source_but_coverage_reports_are_not`, `discovers_bounded_sorted_manifests_and_skips_ignored_directories`, `path_based_discovery_matches_the_bounded_walk`, `resolves_tsconfig_paths_from_a_coverage_package_in_worktree_and_tree`, `a coverage package is evidence but a coverage report is not`, `watch reports a coverage package but not a coverage report` |
 
 ## Orphan delta
 
@@ -98,10 +114,12 @@ records, `E` the edge records, and `W` the witnesses.
 
 | ID | Invariant | Enforced at | Evidence |
 | --- | --- | --- | --- |
-| P1 | Batch ids are content-addressed: the same symbol set yields the same plan regardless of input order. | `shrike-plan/src/build.rs` (sort before id minting) | regression: `batch_ids_do_not_depend_on_input_order` |
-| P2 | A dead declaration and its barrel specifier share a batch, so no batch leaves a dangling re-export. | `deletion_groups` + partition | regression: `a_dead_declaration_and_its_barrel_specifier_share_a_batch` |
+| P1 | Batch ids are content-addressed: the same symbol set yields the same plan regardless of input order. | `shrike-plan/src/build.rs` (sort before id minting) | regression: `batch_ids_do_not_depend_on_input_order`; bounded proof: `every_subset_has_an_order_independent_plan` (256 subsets) |
+| P2 | A dead declaration and its barrel specifier share a batch, so no batch leaves a dangling re-export. | `deletion_groups` + partition | regression: `a_dead_declaration_and_its_barrel_specifier_share_a_batch`; bounded proof: `every_subset_keeps_declarations_with_their_barrel_specifiers` (256 subsets) |
 | P3 | A file is counted once toward the file budget, and one barrel does not merge unrelated targets into one batch. | `build.rs` file accounting | regression: `repeated_files_do_not_consume_the_file_budget`, `one_barrel_does_not_merge_every_target_into_one_batch` |
 | P4 | No entry, public-API, generated, or unknown-scoped symbol reaches a deletion plan. | candidate filter (R5) + plan consumes candidates only | enforced by R5; covered by corpus |
+| P5 | Every selected symbol appears in exactly one batch, and two symbols in one deletion group never split across batches. | `build.rs` partition over `deletion_groups` | bounded proof: `every_subset_keeps_declarations_with_their_barrel_specifiers` (256 subsets) |
+| P6 | A batch fits `max_symbols` and `max_files` unless it is exactly one indivisible deletion group that itself exceeds a cap. | `build.rs` flush-before-add loop | bounded proof: `every_batch_fits_capacity_or_is_one_indivisible_group` (64 subsets, caps 2/1) |
 
 ## Analysis diagnostics
 
@@ -128,6 +146,7 @@ records, `E` the edge records, and `W` the witnesses.
 | H7 | The daemon client buffers a response once at its newline, not once per chunk, and fails closed when the socket is missing or closes. | `packages/cli/src/engine.ts::SocketEngineClient` | regression: `a large daemon response is buffered once, not per chunk`, `a missing daemon socket fails closed with a start hint` |
 | H8 | A lean `analyze` (`includeGraph: false`) keeps every candidate key, the candidate symbols and files, unused files, diagnostics, graph hash, and `snapshotKey`; it drops edges, witnesses, proofs, SCCs, the live set, and non-candidate symbols. A warm lean request serves the exact cold body from a separate analyze-lean sidecar and recovers from a damaged sidecar. A lean snapshot is never retransmitted inline: a missing cache handle triggers a full re-analysis, and a `snapshot_error` fails closed. | `crates/shrike-engine/src/dispatch.rs::write_response`, `analyze.rs` cache check, `packages/cli/src/session.ts::computeDelta` | regression: `lean_analyze_keeps_candidate_evidence_and_recovers_from_corruption`, `commit_analysis_honors_the_lean_projection`, `a lean delta fails closed when its snapshot cache disappears` |
 | H9 | An added-suppression warning can only match a newly dead symbol or file, so `delta` reads suppressions and base source text only for the files named by the delta, not every analyzed file. | `packages/cli/src/commands/basic.ts::deltaCommand` | regression: `delta warns when a change adds a suppression for a finding it introduces` |
+| H10 | Unused-dependency ownership is a per-package partition: a module belongs to its nearest manifest directory, a declared dependency is unused exactly when no module in that package imports it, each name appears at most once, and shuffling modules or files cannot change a report byte. | `packages/cli/src/dependencies.ts::analyzeDependencies` | property: 96 generated workspaces in `packages/cli/test/dependencies.properties.test.mjs` |
 
 ## Counterexample log
 
@@ -146,6 +165,12 @@ recorded. This log keeps the cases that falsified a statement.
 | Adjacent import bindings | E1 assumed removing any selected named bindings yields a parseable import. Selecting two adjacent bindings produced overlapping edits (`a.ts: overlapping edits`); after coalescing, a run that started at the first binding left an orphaned separator (`{ , live }`). | Product fix: coalesce touching pure removals and, when the run starts at the first item, consume the trailing separator (`plan_file`). The 1,800-case property now passes for all subsets. |
 | LSP message reader | M1 claimed every resolved instance binding credits a member read, but `packages/lsp/src/rpc.ts#MessageReader.push` was reported unused. `const reader` was declared inside `startLspServer` and read inside an `input.on("data", ...)` callback; the collector dropped every member access whose object was not module-scope, so the local binding never reached the analyzer. | Product fix: the raw `members` list now keeps local-object reads, while `module_members` stays module-scope only. The self-scan false positive disappears and `ANALYSIS_VERSION` moves to 111. |
 | Local export clause | A1 assumed a declaration is bound in the export map only once, but `mark_local_exports` sets `exported` for `function Accordion() {}; export { Accordion }`, so the declaration loop inserted `Accordion` and the clause inserted it again. Requo's shadcn-style components produced 201 `duplicate_export` warnings for a legal pattern. The same flag made `function getStaticProps() {}; export { getStaticProps as loader }` look like a Next.js data export. | Product fix: the declaration loop and `pages_router_export_span` key off `directly_exported`; a local clause remains the export record. `ANALYSIS_VERSION` moves to 112. |
+| Coverage package | F1 assumed a directory named `coverage` is always a report, but `@shrike/coverage` is a workspace package. Its two source files were absent from Shrike's own scan and `scripts/check-cleanup-fixtures.mjs` imported a file the analysis could not see, producing a false `unresolved_dynamic_import`. | Product fix: output pruning asks whether a `coverage` directory contains a package manifest; manifests and generated reports still stay out. `ANALYSIS_VERSION` moves to 113. |
+| Generated import | R15 assumed every relative import without an analyzed target is unresolved, but `packages/cli/bin/shrike.mjs` imports `../dist/main.js`: the file exists and is excluded as build output. | Product fix: a relative target that exists but is not analyzed is external, so the false `unresolved_dynamic_import` disappears. `ANALYSIS_VERSION` moves to 114. |
+| Nested HTML root-relative import | Resolution assumed every `/src/...` import starts at the repository root, but three self-scan fixtures (`differential-glob`, `overload-dispatch-two-sided`, `vite-html-entry-1`) serve `/src/main.ts` from their own Vite root. The repository-root lookup missed the file and reported unresolved imports. | Product fix: an HTML document resolves root-relative scripts against the nearest package manifest first and falls back to the repository root. `ANALYSIS_VERSION` moves to 115. |
+| React Router generated types | Diagnostics treated every unresolved static import as actionable, but React Router v7 routes import only `./+types/*`; those types are generated by `react-router typegen`, and the imports are erased at runtime. A fresh checkout produced two false warnings. | Product fix: an unresolved `import type` stays recorded as unresolved evidence without an actionable diagnostic; unresolved value imports are unchanged. `ANALYSIS_VERSION` moves to 116. |
+| Workspace build export | R15 covered relative and root-relative imports, but a workspace package whose `exports` points at an existing `dist/index.js` fell through to `workspace package entry not found`, even though the file exists and is excluded build output. | Product fix: the workspace-package fallback checks the excluded target before reporting unresolved. `ANALYSIS_VERSION` moves to 117. |
+| Greedy plan packing | "The plan is minimal in batch count." Four indivisible groups of 3, 3, 2, and 2 symbols with `maxSymbols: 5` admit a two-batch partition, but the file-order greedy packer emits three. | Invariant refined, not a product bug: the plan promises coverage, non-splitting, and capacity except for one indivisible group, not a minimal batch count. Pinned by `file_order_packing_is_not_minimal`. |
 
 ## Known gaps
 
@@ -156,13 +181,19 @@ counterexample.
   but it is not a full-fidelity claim. In particular, Oxc 0.90 rejects a line
   comment between a default import and its named clause (see the
   counterexample log), and type-checking semantics remain outside the oracle.
-- **Resolver completeness.** tsconfig paths, package exports, and dynamic
-  patterns are covered by fixtures and the corpus, not by an exhaustive model.
+- **Resolver completeness.** Package export maps have a bounded model (five
+  shapes, two scopes, analyzed/excluded/missing targets) and ancestor tsconfig
+  chains have a bounded model (nine chain/target cases). Dynamic patterns are
+  still covered by fixtures and the corpus, not by an exhaustive model.
 - **Host/engine equivalence.** Schema validation and the lean-snapshot splice
   are tested, but the host is not proved to decode every engine response into
   the same in-memory graph the engine holds.
-- **Plan optimality.** Batches are deterministic and non-splitting, but the
-  plan is not proved minimal in file count or check count.
+- **Plan packing.** Coverage, non-splitting, capacity-except-indivisible, and
+  order independence are bounded-proved (P1, P2, P5, P6). Batch count is not
+  minimal: four indivisible groups of 3, 3, 2, and 2 symbols with
+  `maxSymbols: 5` admit a two-batch partition, but the file-order greedy packer
+  emits three (see the counterexample log). Minimal bin packing is NP-hard and
+  is not a product requirement.
 - **Cross-platform paths.** Ordering assumes byte-wise path comparison on the
   host filesystem; case-folding filesystems are covered by convention, not by a
   property.

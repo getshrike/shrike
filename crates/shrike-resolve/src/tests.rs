@@ -621,6 +621,147 @@ fn inherits_ancestor_tsconfig_paths_when_package_config_has_none() {
     );
 }
 
+/// A bounded model of the 433a481 fix: the alias lives in the root config,
+/// the app config may inherit it, shadow it, or have no paths at all, and the
+/// target may be runtime, declaration-only, or absent.
+#[test]
+fn ancestor_tsconfig_chains_resolve_runtime_or_unresolved() {
+    struct Case {
+        name: &'static str,
+        app_tsconfig: &'static str,
+        root_tsconfig: &'static str,
+        files: &'static [(&'static str, &'static str)],
+        expected: Option<&'static str>,
+    }
+    const ROOT_PATHS: &str =
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@case/*":["packages/shared/src/*"]}}}"#;
+    const APP_PATHS: &str = r#"{"compilerOptions":{"baseUrl":".","paths":{"@case/*":["src/*"]}}}"#;
+    const APP_EXTENDS: &str = r#"{"extends":"../../tsconfig.json","compilerOptions":{"composite":true},"include":["src"]}"#;
+    const APP_EXTENDS_PATHS: &str = r#"{"extends":"../../tsconfig.json","compilerOptions":{"baseUrl":".","paths":{"@case/*":["src/*"]}}}"#;
+    const APP_PLAIN: &str = r#"{"compilerOptions":{"composite":true},"include":["src"]}"#;
+    const RUNTIME: &str = "export const aliased = 1;\n";
+    const DECLARATION: &str = "export const aliased: number;\n";
+
+    let cases = [
+        Case {
+            name: "root paths reach a nested package",
+            app_tsconfig: APP_PLAIN,
+            root_tsconfig: ROOT_PATHS,
+            files: &[("packages/shared/src/aliased.ts", RUNTIME)],
+            expected: Some("packages/shared/src/aliased.ts"),
+        },
+        Case {
+            name: "an extends chain inherits root paths",
+            app_tsconfig: APP_EXTENDS,
+            root_tsconfig: ROOT_PATHS,
+            files: &[("packages/shared/src/aliased.ts", RUNTIME)],
+            expected: Some("packages/shared/src/aliased.ts"),
+        },
+        Case {
+            name: "nearest paths win over the ancestor",
+            app_tsconfig: APP_PATHS,
+            root_tsconfig: ROOT_PATHS,
+            files: &[
+                ("apps/web/src/aliased.ts", RUNTIME),
+                ("packages/shared/src/aliased.ts", RUNTIME),
+            ],
+            expected: Some("apps/web/src/aliased.ts"),
+        },
+        Case {
+            name: "an extends override wins over the ancestor",
+            app_tsconfig: APP_EXTENDS_PATHS,
+            root_tsconfig: ROOT_PATHS,
+            files: &[
+                ("apps/web/src/aliased.ts", RUNTIME),
+                ("packages/shared/src/aliased.ts", RUNTIME),
+            ],
+            expected: Some("apps/web/src/aliased.ts"),
+        },
+        Case {
+            name: "a missing nearest target falls back to the ancestor",
+            app_tsconfig: r#"{"compilerOptions":{"baseUrl":".","paths":{"@case/*":["missing/*"]}}}"#,
+            root_tsconfig: ROOT_PATHS,
+            files: &[("packages/shared/src/aliased.ts", RUNTIME)],
+            expected: Some("packages/shared/src/aliased.ts"),
+        },
+        Case {
+            name: "a nearest declaration is not replaced by an ancestor runtime",
+            app_tsconfig: APP_PATHS,
+            root_tsconfig: ROOT_PATHS,
+            files: &[
+                ("apps/web/src/aliased.d.ts", DECLARATION),
+                ("packages/shared/src/aliased.ts", RUNTIME),
+            ],
+            expected: Some("apps/web/src/aliased.d.ts"),
+        },
+        Case {
+            name: "a runtime sibling beats a declaration",
+            app_tsconfig: APP_PATHS,
+            root_tsconfig: ROOT_PATHS,
+            files: &[
+                ("apps/web/src/aliased.d.ts", DECLARATION),
+                ("apps/web/src/aliased.ts", RUNTIME),
+                ("packages/shared/src/aliased.ts", RUNTIME),
+            ],
+            expected: Some("apps/web/src/aliased.ts"),
+        },
+        Case {
+            name: "a declaration-only ancestor target still resolves",
+            app_tsconfig: APP_PLAIN,
+            root_tsconfig: ROOT_PATHS,
+            files: &[("packages/shared/src/aliased.d.ts", DECLARATION)],
+            expected: Some("packages/shared/src/aliased.d.ts"),
+        },
+        Case {
+            name: "no mapping anywhere is unresolved",
+            app_tsconfig: APP_PLAIN,
+            root_tsconfig: r#"{"compilerOptions":{"composite":true},"include":["src"]}"#,
+            files: &[("packages/shared/src/aliased.ts", RUNTIME)],
+            expected: None,
+        },
+    ];
+
+    for case in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("apps/web/src")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"repo","workspaces":["apps/*","packages/*"]}"#,
+        )
+        .unwrap();
+        fs::write(root.join("tsconfig.json"), case.root_tsconfig).unwrap();
+        fs::write(root.join("apps/web/package.json"), r#"{"name":"web"}"#).unwrap();
+        fs::write(root.join("apps/web/tsconfig.json"), case.app_tsconfig).unwrap();
+        fs::write(
+            root.join("apps/web/src/index.ts"),
+            "import { aliased } from \"@case/aliased\";\nvoid aliased;\n",
+        )
+        .unwrap();
+        let mut files = vec![
+            "package.json".to_string(),
+            "tsconfig.json".to_string(),
+            "apps/web/package.json".to_string(),
+            "apps/web/tsconfig.json".to_string(),
+            "apps/web/src/index.ts".to_string(),
+        ];
+        for (path, content) in case.files {
+            let full = root.join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(full, content).unwrap();
+            files.push((*path).to_string());
+        }
+        let resolver = Resolver::new(root, &files, &EngineConfig::default());
+        let resolved = resolver.resolve("apps/web/src/index.ts", "@case/aliased");
+        assert_eq!(
+            resolved.target.as_deref(),
+            case.expected,
+            "{}: {resolved:?}",
+            case.name
+        );
+    }
+}
+
 #[test]
 fn js_module_wins_over_sibling_declaration_file() {
     let temp = tempfile::tempdir().unwrap();
@@ -746,4 +887,293 @@ fn runtime_export_condition_beats_declaration_condition_in_subpath_exports() {
         "{:?}",
         pkg.public_sources
     );
+}
+
+#[test]
+fn resolves_tsconfig_paths_from_a_coverage_package_in_worktree_and_tree() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("packages/coverage/src/lib")).unwrap();
+    fs::create_dir_all(root.join("packages/coverage/coverage")).unwrap();
+    fs::write(
+        root.join("packages/coverage/package.json"),
+        r#"{"name":"@probe/coverage","exports":{".":"./src/lib/b.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/coverage/tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["src/lib/*"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/coverage/src/lib/b.ts"),
+        "export const b = 1;\n",
+    )
+    .unwrap();
+    // A generated report under the package is still output, not source: its
+    // tsconfig must not enter the resolver hash or alias map.
+    fs::write(
+        root.join("packages/coverage/coverage/tsconfig.json"),
+        r#"{"compilerOptions":{"paths":{"@lib/*":["missing/*"]}}}"#,
+    )
+    .unwrap();
+
+    let files = vec!["packages/coverage/src/lib/b.ts".to_string()];
+    let config = EngineConfig::default();
+    let tree = std::sync::Arc::new(source_tree(root));
+    for resolver in [
+        Resolver::new(root, &files, &config),
+        Resolver::new_in_tree(root, &files, &config, tree),
+    ] {
+        let resolved = resolver.resolve("packages/coverage/src/a.ts", "@lib/b");
+        assert_eq!(
+            resolved.target.as_deref(),
+            Some("packages/coverage/src/lib/b.ts"),
+            "{resolved:?}"
+        );
+    }
+}
+
+#[test]
+fn an_existing_generated_target_is_external_not_unresolved() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("packages/cli/bin")).unwrap();
+    fs::create_dir_all(root.join("packages/cli/dist")).unwrap();
+    fs::write(
+        root.join("packages/cli/bin/shrike.mjs"),
+        "await import(\"../dist/main.js\");\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/cli/dist/main.js"),
+        "export const main = 1;\n",
+    )
+    .unwrap();
+    fs::write(root.join("packages/cli/dist/theme.css"), "body {}\n").unwrap();
+
+    let files = vec!["packages/cli/bin/shrike.mjs".to_string()];
+    let config = EngineConfig::default();
+    let tree = std::sync::Arc::new(source_tree(root));
+    for resolver in [
+        Resolver::new(root, &files, &config),
+        Resolver::new_in_tree(root, &files, &config, tree),
+    ] {
+        let resolved = resolver.resolve("packages/cli/bin/shrike.mjs", "../dist/main.js");
+        assert!(resolved.external, "{resolved:?}");
+        assert!(resolved.target.is_none(), "{resolved:?}");
+        assert_eq!(resolved.reason, "excluded-file");
+
+        // A stylesheet in excluded output stays an asset import: the graph
+        // reports it as not analyzed instead of silently making it external.
+        let asset = resolver.resolve("packages/cli/bin/shrike.mjs", "../dist/theme.css");
+        assert!(!asset.external, "{asset:?}");
+        assert!(asset.target.is_none(), "{asset:?}");
+    }
+}
+
+#[test]
+fn a_workspace_package_target_in_generated_output_is_external() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("packages/generated/dist")).unwrap();
+    fs::create_dir_all(root.join("apps/web/src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"repo","workspaces":["packages/*","apps/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/generated/package.json"),
+        r#"{"name":"@fixture/generated","exports":{".":"./dist/index.js"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/generated/dist/index.js"),
+        "export const api = 1;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/web/package.json"),
+        r#"{"name":"web","dependencies":{"@fixture/generated":"workspace:*"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/web/src/page.ts"),
+        "export const page = 1;\n",
+    )
+    .unwrap();
+    let files = vec![
+        "package.json".to_string(),
+        "packages/generated/package.json".to_string(),
+        "apps/web/package.json".to_string(),
+        "apps/web/src/page.ts".to_string(),
+    ];
+    let resolver = Resolver::new(root, &files, &EngineConfig::default());
+    let resolved = resolver.resolve("apps/web/src/page.ts", "@fixture/generated");
+    assert!(resolved.external, "{resolved:?}");
+    assert!(resolved.target.is_none(), "{resolved:?}");
+    assert_eq!(resolved.reason, "excluded-file");
+}
+
+/// A finite model of package export maps: each shape is exercised with an
+/// analyzed source file, a target that exists on disk but is excluded, and a
+/// missing target, for both the root and a subpath export.
+#[test]
+fn workspace_export_targets_resolve_to_source_or_external() {
+    struct Shape {
+        exports: &'static str,
+        root_target: &'static str,
+        feature_target: &'static str,
+    }
+    const SHAPES: &[Shape] = &[
+        Shape {
+            exports: r#"{".":"./dist/index.js","./feature":"./dist/feature.js"}"#,
+            root_target: "dist/index.js",
+            feature_target: "dist/feature.js",
+        },
+        Shape {
+            exports: r#"{".":{"import":"./dist/index.mjs","require":"./dist/index.cjs.js"},"./feature":{"import":"./dist/feature.mjs"}}"#,
+            root_target: "dist/index.mjs",
+            feature_target: "dist/feature.mjs",
+        },
+        Shape {
+            exports: r#"{".":{"import":{"types":"./dist/index.d.ts","default":"./dist/index.mjs"}},"./feature":{"default":"./dist/feature.js"}}"#,
+            root_target: "dist/index.mjs",
+            feature_target: "dist/feature.js",
+        },
+        Shape {
+            exports: r#"{".":"./src/index.ts","./feature":"./src/feature.ts"}"#,
+            root_target: "src/index.ts",
+            feature_target: "src/feature.ts",
+        },
+        Shape {
+            exports: r#"{".":"./src/index.js","./feature":"./src/feature.js"}"#,
+            root_target: "src/index.js",
+            feature_target: "src/feature.js",
+        },
+    ];
+
+    for shape in SHAPES {
+        let cases = [
+            ("@fixture/pkg", shape.root_target, "src/index.ts"),
+            (
+                "@fixture/pkg/feature",
+                shape.feature_target,
+                "src/feature.ts",
+            ),
+        ];
+        for (specifier, target, source) in cases {
+            for state in ["analyzed", "excluded", "missing"] {
+                let temp = tempfile::tempdir().unwrap();
+                let root = temp.path();
+                fs::create_dir_all(root.join("apps/web/src")).unwrap();
+                fs::create_dir_all(root.join("packages/pkg")).unwrap();
+                fs::write(
+                    root.join("package.json"),
+                    r#"{"name":"repo","workspaces":["packages/*","apps/*"]}"#,
+                )
+                .unwrap();
+                fs::write(
+                    root.join("packages/pkg/package.json"),
+                    format!(r#"{{"name":"@fixture/pkg","exports":{}}}"#, shape.exports),
+                )
+                .unwrap();
+                fs::write(root.join("apps/web/package.json"), r#"{"name":"web"}"#).unwrap();
+                fs::write(
+                    root.join("apps/web/src/page.ts"),
+                    "export const page = 1;\n",
+                )
+                .unwrap();
+                let mut files = vec![
+                    "package.json".to_string(),
+                    "packages/pkg/package.json".to_string(),
+                    "apps/web/package.json".to_string(),
+                    "apps/web/src/page.ts".to_string(),
+                ];
+                let source = format!("packages/pkg/{source}");
+                let target = format!("packages/pkg/{target}");
+                match state {
+                    "analyzed" => {
+                        fs::create_dir_all(root.join(&source).parent().unwrap()).unwrap();
+                        fs::write(root.join(&source), "export const api = 1;\n").unwrap();
+                        files.push(source.clone());
+                    }
+                    "excluded" => {
+                        fs::create_dir_all(root.join(&target).parent().unwrap()).unwrap();
+                        fs::write(root.join(&target), "export const api = 1;\n").unwrap();
+                    }
+                    _ => {}
+                }
+                let resolver = Resolver::new(root, &files, &EngineConfig::default());
+                let resolved = resolver.resolve("apps/web/src/page.ts", specifier);
+                match state {
+                    "analyzed" => assert_eq!(
+                        resolved.target.as_deref(),
+                        Some(source.as_str()),
+                        "{} {specifier}",
+                        shape.exports
+                    ),
+                    "excluded" => {
+                        assert!(resolved.external, "{} {specifier}", shape.exports);
+                        assert!(resolved.target.is_none(), "{resolved:?}");
+                    }
+                    _ => {
+                        assert!(!resolved.external, "{} {specifier}", shape.exports);
+                        assert!(resolved.target.is_none(), "{resolved:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_nested_html_document_resolves_root_relative_scripts_in_its_package() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("packages/site/src")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"repo","private":true}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/site/package.json"),
+        r#"{"name":"site","devDependencies":{"vite":"^6.0.0"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/site/index.html"),
+        "<script type=\"module\" src=\"/src/main.ts\"></script>\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/site/src/main.ts"),
+        "export const siteBoot = 1;\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/main.ts"), "export const repoTool = 1;\n").unwrap();
+
+    let files = vec![
+        "package.json".to_string(),
+        "packages/site/package.json".to_string(),
+        "packages/site/index.html".to_string(),
+        "packages/site/src/main.ts".to_string(),
+        "src/main.ts".to_string(),
+    ];
+    let resolver = Resolver::new(root, &files, &EngineConfig::default());
+
+    let nested = resolver.resolve("packages/site/index.html", "/src/main.ts");
+    assert_eq!(
+        nested.target.as_deref(),
+        Some("packages/site/src/main.ts"),
+        "{nested:?}"
+    );
+
+    // A document that is itself at the repository root still uses the
+    // repository root, so the fallback keeps the existing behavior.
+    let root_document = resolver.resolve("index.html", "/src/main.ts");
+    assert_eq!(root_document.target.as_deref(), Some("src/main.ts"));
 }
