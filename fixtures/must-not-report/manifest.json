@@ -4465,6 +4465,22 @@
         {
           "symbol": "src/lib/heading.ts#heading",
           "reason": "the Astro page imports and renders the heading"
+        },
+        {
+          "symbol": "src/components/Card.astro#__module__",
+          "reason": "the Astro page imports and renders the component"
+        },
+        {
+          "symbol": "src/components/Card.astro#title",
+          "reason": "the component template reads a destructured prop"
+        },
+        {
+          "symbol": "src/components/Card.astro#count",
+          "reason": "the component template reads a destructured prop"
+        },
+        {
+          "symbol": "src/components/Card.astro#label",
+          "reason": "the component template reads a script declaration"
         }
       ],
       "mustReport": [
@@ -4476,7 +4492,36 @@
       ],
       "usedFiles": [
         "src/pages/index.astro",
-        "src/lib/heading.ts"
+        "src/lib/heading.ts",
+        "src/components/Card.astro"
+      ]
+    },
+    {
+      "id": "github-action-node",
+      "category": "entries",
+      "files": [
+        "action.yml",
+        "src",
+        "package.json",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "src/main.ts#__module__",
+          "reason": "action.yml runs the bundled source"
+        },
+        {
+          "symbol": "src/helper.ts#helper",
+          "reason": "the action entry imports the helper"
+        }
+      ],
+      "mustReport": [
+        "src/helper.ts#unusedHelper"
+      ],
+      "usedFiles": [
+        "action.yml",
+        "src/helper.ts",
+        "src/main.ts"
       ]
     },
     {

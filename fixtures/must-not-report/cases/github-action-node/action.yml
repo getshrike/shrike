@@ -1,0 +1,5 @@
+name: "Fixture action"
+description: "A bundled Node action used by the false-positive corpus."
+runs:
+  using: "node24"
+  main: "dist/main.cjs"

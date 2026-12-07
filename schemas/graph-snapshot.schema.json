@@ -663,7 +663,8 @@
             "next-intl",
             "react-cosmos",
             "test-config",
-            "webpack"
+            "webpack",
+            "github-action"
           ]
         },
         "kind": {
@@ -739,7 +740,8 @@
             "page-export",
             "root-entry",
             "root-export",
-            "test-config-reference"
+            "test-config-reference",
+            "action-entry"
           ]
         },
         "route": {

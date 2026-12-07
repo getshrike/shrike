@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 
 use shrike_core::{EngineConfig, SourceTree};
@@ -420,6 +421,40 @@ fn package_scripts_and_bin_mark_script_files() {
     assert!(package.script_files.contains("scripts/check.mjs"));
     assert!(package.script_files.contains("cli.js"));
     assert!(!package.script_files.contains("src/index.ts"));
+}
+
+#[test]
+fn a_script_pointed_at_the_current_directory_is_not_a_glob() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("db")).unwrap();
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    fs::write(
+        temp.path().join("package.json"),
+        r#"{
+            "name": "site",
+            "private": true,
+            "scripts": {
+                "lint": "eslint .",
+                "seed": "tsx db/seed.ts"
+            }
+        }"#,
+    )
+    .unwrap();
+    for path in ["db/seed.ts", "src/index.ts", "src/other.ts"] {
+        fs::write(temp.path().join(path), "export const value = 1;").unwrap();
+    }
+    let files = vec![
+        "db/seed.ts".to_string(),
+        "src/index.ts".to_string(),
+        "src/other.ts".to_string(),
+    ];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    let package = resolver.package_for("src/index.ts").unwrap();
+    assert_eq!(
+        package.script_files,
+        BTreeSet::from(["db/seed.ts".to_string()]),
+        "`eslint .` marked unrelated package files as executed scripts"
+    );
 }
 
 #[test]
