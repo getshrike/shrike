@@ -121,6 +121,15 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         if let Expression::Identifier(object) = &it.object {
             if !self.reaches_module_scope(object) {
+                // The object is a local binding, so this use is not a graph
+                // edge. It is still a real member read for the local analyzers
+                // that resolve instance bindings, such as unused class members.
+                self.members.push(MemberAccess {
+                    object: object.name.to_string(),
+                    property: Some(it.property.name.to_string()),
+                    computed: false,
+                    instance: false,
+                });
                 walk_static_member_expression(self, it);
                 return;
             }
@@ -140,6 +149,12 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
         }
         if let Some(class) = instance_class_name(&it.object) {
             if !self.reaches_module_scope(class) {
+                self.members.push(MemberAccess {
+                    object: class.name.to_string(),
+                    property: Some(it.property.name.to_string()),
+                    computed: false,
+                    instance: true,
+                });
                 walk_static_member_expression(self, it);
                 return;
             }
@@ -168,6 +183,12 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
         if let Expression::Identifier(object) = &it.object {
             if !self.reaches_module_scope(object) {
+                self.members.push(MemberAccess {
+                    object: object.name.to_string(),
+                    property: literal_member_name(&it.expression),
+                    computed: true,
+                    instance: false,
+                });
                 walk_computed_member_expression(self, it);
                 return;
             }
@@ -201,6 +222,12 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
         }
         if let Some(class) = instance_class_name(&it.object) {
             if !self.reaches_module_scope(class) {
+                self.members.push(MemberAccess {
+                    object: class.name.to_string(),
+                    property: literal_member_name(&it.expression),
+                    computed: true,
+                    instance: true,
+                });
                 walk_computed_member_expression(self, it);
                 return;
             }
@@ -234,6 +261,12 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
         // member of the enum.
         if let TSTypeName::IdentifierReference(object) = &it.left {
             if !self.reaches_module_scope(object) {
+                self.members.push(MemberAccess {
+                    object: object.name.to_string(),
+                    property: Some(it.right.name.to_string()),
+                    computed: false,
+                    instance: false,
+                });
                 walk_ts_qualified_name(self, it);
                 return;
             }
@@ -259,6 +292,12 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
         match &it.object {
             JSXMemberExpressionObject::IdentifierReference(object) => {
                 if !self.reaches_module_scope(object) {
+                    self.members.push(MemberAccess {
+                        object: object.name.to_string(),
+                        property: Some(it.property.name.to_string()),
+                        computed: false,
+                        instance: false,
+                    });
                     return;
                 }
                 self.identifiers.push(object.name.to_string());

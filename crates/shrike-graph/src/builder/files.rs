@@ -506,7 +506,7 @@ fn pages_router_name_without_punctuation(name: &str) -> String {
 /// recognized: Next.js's analyzer only reads named export specifiers.
 fn pages_router_export_span(summary: &FileSummary, name: &str) -> Option<Span> {
     for declaration in &summary.declarations {
-        if declaration.exported
+        if declaration.directly_exported
             && !declaration.default
             && !declaration.type_only
             && declaration.names.iter().any(|candidate| candidate == name)
@@ -1998,7 +1998,11 @@ fn build_file_symbols(
             for name in &declaration.names {
                 let key = builder.add_declaration_symbol(name, kind, declaration);
                 local_map.insert(name.clone(), key.clone());
-                if declaration.exported {
+                // `mark_local_exports` sets `exported` for a separate
+                // `export { name }` clause. That clause is recorded below as
+                // the export; treating the declaration as directly exported
+                // here would bind the same name twice.
+                if declaration.directly_exported {
                     export_map.insert(name.clone(), key.clone());
                 }
                 if first.is_none() {
@@ -2140,6 +2144,18 @@ mod tests {
         assert_eq!(findings[0].file.as_deref(), Some("src/index.ts"));
         assert_eq!(findings[0].span.map(|span| span.line), Some(2));
         assert!(!findings[0].actionable);
+    }
+
+    #[test]
+    fn reports_only_a_real_duplicate_not_a_local_export_clause() {
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            (
+                "src/index.ts",
+                "function Accordion() { return null; }\nexport { Accordion };\n",
+            ),
+        ]);
+        assert!(duplicates(&snapshot).is_empty());
     }
 
     #[test]
