@@ -88,6 +88,12 @@ records, `E` the edge records, and `W` the witnesses.
 | Δ5 | Base/head metadata (ref, commit, dirty) never changes the item set; hashes are stable for equal reports. | `compute_delta` argument handling | property: `report_metadata_never_changes_the_item_set` |
 | Δ6 | Cascade closure adds only head candidates reachable backwards from the delta seeds. | `cascade.rs::cascade_closure` | enforced + delta properties |
 
+## Removal edits
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| E1 | For every non-empty subset of named import bindings, removing the selected bindings leaves a source that parses and whose remaining import locals are exactly the unselected bindings. This holds for type-only and value imports, with or without a default binding, across flat and multi-line clauses, with and without a comment between the default and the clause. Adjacent selections coalesce their shared separator. | `crates/shrike-engine/src/edits.rs::plan_file` merge of pure removals; `list_item_edit` | bounded proof: `every_import_binding_subset_removal_keeps_the_remaining_import_valid` over 1,800 combinations |
+
 ## Plan batching
 
 | ID | Invariant | Enforced at | Evidence |
@@ -96,6 +102,18 @@ records, `E` the edge records, and `W` the witnesses.
 | P2 | A dead declaration and its barrel specifier share a batch, so no batch leaves a dangling re-export. | `deletion_groups` + partition | regression: `a_dead_declaration_and_its_barrel_specifier_share_a_batch` |
 | P3 | A file is counted once toward the file budget, and one barrel does not merge unrelated targets into one batch. | `build.rs` file accounting | regression: `repeated_files_do_not_consume_the_file_budget`, `one_barrel_does_not_merge_every_target_into_one_batch` |
 | P4 | No entry, public-API, generated, or unknown-scoped symbol reaches a deletion plan. | candidate filter (R5) + plan consumes candidates only | enforced by R5; covered by corpus |
+
+## Analysis diagnostics
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| A1 | A local `export { name }` clause makes its declaration exported, but the clause itself is the export record. A declaration binds its own name in the export map, and counts as a Next.js data-function export, only when the declaration carries the `export` keyword or the clause exports that exact name; otherwise every plain function exported through a clause at the bottom of a file would be diagnosed as a duplicate export, and a declaration renamed by its clause could trigger a Pages Router conflict. | `crates/shrike-graph/src/builder/files.rs` declaration loop and `pages_router_export_span` use `directly_exported`; `crates/shrike-syntax/src/parse/refs.rs::mark_local_exports` still sets `exported` for liveness | regression: `reports_only_a_real_duplicate_not_a_local_export_clause`, `pages_router_data_and_runtime_conflicts_are_build_errors`; requo scan drops 201 false `duplicate_export` warnings |
+
+## Member diagnostics
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| M1 | A class-member warning credits a member read through any resolved instance binding, including a binding declared inside a function and read inside a nested callback. A local object never creates a graph edge, but it does remain visible to the local member analyzer. | `crates/shrike-syntax/src/parse/collector.rs` raw `members`; `crates/shrike-graph/src/builder/class_members.rs` | regression: `credits_members_through_a_function_local_instance` |
 
 ## Host, protocol, and receipts
 
@@ -125,6 +143,9 @@ recorded. This log keeps the cases that falsified a statement.
 | Corpus trailing-newline mutation | If classification depended on file length or a trailing newline, a semantics-preserving edit would change the report. | No counterexample found across 325 cases. |
 | Corpus leading-comment mutation | If classification depended on the first line's byte offset or on comments being absent, adding a comment would change the report. | No counterexample found across 325 cases. |
 | Oxc import-clause comment | Parser fidelity assumed every valid TypeScript module parses. TypeScript 5.9 accepts `import impl, // note\n { dead } from "./impl";`, but Oxc 0.90 reports `Unexpected token`. | Fail-closed: the module is unparsed and its symbols are protected from deletion. Recorded as a parser-fidelity gap; the fix belongs upstream or in a span-preserving preprocessing step. |
+| Adjacent import bindings | E1 assumed removing any selected named bindings yields a parseable import. Selecting two adjacent bindings produced overlapping edits (`a.ts: overlapping edits`); after coalescing, a run that started at the first binding left an orphaned separator (`{ , live }`). | Product fix: coalesce touching pure removals and, when the run starts at the first item, consume the trailing separator (`plan_file`). The 1,800-case property now passes for all subsets. |
+| LSP message reader | M1 claimed every resolved instance binding credits a member read, but `packages/lsp/src/rpc.ts#MessageReader.push` was reported unused. `const reader` was declared inside `startLspServer` and read inside an `input.on("data", ...)` callback; the collector dropped every member access whose object was not module-scope, so the local binding never reached the analyzer. | Product fix: the raw `members` list now keeps local-object reads, while `module_members` stays module-scope only. The self-scan false positive disappears and `ANALYSIS_VERSION` moves to 111. |
+| Local export clause | A1 assumed a declaration is bound in the export map only once, but `mark_local_exports` sets `exported` for `function Accordion() {}; export { Accordion }`, so the declaration loop inserted `Accordion` and the clause inserted it again. Requo's shadcn-style components produced 201 `duplicate_export` warnings for a legal pattern. The same flag made `function getStaticProps() {}; export { getStaticProps as loader }` look like a Next.js data export. | Product fix: the declaration loop and `pages_router_export_span` key off `directly_exported`; a local clause remains the export record. `ANALYSIS_VERSION` moves to 112. |
 
 ## Known gaps
 
