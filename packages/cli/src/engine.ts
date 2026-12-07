@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import { createConnection, type Socket } from "node:net";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { EngineUnavailableError } from "./errors.ts";
@@ -377,7 +378,175 @@ class EngineClient {
   }
 }
 
-const engineClient = new EngineClient();
+/**
+ * Client for a resident `shrike-engine daemon` over a Unix socket.
+ *
+ * The protocol is the same newline-delimited JSON as `serve`. A socket removes
+ * process startup, snapshot lookup, and sidecar decoding from repeated CLI
+ * invocations. The socket is unref'd so an idle CLI does not keep the host
+ * alive; a connection failure fails the request closed and the next request
+ * reconnects.
+ */
+class SocketEngineClient {
+  private socket: Socket | null = null;
+  private chunks: Buffer[] = [];
+  private bytes = 0;
+  private active: PendingRequest | null = null;
+  private readonly queue: PendingRequest[] = [];
+  private readonly path: string;
+
+  constructor(path: string) {
+    this.path = path;
+  }
+
+  request(command: string, payload: unknown): Promise<EngineRun> {
+    counter += 1;
+    const id = `req_${process.pid}_${counter}`;
+    const line = JSON.stringify({
+      protocolVersion: "1.0",
+      id,
+      command,
+      payload,
+    } satisfies EngineRequest);
+    return new Promise<EngineRun>((resolve, reject) => {
+      this.queue.push({
+        id,
+        command,
+        line,
+        started: performance.now(),
+        resolve,
+        reject,
+        timer: null,
+      });
+      this.pump();
+    });
+  }
+
+  close(): void {
+    this.rejectActive(new EngineUnavailableError("engine session closed"));
+    for (const pending of this.queue.splice(0)) {
+      pending.reject(new EngineUnavailableError("engine session closed"));
+    }
+    const socket = this.socket;
+    this.socket = null;
+    this.resetBuffer();
+    socket?.destroy();
+  }
+
+  private resetBuffer(): void {
+    this.chunks = [];
+    this.bytes = 0;
+  }
+
+  private rejectActive(error: Error): void {
+    const active = this.active;
+    this.active = null;
+    if (active === null) return;
+    if (active.timer !== null) clearTimeout(active.timer);
+    active.reject(error);
+  }
+
+  private pump(): void {
+    if (this.active !== null || this.queue.length === 0) return;
+    const pending = this.queue.shift() as PendingRequest;
+    this.active = pending;
+    try {
+      this.ensureSocket();
+    } catch (error) {
+      this.active = null;
+      pending.reject(error instanceof Error ? error : new Error(String(error)));
+      this.pump();
+      return;
+    }
+    const timeoutMs = engineTimeout();
+    pending.timer = setTimeout(() => {
+      if (this.active !== pending) return;
+      this.active = null;
+      const socket = this.socket;
+      this.socket = null;
+      this.resetBuffer();
+      socket?.destroy();
+      pending.reject(new EngineUnavailableError(`engine timed out after ${timeoutMs}ms`));
+      this.pump();
+    }, timeoutMs);
+    this.socket?.write(`${pending.line}\n`);
+  }
+
+  private ensureSocket(): void {
+    if (this.socket !== null) return;
+    const socket = createConnection(this.path);
+    this.socket = socket;
+    this.resetBuffer();
+    socket.on("data", (chunk: Buffer) => this.onData(socket, chunk));
+    socket.on("error", (error: Error) => this.onClose(socket, error));
+    socket.on("close", () => this.onClose(socket));
+    socket.unref();
+  }
+
+  private onData(socket: Socket, chunk: Buffer): void {
+    if (this.socket !== socket) return;
+    // Responses can be tens of megabytes. Appending to a string per chunk is
+    // quadratic in the response size; keep chunks and concatenate once at the
+    // newline instead.
+    let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(0x0a, offset);
+      if (newline < 0) {
+        const tail = offset === 0 ? chunk : chunk.subarray(offset);
+        this.chunks.push(tail);
+        this.bytes += tail.length;
+        break;
+      }
+      const slice = chunk.subarray(offset, newline);
+      offset = newline + 1;
+      let line: Buffer;
+      if (this.chunks.length === 0) {
+        const trimmed = trimLineBuffer(slice);
+        if (trimmed.length === 0) continue;
+        line = Buffer.from(trimmed);
+      } else {
+        if (slice.length > 0) {
+          this.chunks.push(slice);
+          this.bytes += slice.length;
+        }
+        const combined = Buffer.concat(this.chunks, this.bytes);
+        this.resetBuffer();
+        line = trimLineBuffer(combined);
+        if (line.length === 0) continue;
+      }
+      const pending = this.active;
+      if (pending === null) continue;
+      this.active = null;
+      if (pending.timer !== null) clearTimeout(pending.timer);
+      logTiming(`engine_${pending.command}_roundtrip`, pending.started);
+      pending.resolve({
+        id: pending.id,
+        stdout: line,
+        stderr: "",
+        exitCode: null,
+      });
+      setImmediate(() => this.pump());
+    }
+  }
+
+  private onClose(socket: Socket, error?: Error): void {
+    if (this.socket !== socket) return;
+    this.socket = null;
+    this.resetBuffer();
+    const detail = error?.message ?? "engine daemon socket closed";
+    this.rejectActive(
+      new EngineUnavailableError(
+        `${detail} (socket ${this.path}); start shrike-engine daemon --socket ${this.path}`,
+      ),
+    );
+    setImmediate(() => this.pump());
+  }
+}
+
+const engineSocket = process.env.SHRIKE_ENGINE_SOCKET;
+const engineClient = engineSocket === undefined || engineSocket === ""
+  ? new EngineClient()
+  : new SocketEngineClient(engineSocket);
 
 /** Close the shared engine session; the next request starts a new process. */
 export function closeEngineSession(): void {

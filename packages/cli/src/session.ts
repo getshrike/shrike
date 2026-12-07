@@ -268,6 +268,19 @@ export async function attachBuildEvidence(
       `build evidence is required but the build failed: ${loaded.failure}`,
     );
   }
+  // With no evidence file there is nothing to join. Sending the whole graph to
+  // `augment-build` anyway re-decodes and rebuilds it just to return an
+  // unchanged snapshot with status "none", which dominates a warm delta.
+  if (loaded.path === null && loaded.failure === null) {
+    if (required) {
+      throw new CliError(
+        ExitCode.COULD_NOT_RUN,
+        "build-evidence-required",
+        "build evidence is required but status is none",
+      );
+    }
+    return null;
+  }
   if (booleanFlag(args, "no-client-boundary-leaks")) {
     loaded.evidence.clientBoundaryLeaks = false;
   }

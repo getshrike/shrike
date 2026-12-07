@@ -23,11 +23,13 @@ exhaustive for that model, not for all TypeScript programs.
 ```bash
 cargo test -p shrike-graph --test reachability_properties
 cargo test -p shrike-graph --test corpus_properties
-cargo test -p shrike-graph --test corpus_properties
 cargo test -p shrike-graph --test exhaustive_properties
 cargo test -p shrike-graph --test snapshot_properties
 cargo test -p shrike-delta --test properties
-pnpm --filter getshrike test           # UTF-8 span bridge
+cargo test -p shrike-delta --test cascade_properties
+cargo test -p shrike-plan --test batching_properties
+cargo test -p shrike-engine --lib commit_analysis
+pnpm --filter getshrike test           # UTF-8 span bridge, daemon client
 pnpm --filter @shrike/receipts test    # receipt validation
 node scripts/check-determinism.mjs     # byte-identical output across thread counts
 node scripts/check-schemas.mjs         # protocol/schema conformance
@@ -91,6 +93,8 @@ records, `E` the edge records, and `W` the witnesses.
 | H3 | A receipt is `verified` only with at least one check and an empty rejected set; a `revert-failed` receipt carries recovery data. | `packages/receipts/src/validate/receipt.ts` | regression: receipt validation tests |
 | H4 | Only the CLI writes to stdout; libraries return exit codes. | package boundaries | enforced by review + CLI contract tests |
 | H5 | A cache entry is valid only when the analysis version, summary format, parse profile, and content hash all match. Bumping `ANALYSIS_VERSION` invalidates every derived artifact. | `crates/shrike-engine/src/cache.rs` key construction | enforced; cache version is bumped on analysis changes |
+| H6 | A whole-snapshot cache hit, including one for a historical commit, returns a snapshot byte-identical to a cold build and reports the same key. | `crates/shrike-engine/src/analyze.rs` cache check before hydration | property: `snapshot_json` round-trip; regression: `commit_analysis_hits_the_whole_snapshot_cache` |
+| H7 | The daemon client buffers a response once at its newline, not once per chunk, and fails closed when the socket is missing or closes. | `packages/cli/src/engine.ts::SocketEngineClient` | regression: `a large daemon response is buffered once, not per chunk`, `a missing daemon socket fails closed with a start hint` |
 
 ## Counterexample log
 
