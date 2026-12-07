@@ -30,6 +30,9 @@ node benchmarks/run.mjs --out benchmarks/results/2026-12-02.json --seed 42 --fil
 # Raw engine: cold/warm analyze, delta, determinism, and ground truth
 node benchmarks/engine.mjs --files 10000 --runs 5
 
+# Resident daemon: repeated warm delta over one socket (100x target)
+node benchmarks/daemon.mjs --files 10000 --runs 30
+
 # Render the report and run the gate
 node benchmarks/report.mjs benchmarks/results/2026-12-02.json
 node benchmarks/verify.mjs benchmarks/results/2026-12-02.json
