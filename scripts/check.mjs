@@ -14,6 +14,7 @@ const steps = [
   ["skills", ["scripts/check-skills.mjs"]],
   ["package", ["scripts/check-package.mjs"]],
   ["corpus", ["scripts/check-corpus.mjs"]],
+  ["parser-oracle", ["scripts/check-parser-oracle.mjs"]],
   ["fixtures", ["scripts/run-fixtures.mjs", "--engine"]],
   ["duplication", ["scripts/check-duplication.mjs"]],
   ["analysis-fixtures", ["scripts/check-analysis-fixtures.mjs"]],
