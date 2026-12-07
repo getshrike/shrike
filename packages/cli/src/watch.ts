@@ -1,17 +1,23 @@
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { join, sep } from "node:path";
 
-/** Path segments that never trigger a re-analysis. */
+/**
+ * Path segments that never trigger a re-analysis. Mirrors the discovery list
+ * in `crates/shrike-core/src/output.rs`, plus the Rust `target` directory so a
+ * `cargo build` does not wake the watcher.
+ */
 const IGNORED = new Set([
-  ".git",
-  ".shrike",
   "node_modules",
-  "target",
+  ".git",
+  ".next",
   "dist",
   "build",
-  ".next",
-  ".turbo",
+  "out",
   "coverage",
+  ".turbo",
+  ".vercel",
+  ".shrike",
+  "target",
 ]);
 
 export interface WatchOptions {

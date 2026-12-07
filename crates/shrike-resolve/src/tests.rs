@@ -1083,6 +1083,117 @@ fn a_workspace_package_target_in_generated_output_is_external() {
     assert_eq!(resolved.reason, "excluded-file");
 }
 
+/// Finite model of source-shaped import targets: relative and root-relative
+/// forms, exact and extensionless, each analyzed, present but excluded from
+/// analysis, or missing. An existing source target that analysis did not see is
+/// external; a missing target stays unresolved; a stylesheet target stays an
+/// asset import and is never external.
+#[test]
+fn existing_unanalyzed_source_targets_are_external_in_every_import_form() {
+    const FORMS: &[(&str, &str)] = &[
+        ("../src/main.js", "packages/cli/src/main.ts"),
+        ("../src/main", "packages/cli/src/main.ts"),
+        ("../../../src/main.ts", "src/main.ts"),
+        ("/packages/cli/src/main.ts", "packages/cli/src/main.ts"),
+        ("/src/main.ts", "src/main.ts"),
+    ];
+    for (specifier, target) in FORMS {
+        for state in ["analyzed", "excluded", "missing"] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path();
+            fs::create_dir_all(root.join("packages/cli/bin")).unwrap();
+            fs::write(
+                root.join("package.json"),
+                r#"{"name":"repo","private":true}"#,
+            )
+            .unwrap();
+            fs::write(
+                root.join("packages/cli/package.json"),
+                r#"{"name":"cli","private":true}"#,
+            )
+            .unwrap();
+            fs::write(
+                root.join("packages/cli/bin/shrike.mjs"),
+                format!("import {target} from \"{specifier}\";\nexport const run = {target};\n"),
+            )
+            .unwrap();
+            let mut files = vec![
+                "package.json".to_string(),
+                "packages/cli/package.json".to_string(),
+                "packages/cli/bin/shrike.mjs".to_string(),
+            ];
+            if state != "missing" {
+                fs::create_dir_all(root.join(target).parent().unwrap()).unwrap();
+                fs::write(root.join(target), "export const main = 1;\n").unwrap();
+            }
+            if state == "analyzed" {
+                files.push((*target).to_string());
+            }
+            let resolver = Resolver::new(root, &files, &EngineConfig::default());
+            let resolved = resolver.resolve("packages/cli/bin/shrike.mjs", specifier);
+            match state {
+                "analyzed" => {
+                    assert_eq!(
+                        resolved.target.as_deref(),
+                        Some(*target),
+                        "{specifier}: {resolved:?}"
+                    );
+                    assert!(!resolved.external, "{specifier}: {resolved:?}");
+                }
+                "excluded" => {
+                    assert!(resolved.external, "{specifier}: {resolved:?}");
+                    assert!(resolved.target.is_none(), "{specifier}: {resolved:?}");
+                    assert_eq!(
+                        resolved.reason, "excluded-file",
+                        "{specifier}: {resolved:?}"
+                    );
+                }
+                _ => {
+                    assert!(!resolved.external, "{specifier}: {resolved:?}");
+                    assert!(resolved.target.is_none(), "{specifier}: {resolved:?}");
+                }
+            }
+        }
+    }
+
+    for present in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("packages/cli/bin")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"repo","private":true}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("packages/cli/package.json"),
+            r#"{"name":"cli","private":true}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("packages/cli/bin/shrike.mjs"),
+            "import \"../src/theme.css\";\n",
+        )
+        .unwrap();
+        if present {
+            fs::create_dir_all(root.join("packages/cli/src")).unwrap();
+            fs::write(root.join("packages/cli/src/theme.css"), "body {}\n").unwrap();
+        }
+        let files = vec![
+            "package.json".to_string(),
+            "packages/cli/package.json".to_string(),
+            "packages/cli/bin/shrike.mjs".to_string(),
+        ];
+        let resolver = Resolver::new(root, &files, &EngineConfig::default());
+        let resolved = resolver.resolve("packages/cli/bin/shrike.mjs", "../src/theme.css");
+        assert!(!resolved.external, "asset present={present}: {resolved:?}");
+        assert!(
+            resolved.target.is_none(),
+            "asset present={present}: {resolved:?}"
+        );
+    }
+}
+
 /// A finite model of package export maps: each shape is exercised with an
 /// analyzed source file, a target that exists on disk but is excluded, and a
 /// missing target, for both the root and a subpath export.
@@ -1192,6 +1303,121 @@ fn workspace_export_targets_resolve_to_source_or_external() {
                 }
             }
         }
+    }
+}
+
+/// Finite model of root-relative HTML script resolution: two package depths,
+/// an exact and an extensionless specifier, and the four package/repository
+/// target placements. A nested document tries its own package first and falls
+/// back to the repository root only when the package candidate is absent; a
+/// root document skips the package step.
+#[test]
+fn nested_html_root_relative_targets_prefer_the_owning_package() {
+    const DEPTHS: &[(&str, &[&str])] = &[
+        ("packages/site", &["packages"]),
+        ("apps/web/site", &["apps", "apps/web"]),
+    ];
+    const SPECIFIERS: &[&str] = &["/src/main.ts", "/src/main"];
+    const STATES: &[(&str, bool, bool)] = &[
+        ("both", true, true),
+        ("package-only", true, false),
+        ("repository-only", false, true),
+        ("missing", false, false),
+    ];
+    for (directory, ancestors) in DEPTHS {
+        for specifier in SPECIFIERS {
+            for (state, package_target, repository_target) in STATES {
+                let temp = tempfile::tempdir().unwrap();
+                let root = temp.path();
+                fs::write(
+                    root.join("package.json"),
+                    r#"{"name":"repo","private":true}"#,
+                )
+                .unwrap();
+                for ancestor in *ancestors {
+                    fs::create_dir_all(root.join(ancestor)).unwrap();
+                }
+                fs::create_dir_all(root.join(directory).join("src")).unwrap();
+                fs::write(
+                    root.join(directory).join("package.json"),
+                    r#"{"name":"site","devDependencies":{"vite":"^6.0.0"}}"#,
+                )
+                .unwrap();
+                let document = format!("{directory}/index.html");
+                fs::write(
+                    root.join(&document),
+                    "<script type=\"module\" src=\"/src/main.ts\"></script>\n",
+                )
+                .unwrap();
+                let mut files = vec![
+                    "package.json".to_string(),
+                    format!("{directory}/package.json"),
+                    document.clone(),
+                ];
+                if *package_target {
+                    fs::write(
+                        root.join(directory).join("src/main.ts"),
+                        "export const siteBoot = 1;\n",
+                    )
+                    .unwrap();
+                    files.push(format!("{directory}/src/main.ts"));
+                }
+                if *repository_target {
+                    fs::create_dir_all(root.join("src")).unwrap();
+                    fs::write(root.join("src/main.ts"), "export const repoTool = 1;\n").unwrap();
+                    files.push("src/main.ts".to_string());
+                }
+                let resolver = Resolver::new(root, &files, &EngineConfig::default());
+                let resolved = resolver.resolve(&document, specifier);
+                if *package_target {
+                    assert_eq!(
+                        resolved.target.as_deref(),
+                        Some(format!("{directory}/src/main.ts").as_str()),
+                        "{directory} {specifier} {state}: {resolved:?}"
+                    );
+                    assert!(!resolved.external, "{resolved:?}");
+                } else if *repository_target {
+                    assert_eq!(
+                        resolved.target.as_deref(),
+                        Some("src/main.ts"),
+                        "{directory} {specifier} {state}: {resolved:?}"
+                    );
+                    assert!(!resolved.external, "{resolved:?}");
+                } else {
+                    assert!(resolved.target.is_none(), "{resolved:?}");
+                    assert!(!resolved.external, "{resolved:?}");
+                }
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"repo","private":true}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("index.html"),
+        "<script type=\"module\" src=\"/src/main.ts\"></script>\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/main.ts"), "export const repoTool = 1;\n").unwrap();
+    let files = vec![
+        "package.json".to_string(),
+        "index.html".to_string(),
+        "src/main.ts".to_string(),
+    ];
+    let resolver = Resolver::new(root, &files, &EngineConfig::default());
+    for specifier in SPECIFIERS {
+        let resolved = resolver.resolve("index.html", specifier);
+        assert_eq!(
+            resolved.target.as_deref(),
+            Some("src/main.ts"),
+            "root document {specifier}: {resolved:?}"
+        );
     }
 }
 

@@ -309,13 +309,18 @@ impl Builder<'_> {
         &self,
         path: &str,
         refs: &ModuleRefs,
-        bindings: &BTreeMap<String, String>,
+        bindings: &BTreeMap<String, Vec<String>>,
         context: &ClassContext<'_>,
         usage: &mut BTreeMap<String, ClassUsage>,
     ) {
         for member in &refs.members {
-            if let Some(key) = bindings.get(&member.object) {
-                credit_class_member(usage.entry(key.clone()).or_default(), member);
+            // A binding name can be declared in several scopes. The parser
+            // does not resolve shadowing, so credit every class bound under
+            // that name rather than letting the last declaration win.
+            if let Some(keys) = bindings.get(&member.object) {
+                for key in keys {
+                    credit_class_member(usage.entry(key.clone()).or_default(), member);
+                }
                 continue;
             }
             // A namespace import has no local symbol key, so resolve it before
@@ -413,11 +418,14 @@ impl Builder<'_> {
         summary: &FileSummary,
         class_keys: &BTreeSet<String>,
         aliases: &AliasMap,
-    ) -> BTreeMap<String, String> {
-        let mut bindings = BTreeMap::new();
+    ) -> BTreeMap<String, Vec<String>> {
+        let mut bindings: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for binding in &summary.class_bindings {
             if let Some(key) = self.resolve_class_binding(summary, binding, class_keys, aliases) {
-                bindings.insert(binding.binding.clone(), key);
+                let keys = bindings.entry(binding.binding.clone()).or_default();
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
             }
         }
         bindings
@@ -691,6 +699,229 @@ export function start(input: { on(event: string, handler: () => void): void }) {
         let findings = class_diagnostics(&snapshot);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(findings[0].message.contains("`unused`"));
+    }
+
+    /// Finite model of binding-name reuse: 1–4 function scopes each bind the
+    /// same local name to a different class, in declaration order and
+    /// reversed. Every `used` member must be credited in every arrangement;
+    /// only the `dead` members are reported.
+    #[test]
+    fn every_reused_class_binding_name_keeps_its_own_credits() {
+        for count in 1..=4 {
+            for reverse in [false, true] {
+                let mut order: Vec<usize> = (0..count).collect();
+                if reverse {
+                    order.reverse();
+                }
+                let mut files: Vec<(String, String)> =
+                    vec![("package.json".to_string(), package().to_string())];
+                for index in 0..count {
+                    files.push((
+                        format!("src/class-{index}.ts"),
+                        format!(
+                            "export class Class{index} {{\n  used{index}() {{}}\n  dead{index}() {{}}\n}}\n"
+                        ),
+                    ));
+                }
+                let mut consumer = String::new();
+                for index in 0..count {
+                    consumer.push_str(&format!(
+                        "import {{ Class{index} }} from \"./class-{index}\";\n"
+                    ));
+                }
+                consumer.push('\n');
+                for index in &order {
+                    consumer.push_str(&format!(
+                        "export function use{index}() {{\n  const item = new Class{index}();\n  item.used{index}();\n}}\n"
+                    ));
+                }
+                files.push(("src/index.ts".to_string(), consumer));
+                let files: Vec<(&str, &str)> = files
+                    .iter()
+                    .map(|(path, source)| (path.as_str(), source.as_str()))
+                    .collect();
+                let snapshot = snapshot(&files);
+                let findings = class_diagnostics(&snapshot);
+                assert_eq!(findings.len(), count, "{count} {reverse}: {findings:?}");
+                for index in 0..count {
+                    assert!(
+                        findings
+                            .iter()
+                            .any(|finding| finding.message.contains(&format!("`dead{index}`"))),
+                        "{count} {reverse}: missing dead{index}: {findings:?}"
+                    );
+                    assert!(
+                        !findings
+                            .iter()
+                            .any(|finding| finding.message.contains(&format!("`used{index}`"))),
+                        "{count} {reverse}: used{index} was reported: {findings:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Finite model of receiver forms. Every form that the collector can
+    /// resolve must credit the read member and report only the dead one. A
+    /// form it cannot resolve must abstain (zero findings) rather than report
+    /// the read member. The read member `push` is never reported in any case.
+    #[test]
+    fn every_receiver_form_credits_or_conservatively_abstains() {
+        const CASES: &[(&str, &str, usize)] = &[
+            (
+                "direct",
+                "const widget = new Widget();\nwidget.push(\"x\");\n",
+                1,
+            ),
+            (
+                "optional",
+                "const widget = new Widget();\nwidget?.push(\"x\");\n",
+                1,
+            ),
+            (
+                "computed",
+                "const widget = new Widget();\nwidget[\"push\"](\"x\");\n",
+                1,
+            ),
+            (
+                "methodref",
+                "const widget = new Widget();\nconst visit = widget.push;\nvisit(\"x\");\n",
+                1,
+            ),
+            (
+                "parameter",
+                "export function read(widget: Widget) {\n  widget.push(\"x\");\n}\n",
+                1,
+            ),
+            (
+                "let",
+                "let widget = new Widget();\nwidget.push(\"x\");\n",
+                1,
+            ),
+            (
+                "var",
+                "var widget = new Widget();\nwidget.push(\"x\");\n",
+                1,
+            ),
+            (
+                "nested",
+                "function outer() {\n  const widget = new Widget();\n  return () => widget.push(\"x\");\n}\nouter();\n",
+                1,
+            ),
+            (
+                "destructured",
+                "const { push } = new Widget();\npush(\"x\");\n",
+                1,
+            ),
+            ("prototype", "Widget.prototype.push(\"x\");\n", 1),
+            (
+                "array",
+                "const [widget] = [new Widget()];\nwidget.push(\"x\");\n",
+                1,
+            ),
+            (
+                "array_second",
+                "const [, second] = [0, new Widget()];\nsecond.push(\"x\");\n",
+                1,
+            ),
+            (
+                "nested_array",
+                "const [[widget]] = [[new Widget()]];\nwidget.push(\"x\");\n",
+                1,
+            ),
+            (
+                "alias",
+                "const widget = new Widget();\nconst alias = widget;\nalias.push(\"x\");\n",
+                0,
+            ),
+            (
+                "paren",
+                "const widget = new Widget();\n(widget).push(\"x\");\n",
+                0,
+            ),
+            (
+                "nonnull",
+                "const widget = new Widget();\nwidget!.push(\"x\");\n",
+                0,
+            ),
+            (
+                "field",
+                "class Host {\n  widget = new Widget();\n  run() { this.widget.push(\"x\"); }\n}\nnew Host().run();\n",
+                0,
+            ),
+            (
+                "reassign",
+                "let widget = new Widget();\nwidget = new Widget();\nwidget.push(\"x\");\n",
+                0,
+            ),
+        ];
+        let mut files: Vec<(String, String)> =
+            vec![("package.json".to_string(), package().to_string())];
+        let mut imports = String::new();
+        let mut names = Vec::new();
+        for (name, body, _) in CASES {
+            files.push((
+                format!("src/{name}.ts"),
+                format!(
+                    "export class Widget {{\n  push(value: string) {{ return value; }}\n  dead() {{}}\n}}\n{body}"
+                ),
+            ));
+            imports.push_str(&format!(
+                "import {{ Widget as Case{} }} from \"./{name}\";\n",
+                to_pascal(name)
+            ));
+            names.push(format!("Case{}.name", to_pascal(name)));
+        }
+        files.push((
+            "src/index.ts".to_string(),
+            format!(
+                "{imports}export function names() {{\n  return [{}];\n}}\n",
+                names.join(", ")
+            ),
+        ));
+        let borrowed: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, content)| (path.as_str(), content.as_str()))
+            .collect();
+        let snapshot = snapshot(&borrowed);
+        let findings = class_diagnostics(&snapshot);
+        for (name, _, expected) in CASES {
+            let file = format!("src/{name}.ts");
+            let for_file: Vec<_> = findings
+                .iter()
+                .filter(|finding| finding.file.as_deref() == Some(file.as_str()))
+                .collect();
+            assert_eq!(
+                for_file.len(),
+                *expected,
+                "{name}: {for_file:?}; all: {findings:?}"
+            );
+            assert!(
+                !findings.iter().any(|finding| {
+                    finding.file.as_deref() == Some(file.as_str())
+                        && finding.message.contains("`push`")
+                }),
+                "{name} reported the read member: {findings:?}"
+            );
+            if *expected == 1 {
+                assert!(
+                    for_file[0].message.contains("`dead`"),
+                    "{name}: {for_file:?}"
+                );
+            }
+        }
+    }
+
+    fn to_pascal(name: &str) -> String {
+        name.split('_')
+            .map(|part| {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                    None => String::new(),
+                }
+            })
+            .collect()
     }
 
     #[test]
