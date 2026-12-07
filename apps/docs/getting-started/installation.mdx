@@ -39,6 +39,8 @@ The install adds the `shrike` and `getshrike` bins to the project. Each run reso
 3. The installed platform package for your OS and CPU.
 4. A `shrike-engine` binary on `PATH`.
 
+When `SHRIKE_ENGINE_SOCKET` is set, the CLI sends engine requests to a resident engine on that Unix socket instead of starting an engine process for each run. Start the resident engine with `shrike-engine daemon --socket <path>`. If the socket is missing or closes, the request fails with exit `4`, and the error names the socket path and the start command. See [Environment variables](/reference/configuration#environment-variables).
+
 Published platform packages are `getshrike-linux-x64`, `getshrike-linux-arm64`, `getshrike-darwin-x64`, `getshrike-darwin-arm64`, and `getshrike-windows-x64`. Packaged binaries are verified against a SHA-256 sidecar before every run, not only at install time; a missing or mismatched sidecar fails closed with exit `4` and tells you to reinstall. The launcher does not silently fall back to `PATH` in that case.
 
 ## Verify the installation
