@@ -11,7 +11,56 @@ use serde::Serialize;
 /// Hash raw bytes and return `blake3:<64 hex chars>`.
 #[must_use]
 pub fn hash_bytes(bytes: &[u8]) -> String {
-    format!("blake3:{}", blake3::hash(bytes).to_hex())
+    let mut hasher = blake3::Hasher::new();
+    // Snapshot sidecars are tens of megabytes; the tree hash splits them
+    // across cores. Small source files stay on the cheaper sequential path.
+    if bytes.len() >= (1 << 20) {
+        hasher.update_rayon(bytes);
+    } else {
+        hasher.update(bytes);
+    }
+    format!("blake3:{}", hasher.finalize().to_hex())
+}
+
+/// Hash a sequence of byte slices separated by `sep` without allocating an
+/// intermediate concatenated buffer. Returns the 64-char hex digest.
+#[must_use]
+pub fn hash_joined_hex<'a, I>(parts: I, sep: &[u8]) -> String
+where
+    I: IntoIterator<Item = &'a [u8]>,
+{
+    let mut hasher = blake3::Hasher::new();
+    for part in parts {
+        hasher.update(part);
+        hasher.update(sep);
+    }
+    hasher.finalize().to_hex().to_string()
+}
+
+/// Incremental BLAKE3 stream producing `blake3:<64 hex chars>` digests.
+pub struct ByteHasher(blake3::Hasher);
+
+impl Default for ByteHasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ByteHasher {
+    #[must_use]
+    pub fn new() -> Self {
+        Self(blake3::Hasher::new())
+    }
+
+    #[inline]
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    #[must_use]
+    pub fn finish(self) -> String {
+        format!("blake3:{}", self.0.finalize().to_hex())
+    }
 }
 
 /// Hash a UTF-8 string.

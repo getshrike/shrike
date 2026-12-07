@@ -4,18 +4,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use shrike_core::{DEFAULT_REPORT_SCHEMA_VERSION, hash_bytes, is_declaration_file};
+use shrike_core::{
+    DEFAULT_REPORT_SCHEMA_VERSION, FastMap, Span, fast_map, fast_map_with_capacity, hash_bytes,
+    hash_joined_hex, is_declaration_file,
+};
 
 use crate::index;
-use crate::lexer::{Token, lex};
-use crate::tokens::{Normalization, normalize};
+use crate::lexer::lex_compact;
+use crate::tokens::Normalization;
 use crate::types::{
     CloneGroup, CloneInput, CloneInstance, DuplicationDiagnostic, DuplicationOptions,
     DuplicationReport, DuplicationSummary, OptionsRecord,
 };
 
 /// A verified maximal match.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Match {
     file: usize,
     start: usize,
@@ -25,8 +28,8 @@ struct Match {
 struct FileStream {
     path: String,
     lines: u32,
-    tokens: Vec<String>,
-    raw: Vec<Token>,
+    tokens: Vec<u32>,
+    spans: Vec<Span>,
 }
 
 fn extension(path: &str) -> &str {
@@ -34,8 +37,11 @@ fn extension(path: &str) -> &str {
 }
 
 fn eligible(input: &CloneInput, diagnostics: &mut Vec<DuplicationDiagnostic>) -> bool {
-    let extension = extension(&input.path).to_ascii_lowercase();
-    if matches!(extension.as_str(), "vue" | "svelte" | "astro") {
+    let ext = extension(&input.path);
+    if ext.eq_ignore_ascii_case("vue")
+        || ext.eq_ignore_ascii_case("svelte")
+        || ext.eq_ignore_ascii_case("astro")
+    {
         diagnostics.push(DuplicationDiagnostic {
             code: "styling_unparsed_component".to_string(),
             message: "framework component bodies are not parsed; excluded from clone detection"
@@ -46,10 +52,13 @@ fn eligible(input: &CloneInput, diagnostics: &mut Vec<DuplicationDiagnostic>) ->
         });
         return false;
     }
-    if !matches!(
-        extension.as_str(),
-        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs"
-    ) {
+    if !(ext.eq_ignore_ascii_case("ts")
+        || ext.eq_ignore_ascii_case("tsx")
+        || ext.eq_ignore_ascii_case("js")
+        || ext.eq_ignore_ascii_case("jsx")
+        || ext.eq_ignore_ascii_case("mjs")
+        || ext.eq_ignore_ascii_case("cjs"))
+    {
         return false;
     }
     if is_declaration_file(&input.path) {
@@ -88,64 +97,65 @@ fn eligible(input: &CloneInput, diagnostics: &mut Vec<DuplicationDiagnostic>) ->
     true
 }
 
-fn line_span(raw: &[Token], start: usize, length: usize) -> (u32, u32) {
-    let first = &raw[start];
-    let last = &raw[start + length - 1];
-    (first.span.line, last.span.end_line.max(last.span.line))
+fn line_span(spans: &[Span], start: usize, length: usize) -> (u32, u32) {
+    let first = &spans[start];
+    let last = &spans[start + length - 1];
+    (first.line, last.end_line.max(last.line))
 }
 
-fn fingerprint(tokens: &[String]) -> String {
-    let mut input = String::new();
-    for token in tokens {
-        input.push_str(token);
-        input.push('\u{0}');
-    }
-    let hash = hash_bytes(input.as_bytes());
-    let hex = hash.split_once(':').map_or(hash.as_str(), |(_, hex)| hex);
+fn fingerprint(tokens: &[u32], id_to_str: &[&str]) -> String {
+    let hex = hash_joined_hex(
+        tokens.iter().map(|&id| id_to_str[id as usize].as_bytes()),
+        b"\0",
+    );
     format!("dup:{}", &hex[..16])
 }
 
 /// Extend a match to the right while tokens are equal.
+#[inline]
 fn extend(
-    left: &FileStream,
-    right: &FileStream,
+    left: &[u32],
+    right: &[u32],
     left_start: usize,
     right_start: usize,
     minimum: usize,
 ) -> usize {
     let mut length = minimum;
-    while left_start + length < left.tokens.len()
-        && right_start + length < right.tokens.len()
-        && left.tokens[left_start + length] == right.tokens[right_start + length]
-    {
+    let max_len = (left.len() - left_start).min(right.len() - right_start);
+    let left_tail = &left[left_start..left_start + max_len];
+    let right_tail = &right[right_start..right_start + max_len];
+    while length < max_len && left_tail[length] == right_tail[length] {
         length += 1;
     }
     length
 }
 
 fn maximal(matches: &mut Vec<Match>) {
-    matches.sort_unstable();
+    matches.par_sort_unstable_by(|left, right| {
+        left.file
+            .cmp(&right.file)
+            .then_with(|| left.start.cmp(&right.start))
+            .then_with(|| right.length.cmp(&left.length))
+    });
     matches.dedup();
-    let mut keep: Vec<Match> = Vec::with_capacity(matches.len());
-    for candidate in matches.iter() {
-        // A match is contained when another match in the same file starts at or
-        // before it and ends at or after it.
-        let contained = matches.iter().any(|other| {
-            other.file == candidate.file
-                && other.start <= candidate.start
-                && other.start + other.length >= candidate.start + candidate.length
-                && (other.start < candidate.start || other.length > candidate.length)
-        });
-        if !contained {
-            keep.push(candidate.clone());
+    let mut current_file = usize::MAX;
+    let mut max_end = 0usize;
+    matches.retain(|candidate| {
+        if candidate.file != current_file {
+            current_file = candidate.file;
+            max_end = 0;
         }
-    }
-    keep.sort_unstable();
-    keep.dedup();
-    *matches = keep;
+        let end = candidate.start + candidate.length;
+        if end > max_end {
+            max_end = end;
+            true
+        } else {
+            false
+        }
+    });
 }
 
-fn similarity(left: &[String], right: &[String]) -> u32 {
+fn similarity(left: &[u32], right: &[u32]) -> u32 {
     if left.is_empty() || right.is_empty() {
         return 0;
     }
@@ -243,19 +253,40 @@ pub fn detect(
         .filter(|input| eligible(input, &mut diagnostics))
         .collect();
 
-    let streams: Vec<FileStream> = eligible_inputs
+    let strict = options.mode == Normalization::Strict;
+    let lexed: Vec<(&CloneInput, Vec<Span>, Vec<&str>)> = eligible_inputs
         .par_iter()
-        .map(|input| {
-            let raw = lex(&input.source);
-            let tokens = normalize(&raw, options.mode);
-            FileStream {
-                path: input.path.clone(),
-                lines: input.lines,
-                tokens,
-                raw,
-            }
+        .map(|&input| {
+            let (spans, slices) = lex_compact(&input.source, strict);
+            (input, spans, slices)
         })
         .collect();
+
+    let mut intern: FastMap<&str, u32> = fast_map();
+    let mut id_to_str: Vec<&str> = Vec::new();
+    let mut id_hashes: Vec<u64> = Vec::new();
+    let mut streams: Vec<FileStream> = Vec::with_capacity(lexed.len());
+    for (input, spans, slices) in lexed {
+        let mut tokens = Vec::with_capacity(slices.len());
+        for slice in slices {
+            let id = if let Some(&existing) = intern.get(slice) {
+                existing
+            } else {
+                let next = u32::try_from(id_to_str.len()).unwrap_or(u32::MAX);
+                intern.insert(slice, next);
+                id_to_str.push(slice);
+                id_hashes.push(index::token_hash(slice));
+                next
+            };
+            tokens.push(id);
+        }
+        streams.push(FileStream {
+            path: input.path.clone(),
+            lines: input.lines,
+            tokens,
+            spans,
+        });
+    }
 
     let total_tokens: u64 = streams
         .iter()
@@ -264,55 +295,59 @@ pub fn detect(
     let total_lines: u32 = streams.iter().map(|stream| stream.lines).sum();
 
     let window = options.min_tokens.max(1);
-    let index = index::build(
-        &streams
-            .iter()
-            .map(|stream| stream.tokens.clone())
-            .collect::<Vec<_>>(),
-        window,
-    );
+    let token_slices: Vec<&[u32]> = streams
+        .iter()
+        .map(|stream| stream.tokens.as_slice())
+        .collect();
+    let buckets = index::build_buckets(&token_slices, &id_hashes, window);
 
-    let mut matches: Vec<Match> = Vec::new();
-    for occurrences in index.values() {
-        if occurrences.len() < 2 {
-            continue;
-        }
-        // Bound the quadratic pair scan. A bucket this large is either a very
-        // common boilerplate window or generated code; reporting the first
-        // `max_instances` occurrences is enough and deterministic.
-        let capped = &occurrences[..occurrences.len().min(options.max_instances)];
-        for (left_index, (left_file, left_start)) in capped.iter().enumerate() {
-            for (right_file, right_start) in &capped[(left_index + 1)..] {
-                if left_file == right_file {
-                    continue;
+    let mut matches: Vec<Match> = buckets
+        .into_par_iter()
+        .flat_map_iter(|occurrences| {
+            let capped_len = occurrences.len().min(options.max_instances);
+            let capped = &occurrences[..capped_len];
+            let mut local = Vec::new();
+            for (left_index, &(left_file, left_start)) in capped.iter().enumerate() {
+                for &(right_file, right_start) in &capped[(left_index + 1)..] {
+                    if left_file == right_file {
+                        continue;
+                    }
+                    let length = extend(
+                        &streams[left_file].tokens,
+                        &streams[right_file].tokens,
+                        left_start,
+                        right_start,
+                        window,
+                    );
+                    local.push(Match {
+                        file: left_file,
+                        start: left_start,
+                        length,
+                    });
+                    local.push(Match {
+                        file: right_file,
+                        start: right_start,
+                        length,
+                    });
                 }
-                let left = &streams[*left_file];
-                let right = &streams[*right_file];
-                let length = extend(left, right, *left_start, *right_start, window);
-                matches.push(Match {
-                    file: *left_file,
-                    start: *left_start,
-                    length,
-                });
-                matches.push(Match {
-                    file: *right_file,
-                    start: *right_start,
-                    length,
-                });
             }
-        }
-    }
+            local
+        })
+        .collect();
     maximal(&mut matches);
 
-    // Group verified matches by their normalized token sequence.
+    // Compute match fingerprints in parallel, then group deterministically.
+    let fingerprinted: Vec<(String, Match)> = matches
+        .par_iter()
+        .map(|&item| {
+            let stream = &streams[item.file];
+            let slice = &stream.tokens[item.start..item.start + item.length];
+            (fingerprint(slice, &id_to_str), item)
+        })
+        .collect();
     let mut grouped: BTreeMap<String, Vec<Match>> = BTreeMap::new();
-    for item in &matches {
-        let stream = &streams[item.file];
-        let slice = &stream.tokens[item.start..item.start + item.length];
-        grouped
-            .entry(fingerprint(slice))
-            .or_default()
-            .push(item.clone());
+    for (id, item) in fingerprinted {
+        grouped.entry(id).or_default().push(item);
     }
 
     let mut groups: Vec<CloneGroup> = Vec::new();
@@ -320,15 +355,14 @@ pub fn detect(
         if instances.len() < 2 {
             continue;
         }
-        let first = &streams[instances[0].file];
-        let slice = &first.tokens[instances[0].start..instances[0].start + instances[0].length];
+        let token_len = instances[0].length;
         let mut records: Vec<CloneInstance> = instances
             .iter()
             .map(|item| {
                 let stream = &streams[item.file];
-                let (start_line, end_line) = line_span(&stream.raw, item.start, item.length);
-                let start = stream.raw[item.start].span.start;
-                let end = stream.raw[item.start + item.length - 1].span.end;
+                let (start_line, end_line) = line_span(&stream.spans, item.start, item.length);
+                let start = stream.spans[item.start].start;
+                let end = stream.spans[item.start + item.length - 1].end;
                 CloneInstance {
                     file: stream.path.clone(),
                     start_line,
@@ -348,13 +382,13 @@ pub fn detect(
             .map(|record| record.end_line.saturating_sub(record.start_line) + 1)
             .max()
             .unwrap_or(0);
-        if lines < options.min_lines || slice.len() < options.min_tokens {
+        if lines < options.min_lines || token_len < options.min_tokens {
             continue;
         }
         groups.push(CloneGroup {
             id,
             lines,
-            tokens: slice.len(),
+            tokens: token_len,
             instances: records,
             family: String::new(),
         });
@@ -423,6 +457,14 @@ pub fn detect(
 /// bounded: it only compares groups with similar lengths and stops at the first
 /// qualifying pair, so the output stays deterministic and cheap.
 fn near_merge(groups: &mut Vec<CloneGroup>, streams: &[FileStream]) {
+    let mut stream_by_path: FastMap<&str, usize> = fast_map_with_capacity(streams.len());
+    for (idx, stream) in streams.iter().enumerate() {
+        stream_by_path.insert(stream.path.as_str(), idx);
+    }
+    let slices: Vec<&[u32]> = groups
+        .iter()
+        .map(|group| group_slice(group, streams, &stream_by_path))
+        .collect();
     let mut merged: Vec<CloneGroup> = Vec::new();
     let mut consumed = vec![false; groups.len()];
     for left in 0..groups.len() {
@@ -430,12 +472,12 @@ fn near_merge(groups: &mut Vec<CloneGroup>, streams: &[FileStream]) {
             continue;
         }
         let mut group = groups[left].clone();
-        let left_slice = group_slice(&group, streams);
+        let left_slice = slices[left];
         for right in (left + 1)..groups.len() {
             if consumed[right] {
                 continue;
             }
-            let right_slice = group_slice(&groups[right], streams);
+            let right_slice = slices[right];
             if left_slice.is_empty() || right_slice.is_empty() {
                 continue;
             }
@@ -443,7 +485,7 @@ fn near_merge(groups: &mut Vec<CloneGroup>, streams: &[FileStream]) {
             if length_delta * 10 > left_slice.len().max(right_slice.len()) {
                 continue;
             }
-            if similarity(&left_slice, &right_slice) >= 9_000 {
+            if similarity(left_slice, right_slice) >= 9_000 {
                 group
                     .instances
                     .extend(groups[right].instances.iter().cloned());
@@ -457,24 +499,29 @@ fn near_merge(groups: &mut Vec<CloneGroup>, streams: &[FileStream]) {
     *groups = merged;
 }
 
-fn group_slice(group: &CloneGroup, streams: &[FileStream]) -> Vec<String> {
+fn group_slice<'a>(
+    group: &CloneGroup,
+    streams: &'a [FileStream],
+    stream_by_path: &FastMap<&str, usize>,
+) -> &'a [u32] {
     let Some(first) = group.instances.first() else {
-        return Vec::new();
+        return &[];
     };
-    let Some(stream) = streams.iter().find(|stream| stream.path == first.file) else {
-        return Vec::new();
+    let Some(&stream_idx) = stream_by_path.get(first.file.as_str()) else {
+        return &[];
     };
-    // The group records byte spans; find the token range that produced them.
+    let stream = &streams[stream_idx];
+    // Spans are strictly ordered by byte offset inside a file.
     let start = stream
-        .raw
-        .iter()
-        .position(|token| token.span.start == first.start);
+        .spans
+        .binary_search_by_key(&first.start, |span| span.start)
+        .ok();
     let end = stream
-        .raw
-        .iter()
-        .position(|token| token.span.end == first.end);
+        .spans
+        .binary_search_by_key(&first.end, |span| span.end)
+        .ok();
     match (start, end) {
-        (Some(start), Some(end)) if end >= start => stream.tokens[start..=end].to_vec(),
-        _ => Vec::new(),
+        (Some(start), Some(end)) if end >= start => &stream.tokens[start..=end],
+        _ => &[],
     }
 }

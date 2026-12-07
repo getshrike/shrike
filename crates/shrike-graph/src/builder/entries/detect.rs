@@ -11,6 +11,29 @@ use super::frameworks::*;
 use super::{Builder, add};
 use crate::builder::support::route_of;
 
+/// Clone only the export keys, not the whole map. `add` mutates the builder,
+/// so the immutable borrow of `builder.exports` must end first.
+fn export_keys(builder: &Builder<'_>, path: &str) -> Vec<String> {
+    builder
+        .exports
+        .get(path)
+        .map(|exports| exports.values().cloned().collect())
+        .unwrap_or_default()
+}
+
+fn export_pairs(builder: &Builder<'_>, path: &str) -> Vec<(String, String)> {
+    builder
+        .exports
+        .get(path)
+        .map(|exports| {
+            exports
+                .iter()
+                .map(|(name, key)| (name.clone(), key.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
     let summaries = &ctx.summaries;
     let analyzed: BTreeSet<&str> = summaries.iter().map(|s| s.path.as_str()).collect();
@@ -94,7 +117,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 if !analyzed.contains(target.as_str()) {
                     continue;
                 }
-                for (_, key) in builder.exports.get(&target).cloned().unwrap_or_default() {
+                for key in export_keys(builder, &target) {
                     add(builder, key, "vite", "html-entry-export", None, "client");
                 }
                 add(
@@ -111,7 +134,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
         // covers vanilla and Vue-style bootstraps that never call React's
         // `createRoot`.
         if vite_package && vite_root_entry(relative) {
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(builder, key, "vite", "root-export", None, "both");
             }
             add(builder, module.clone(), "vite", "root-entry", None, "both");
@@ -121,7 +144,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             // reachable through the configuration (loaders may expose
             // helper exports such as Turbopack's `raw`). Protect the whole
             // surface rather than guessing which hook the tool calls.
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(
                     builder,
                     key,
@@ -144,7 +167,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             // A webpack entry is loaded by the bundler rather than imported.
             // Its exports are part of the entry surface, matching how the
             // other framework roots are treated.
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(builder, key, "webpack", "entry-export", None, "both");
             }
             add(builder, module.clone(), "webpack", "entry", None, "both");
@@ -153,7 +176,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             // Expo resolves local config plugins without an import. Their
             // default export is the plugin function, and helper exports
             // are part of the same loaded module surface.
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(
                     builder,
                     key,
@@ -173,19 +196,12 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             );
         }
         let file_name = path.rsplit('/').next().unwrap_or(path);
-        let package_directory = builder
-            .resolver
-            .package_for(path)
-            .map_or_else(String::new, |package| package.directory.clone());
         let configured_extensions = page_extensions.get(&package_directory);
         let stem = next_convention_stem(file_name, configured_extensions);
         let route = route_of(path);
-        let package_path = if package_directory.is_empty() {
-            path
-        } else {
-            path.strip_prefix(&format!("{package_directory}/"))
-                .unwrap_or(path)
-        };
+        let package_path = path
+            .strip_prefix(package_directory.as_str())
+            .map_or(path, |rest| rest.strip_prefix('/').unwrap_or(rest));
         let is_app_shape = package_path.starts_with("app/") || package_path.starts_with("src/app/");
         let is_pages_shape =
             package_path.starts_with("pages/") || package_path.starts_with("src/pages/");
@@ -260,7 +276,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
         if is_next_intl_convention(path)
             && builder.package_depends_on(&package_directory, "next-intl")
         {
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(builder, key, "next-intl", "convention-export", None, "both");
             }
             add(
@@ -277,13 +293,13 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             // module surface, so its imports and exports are framework
             // API rather than dead application code.
             add(builder, module.clone(), "docusaurus", "page", None, "both");
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(builder, key, "docusaurus", "page-export", None, "both");
             }
         }
         if vitepress_packages.contains(&package_directory) && vitepress_entry(relative) {
             add(builder, module.clone(), "vitepress", "entry", None, "both");
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(builder, key, "vitepress", "entry-export", None, "both");
             }
         }
@@ -299,7 +315,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 None,
                 "both",
             );
-            for (name, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for (name, key) in export_pairs(builder, path) {
                 if matches!(
                     name.as_str(),
                     "default" | "query" | "Head" | "getServerData"
@@ -313,7 +329,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             // component and the page query/Head/getServerData exports are
             // framework API; other exports remain application code.
             add(builder, module.clone(), "gatsby", "page", None, "both");
-            for (name, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for (name, key) in export_pairs(builder, path) {
                 if matches!(
                     name.as_str(),
                     "default" | "query" | "Head" | "getServerData"
@@ -342,7 +358,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 root_convention,
             );
             for name in public_names {
-                if let Some(key) = builder.resolve_export(path, name, &mut BTreeSet::new()) {
+                if let Some(key) = builder.resolve_export(path, name) {
                     add(
                         builder,
                         key,
@@ -370,38 +386,44 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 || import.source.starts_with("react-router/")
                 || import.source.starts_with("@react-router/")
         });
-        let router_entry = [
-            "root.tsx",
-            "root.ts",
-            "root.jsx",
-            "root.js",
-            "entry.client.tsx",
-            "entry.client.ts",
-            "entry.client.jsx",
-            "entry.client.js",
-            "entry.server.tsx",
-            "entry.server.ts",
-            "entry.server.jsx",
-            "entry.server.js",
-            "routes.ts",
-            "routes.js",
-            "routes.mts",
-            "routes.cts",
-            "routes.mjs",
-            "routes.cjs",
-        ]
-        .iter()
-        .any(|relative| at_package_root(path, &format!("{router_app}/{relative}")));
-        let router_root = ["root.tsx", "root.ts", "root.jsx", "root.js"]
+        let router_possible = has_router_package || router_import;
+        let (router_entry, router_root, router_route) = if router_possible {
+            let router_entry = [
+                "root.tsx",
+                "root.ts",
+                "root.jsx",
+                "root.js",
+                "entry.client.tsx",
+                "entry.client.ts",
+                "entry.client.jsx",
+                "entry.client.js",
+                "entry.server.tsx",
+                "entry.server.ts",
+                "entry.server.jsx",
+                "entry.server.js",
+                "routes.ts",
+                "routes.js",
+                "routes.mts",
+                "routes.cts",
+                "routes.mjs",
+                "routes.cjs",
+            ]
             .iter()
             .any(|relative| at_package_root(path, &format!("{router_app}/{relative}")));
-        // In framework mode every `<appDirectory>/routes/` file is a route
-        // module, including files named `page.tsx`. The per-file import
-        // check remains for standalone/Remix layouts without a routes
-        // config.
-        let router_route = (router_route_files.contains(path)
-            || in_directory(path, &format!("{router_app}/routes/")))
-            && (has_router_package || (router_import && stem != "page"));
+            let router_root = ["root.tsx", "root.ts", "root.jsx", "root.js"]
+                .iter()
+                .any(|relative| at_package_root(path, &format!("{router_app}/{relative}")));
+            // In framework mode every `<appDirectory>/routes/` file is a
+            // route module, including files named `page.tsx`. The per-file
+            // import check remains for standalone/Remix layouts without a
+            // routes config.
+            let router_route = (router_route_files.contains(path)
+                || in_directory(path, &format!("{router_app}/routes/")))
+                && (has_router_package || (router_import && stem != "page"));
+            (router_entry, router_root, router_route)
+        } else {
+            (false, false, false)
+        };
         // Knip's Remix plugin lists a root `server.{js,ts}` as a production
         // entry: Remix apps with a custom server execute this file instead
         // of `remix-serve`. Only the module is an entry — nothing in Remix
@@ -488,15 +510,13 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 "Component",
                 "config",
             ] {
-                if let Some(key) = builder.resolve_export(path, name, &mut BTreeSet::new()) {
+                if let Some(key) = builder.resolve_export(path, name) {
                     add(builder, key, "remix", "route-export", route.clone(), "both");
                 }
             }
             // The root route alone may export `Layout`, the document shell
             // React Router wraps around the default component.
-            if router_root
-                && let Some(key) = builder.resolve_export(path, "Layout", &mut BTreeSet::new())
-            {
+            if router_root && let Some(key) = builder.resolve_export(path, "Layout") {
                 add(builder, key, "remix", "route-export", route.clone(), "both");
             }
         }
@@ -532,7 +552,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 "both",
             );
             for name in ["Route", "route"] {
-                if let Some(key) = builder.resolve_export(path, name, &mut BTreeSet::new()) {
+                if let Some(key) = builder.resolve_export(path, name) {
                     add(
                         builder,
                         key,
@@ -588,7 +608,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 public_names.extend(["redirectSystemPath", "legacy_subscribe"]);
             }
             for name in public_names {
-                if let Some(key) = builder.resolve_export(path, name, &mut BTreeSet::new()) {
+                if let Some(key) = builder.resolve_export(path, name) {
                     add(builder, key, "expo", "route-export", route.clone(), "both");
                 }
             }
@@ -596,11 +616,12 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
 
         // SvelteKit route modules export `load`, actions, and page options
         // that the framework calls directly.
-        let sveltekit_route = in_directory(path, "src/routes/")
+        let sveltekit_route = stem.starts_with('+')
             && (stem.starts_with("+page")
                 || stem.starts_with("+layout")
                 || stem.starts_with("+server")
-                || stem.starts_with("+error"));
+                || stem.starts_with("+error"))
+            && in_directory(path, "src/routes/");
         if sveltekit_route {
             add(
                 builder,
@@ -627,7 +648,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 "HEAD",
                 "OPTIONS",
             ] {
-                if let Some(key) = builder.resolve_export(path, name, &mut BTreeSet::new()) {
+                if let Some(key) = builder.resolve_export(path, name) {
                     add(
                         builder,
                         key,
@@ -640,38 +661,44 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             }
         }
 
-        // Astro pages are rendered by the framework even when the frontmatter
-        // parses successfully. The parse-failure path in `framework_module`
-        // then never runs, so mark the module here as well.
-        let lower_path = path.to_ascii_lowercase();
-        if lower_path.ends_with(".astro") && in_directory(&lower_path, "src/pages/") {
-            add(
-                builder,
-                module.clone(),
-                "astro",
-                "page",
-                route.clone(),
-                "both",
-            );
-        }
-
-        // Nuxt route components are loaded by the file router. A component
-        // with a parseable script gets a real module symbol, which bypasses
-        // the parse-failure branch that normally protects framework files.
-        let component_name = lower_path.rsplit('/').next().unwrap_or("");
-        let nuxt_route = lower_path.ends_with(".vue")
-            && (matches!(component_name, "app.vue" | "error.vue")
-                || in_directory(&lower_path, "pages/")
-                || in_directory(&lower_path, "layouts/"));
-        if nuxt_route {
-            add(
-                builder,
-                module.clone(),
-                "nuxt",
-                "route",
-                route.clone(),
-                "both",
-            );
+        // Astro pages and Nuxt components are rendered by the framework even
+        // when the script parses successfully. Lowercase only those paths:
+        // the extension check is exact, and lowercasing every TypeScript file
+        // allocates a string for no reason.
+        if path.ends_with(".astro") || path.ends_with(".vue") {
+            let lower_path = path.to_ascii_lowercase();
+            // Astro pages are rendered even when the frontmatter parses
+            // successfully. The parse-failure path in `framework_module`
+            // then never runs, so mark the module here as well.
+            if lower_path.ends_with(".astro") && in_directory(&lower_path, "src/pages/") {
+                add(
+                    builder,
+                    module.clone(),
+                    "astro",
+                    "page",
+                    route.clone(),
+                    "both",
+                );
+            }
+            // Nuxt route components are loaded by the file router. A
+            // component with a parseable script gets a real module symbol,
+            // which bypasses the parse-failure branch that normally protects
+            // framework files.
+            let component_name = lower_path.rsplit('/').next().unwrap_or("");
+            let nuxt_route = lower_path.ends_with(".vue")
+                && (matches!(component_name, "app.vue" | "error.vue")
+                    || in_directory(&lower_path, "pages/")
+                    || in_directory(&lower_path, "layouts/"));
+            if nuxt_route {
+                add(
+                    builder,
+                    module.clone(),
+                    "nuxt",
+                    "route",
+                    route.clone(),
+                    "both",
+                );
+            }
         }
 
         // Astro endpoints under `src/pages` are HTTP handlers.
@@ -690,7 +717,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 "server",
             );
             for name in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] {
-                if let Some(key) = builder.resolve_export(path, name, &mut BTreeSet::new()) {
+                if let Some(key) = builder.resolve_export(path, name) {
                     add(
                         builder,
                         key,
@@ -720,7 +747,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 "server",
             );
             for name in ["default", "handler"] {
-                if let Some(key) = builder.resolve_export(path, name, &mut BTreeSet::new()) {
+                if let Some(key) = builder.resolve_export(path, name) {
                     add(
                         builder,
                         key,
@@ -757,7 +784,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
         if summary.has_directive("use client")
             && builder.config.client_boundary_policy == ClientBoundaryPolicy::Protect
         {
-            for (name, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for (name, key) in export_pairs(builder, path) {
                 let _ = name;
                 add(builder, key, "react", "client-boundary", None, "both");
             }
@@ -774,7 +801,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             // `graph` policy instead treats an unreferenced action as
             // dead, matching knip and fallow; build evidence can still
             // keep a referenced action live.
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(
                     builder,
                     key,
@@ -805,9 +832,12 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             // even without a file-level directive. The action is invoked
             // through a serialized reference, so `protect` keeps it live
             // exactly like an export of a whole `"use server"` module.
-            let exports = builder.exports.get(path).cloned().unwrap_or_default();
             for name in &summary.inline_server_action_exports {
-                if let Some(key) = exports.get(name) {
+                if let Some(key) = builder
+                    .exports
+                    .get(path)
+                    .and_then(|exports| exports.get(name))
+                {
                     add(
                         builder,
                         key.clone(),
@@ -853,7 +883,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                     None,
                     "both",
                 );
-                for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+                for key in export_keys(builder, path) {
                     add(builder, key, "react-cosmos", "fixture-export", None, "both");
                 }
             }
@@ -927,7 +957,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 || path.contains("__typetest__/")
                 || path.contains(".test-d.");
             if framework_exports {
-                for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+                for key in export_keys(builder, path) {
                     add(builder, key, "tests", "test-export", None, "both");
                 }
             }
@@ -955,7 +985,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
         );
         if builder.config.entry_policy != EntryPolicy::Production && gatsby_lifecycle {
             add(builder, module.clone(), "gatsby", "lifecycle", None, "both");
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(builder, key, "gatsby", "lifecycle-export", None, "both");
             }
         }
@@ -971,7 +1001,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 None,
                 "server",
             );
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(builder, key, "gatsby", "function-export", None, "server");
             }
         }
@@ -986,7 +1016,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 None,
                 "server",
             );
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(builder, key, "vercel", "function-export", None, "server");
             }
         }
@@ -996,7 +1026,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
         // future tool without maintaining a name list.
         let config_file = stem.ends_with(".config") || stem == "tsconfig";
         if config_file {
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(builder, key, "config", "config-export", None, "both");
             }
             add(builder, module.clone(), "config", "config", None, "both");
@@ -1026,7 +1056,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
                 add(builder, module.clone(), "scripts", "script", None, "both");
             }
             if is_public_source {
-                for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+                for key in export_keys(builder, path) {
                     add(builder, key, "packages", "public-export", None, "both");
                 }
                 add(
@@ -1040,7 +1070,7 @@ pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
             }
         }
         if builder.public_files.contains(path) {
-            for (_, key) in builder.exports.get(path).cloned().unwrap_or_default() {
+            for key in export_keys(builder, path) {
                 add(builder, key, "packages", "public-api", None, "both");
             }
         }

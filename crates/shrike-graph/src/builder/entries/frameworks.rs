@@ -82,13 +82,27 @@ pub(crate) fn is_vercel_function(resolver: &Resolver, path: &str) -> bool {
 /// Whether `path` is inside `directory`, either at the repository root or in a
 /// nested workspace package. Framework conventions are package-relative.
 pub(crate) fn in_directory(path: &str, directory: &str) -> bool {
-    path.starts_with(directory) || path.contains(&format!("/{directory}"))
+    if path.starts_with(directory) {
+        return true;
+    }
+    let mut search = 0;
+    while let Some(offset) = path[search..].find(directory) {
+        let index = search + offset;
+        if index > 0 && path.as_bytes()[index - 1] == b'/' {
+            return true;
+        }
+        search = index + directory.len();
+    }
+    false
 }
 
 /// Whether `path` is exactly `relative` at the repository root or at the root
 /// of a nested workspace package.
 pub(crate) fn at_package_root(path: &str, relative: &str) -> bool {
-    path == relative || path.ends_with(&format!("/{relative}"))
+    path == relative
+        || (path.len() > relative.len()
+            && path.ends_with(relative)
+            && path.as_bytes()[path.len() - relative.len() - 1] == b'/')
 }
 
 /// Compare a path against a convention relative to its owning package. The
@@ -98,8 +112,8 @@ pub(crate) fn at_own_package_root(path: &str, package_directory: &str, relative:
     let local = if package_directory.is_empty() {
         path
     } else {
-        path.strip_prefix(&format!("{package_directory}/"))
-            .unwrap_or(path)
+        path.strip_prefix(package_directory)
+            .map_or(path, |rest| rest.strip_prefix('/').unwrap_or(rest))
     };
     local == relative
 }

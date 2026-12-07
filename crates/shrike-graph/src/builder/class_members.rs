@@ -19,13 +19,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
-use shrike_core::{Diagnostic, TIMING_ENV, symbol_key};
+use shrike_core::{Diagnostic, FastSet, TIMING_ENV, symbol_key};
 use shrike_syntax::{
     ClassRecord, DynamicSpecifier, FileSummary, MemberAccess, ModuleRefs, ParseStatus,
 };
 
 use super::Builder;
-use super::support::resolve_alias;
+use super::support::{AliasMap, NamespaceAliasMap, resolve_alias};
 
 /// Methods React calls by convention on class components. Mirrors fallow
 /// 3.45.0's lifecycle allowlist.
@@ -78,8 +78,8 @@ impl ClassUsage {
 
 /// Resolution context shared by every reference walk in one detection pass.
 struct ClassContext<'a> {
-    aliases: &'a BTreeMap<String, String>,
-    namespace_aliases: &'a BTreeMap<String, Vec<String>>,
+    aliases: &'a AliasMap,
+    namespace_aliases: &'a NamespaceAliasMap,
     classes_by_file: &'a BTreeMap<String, Vec<String>>,
     class_keys: &'a BTreeSet<String>,
 }
@@ -90,9 +90,9 @@ impl Builder<'_> {
     /// one deletion candidate, so its members are not reported separately.
     pub(super) fn detect_unused_class_members(
         &self,
-        live: &BTreeSet<String>,
-        aliases: &BTreeMap<String, String>,
-        namespace_aliases: &BTreeMap<String, Vec<String>>,
+        live: &FastSet<String>,
+        aliases: &AliasMap,
+        namespace_aliases: &NamespaceAliasMap,
     ) -> Vec<Diagnostic> {
         let timing = std::env::var_os(TIMING_ENV).is_some();
         let mut diagnostics = Vec::new();
@@ -328,9 +328,7 @@ impl Builder<'_> {
                 for target in targets {
                     match &member.property {
                         Some(property) => {
-                            if let Some(target_key) =
-                                self.resolve_export(target, property, &mut BTreeSet::new())
-                            {
+                            if let Some(target_key) = self.resolve_export(target, property) {
                                 let target_key = resolve_alias(context.aliases, &target_key);
                                 if context.class_keys.contains(target_key.as_ref()) {
                                     usage
@@ -369,7 +367,7 @@ impl Builder<'_> {
     fn collect_dynamic_class_uses(
         &self,
         summary: &FileSummary,
-        aliases: &BTreeMap<String, String>,
+        aliases: &AliasMap,
         classes_by_file: &BTreeMap<String, Vec<String>>,
         class_keys: &BTreeSet<String>,
         usage: &mut BTreeMap<String, ClassUsage>,
@@ -385,8 +383,7 @@ impl Builder<'_> {
             match &dynamic.imported {
                 Some(names) => {
                     for name in names {
-                        if let Some(key) = self.resolve_export(&target, name, &mut BTreeSet::new())
-                        {
+                        if let Some(key) = self.resolve_export(&target, name) {
                             let key = resolve_alias(aliases, &key);
                             if class_keys.contains(key.as_ref()) {
                                 usage.entry(key.into_owned()).or_default().credit_all();
@@ -404,7 +401,7 @@ impl Builder<'_> {
         summary: &FileSummary,
         binding: &shrike_syntax::ClassBindingRecord,
         class_keys: &BTreeSet<String>,
-        aliases: &BTreeMap<String, String>,
+        aliases: &AliasMap,
     ) -> Option<String> {
         let key = self.local_or_imported(&summary.path, &binding.class)?;
         let key = resolve_alias(aliases, &key);
@@ -415,7 +412,7 @@ impl Builder<'_> {
         &self,
         summary: &FileSummary,
         class_keys: &BTreeSet<String>,
-        aliases: &BTreeMap<String, String>,
+        aliases: &AliasMap,
     ) -> BTreeMap<String, String> {
         let mut bindings = BTreeMap::new();
         for binding in &summary.class_bindings {
@@ -483,7 +480,7 @@ impl Builder<'_> {
     fn class_base_keys(
         &self,
         class_keys: &BTreeSet<String>,
-        aliases: &BTreeMap<String, String>,
+        aliases: &AliasMap,
     ) -> BTreeMap<String, String> {
         let mut bases = BTreeMap::new();
         for summary in self.summaries.iter() {
