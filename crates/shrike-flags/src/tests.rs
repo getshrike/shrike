@@ -258,3 +258,175 @@ fn shadowed_parameter_does_not_remove_an_outer_guard() {
         "a parameter named like a literal flag is a different symbol"
     );
 }
+
+#[test]
+fn only_executable_positions_can_create_a_flag_read() {
+    let inert = [
+        (
+            "line-comment",
+            "// process.env.LINE_FLAG\nexport const value = 1;\n",
+        ),
+        (
+            "block-comment",
+            "/* process.env.BLOCK_FLAG */\nexport const value = 1;\n",
+        ),
+        (
+            "string-literal",
+            "export const note = \"process.env.STRING_FLAG\";\n",
+        ),
+        (
+            "template-without-interpolation",
+            "export const note = `process.env.TEMPLATE_FLAG`;\n",
+        ),
+        (
+            "regex-literal",
+            "export const pattern = /process\\.env\\.REGEX_FLAG/;\n",
+        ),
+        (
+            "jsx-text",
+            "export const A = () => <div>process.env.JSX_FLAG</div>;\n",
+        ),
+        (
+            "type-literal",
+            "export type Note = \"process.env.TYPE_FLAG\";\n",
+        ),
+        (
+            "object-key",
+            "export const handlers = { PROCESS_ENV_KEY_FLAG: 1 };\n",
+        ),
+    ];
+    for (name, source) in inert {
+        let report = analyze(
+            &[FlagInput::new("src/a.tsx", source, false, "ok", false)],
+            &FlagsOptions::default(),
+            "blake3:00",
+        );
+        assert!(
+            report.flags.is_empty(),
+            "{name}: inert text became a flag read"
+        );
+        assert!(
+            report.diagnostics.is_empty(),
+            "{name}: inert text produced a diagnostic"
+        );
+    }
+
+    let live = [
+        (
+            "member-expression",
+            "export const enabled = process.env.LIVE_FLAG;\n",
+            "LIVE_FLAG",
+        ),
+        (
+            "destructured",
+            "const { LIVE_FLAG } = process.env;\nexport const enabled = LIVE_FLAG;\n",
+            "LIVE_FLAG",
+        ),
+        (
+            "import-meta",
+            "export const enabled = import.meta.env.LIVE_FLAG;\n",
+            "LIVE_FLAG",
+        ),
+        (
+            "template-interpolation",
+            "export const note = `${process.env.LIVE_FLAG}`;\n",
+            "LIVE_FLAG",
+        ),
+    ];
+    for (name, source, expected) in live {
+        let report = analyze(
+            &[FlagInput::new("src/a.tsx", source, false, "ok", false)],
+            &FlagsOptions::default(),
+            "blake3:00",
+        );
+        assert!(
+            report.flags.iter().any(|flag| flag.name == expected),
+            "{name}: executable read was missed"
+        );
+    }
+}
+
+#[test]
+fn every_object_destructuring_shape_reads_only_its_static_keys() {
+    let cases = [
+        (
+            "plain",
+            "const { NEW_CHECKOUT } = process.env;\nexport const value = NEW_CHECKOUT;\n",
+            vec!["NEW_CHECKOUT"],
+        ),
+        (
+            "alias",
+            "const { NEW_CHECKOUT: enabled } = process.env;\nexport const value = enabled;\n",
+            vec!["NEW_CHECKOUT"],
+        ),
+        (
+            "string-key",
+            "const { \"NEW-CHECKOUT\": enabled } = process.env;\nexport const value = enabled;\n",
+            vec!["NEW-CHECKOUT"],
+        ),
+        (
+            "default-value",
+            "const { NEW_CHECKOUT = false } = process.env;\nexport const value = NEW_CHECKOUT;\n",
+            vec!["NEW_CHECKOUT"],
+        ),
+        (
+            "flag-object",
+            "const { BETA } = flags;\nexport const value = BETA;\n",
+            vec!["BETA"],
+        ),
+        (
+            "nested-value",
+            "const { BETA: { enabled } } = flags;\nexport const value = enabled;\n",
+            vec!["BETA"],
+        ),
+    ];
+    for (name, source, expected) in cases {
+        let report = analyze(
+            &[FlagInput::new("src/a.ts", source, false, "ok", false)],
+            &FlagsOptions::default(),
+            "blake3:00",
+        );
+        let names: Vec<&str> = report.flags.iter().map(|flag| flag.name.as_str()).collect();
+        assert_eq!(names, expected, "{name}: exact read set");
+        assert!(
+            report.flags.iter().all(|flag| !flag.read_sites.is_empty()),
+            "{name}: every read is attributed to a site"
+        );
+        assert!(
+            report.diagnostics.is_empty(),
+            "{name}: static keys are not dynamic access"
+        );
+    }
+}
+
+#[test]
+fn a_dynamic_or_rest_destructuring_key_blocks_retirement() {
+    let cases = [
+        (
+            "computed-key",
+            "const key = \"NEW_CHECKOUT\";\nconst { [key]: value } = process.env;\nexport const out = value;\n",
+        ),
+        (
+            "rest",
+            "const { KNOWN, ...rest } = process.env;\nexport const out = rest;\n",
+        ),
+    ];
+    for (name, source) in cases {
+        let report = analyze(
+            &[FlagInput::new("src/a.ts", source, false, "ok", false)],
+            &FlagsOptions::default(),
+            "blake3:00",
+        );
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "dynamic_flag_access"),
+            "{name}: dynamic container access is reported"
+        );
+        assert!(
+            report.flags.iter().all(|flag| flag.retirement.is_empty()),
+            "{name}: no retirement evidence for a partially enumerated container"
+        );
+    }
+}

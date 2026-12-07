@@ -22,6 +22,7 @@ function snapshot(...paths) {
 }
 
 const ALL = { env: true, i18n: true, config: true, assets: true };
+const AST_FAMILIES = { env: true, i18n: true, config: true };
 
 test("every family is opt-in", (t) => {
   const root = workspace(t, {
@@ -260,8 +261,47 @@ test("component and document text keeps the conservative raw fallback", (t) => {
   const report = analyzeSurface(
     root,
     snapshot("index.html"),
-    { env: true, i18n: true, config: true, assets: true },
+    { env: true, i18n: true, config: true },
   );
   assert.deepEqual(report.blockers, []);
   assert.deepEqual(report.candidates, []);
+});
+
+test("every inert syntax position keeps the AST-backed families unused", (t) => {
+  const reads = 'process.env.UNUSED config.unused t("greeting")';
+  const wrappers = [
+    { name: "line-comment", extension: "ts", body: `// ${reads}\nexport const value = 1;\n` },
+    { name: "block-comment", extension: "ts", body: `/* ${reads} */\nexport const value = 1;\n` },
+    { name: "string-literal", extension: "ts", body: `export const note = '${reads}';\n` },
+    { name: "template-literal", extension: "ts", body: `export const note = \`${reads}\`;\n` },
+    { name: "jsx-text", extension: "tsx", body: `export const A = () => <div>${reads}</div>;\n` },
+  ];
+  const imports = [
+    'import config from "../config/app.json";',
+    'import { t } from "./i18n.ts";',
+    'export const marker = [config.used, t("used")].join(",");',
+    "",
+  ].join("\n");
+  for (const wrapper of wrappers) {
+    const path = `src/${wrapper.name}.${wrapper.extension}`;
+    const root = workspace(t, {
+      ".env": "UNUSED=1\n",
+      "locales/en.json": '{"used":"Used","greeting":"Hello"}\n',
+      "config/app.json": '{"used":true,"unused":true}\n',
+      "config/app.schema.json": '{"properties":{"used":{},"unused":{}}}\n',
+      "src/i18n.ts": 'export function t(key: string): string { return key; }\n',
+      [path]: `${imports}${wrapper.body}`,
+    });
+    const report = analyzeSurface(root, snapshot(path, "src/i18n.ts"), AST_FAMILIES);
+    assert.deepEqual(report.blockers, [], `${wrapper.name}: no blockers from inert text`);
+    assert.deepEqual(
+      report.candidates.map((candidate) => [candidate.kind, candidate.key]).sort(),
+      [
+        ["unused-config-key", "unused"],
+        ["unused-env-var", "UNUSED"],
+        ["unused-i18n-key", "greeting"],
+      ],
+      `${wrapper.name}: every family stays unused`,
+    );
+  }
 });

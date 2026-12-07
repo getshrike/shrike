@@ -1,0 +1,66 @@
+{
+  "observed": "2026-12-06T19:17:51.229Z",
+  "method": "labeled flags fixture: 5 destructured reads, 4 inert/dynamic controls",
+  "before": {
+    "detected": [
+      "key"
+    ],
+    "expected": [
+      "PLAIN",
+      "ALIAS",
+      "DEFAULTED",
+      "STRING-KEY",
+      "BETA"
+    ],
+    "forbidden": [
+      "COMMENT_ONLY",
+      "STRING_ONLY",
+      "DYNAMIC_UNKNOWN",
+      "key"
+    ],
+    "truePositives": 0,
+    "falsePositives": [
+      "key"
+    ],
+    "falseNegatives": [
+      "PLAIN",
+      "ALIAS",
+      "DEFAULTED",
+      "STRING-KEY",
+      "BETA"
+    ],
+    "precision": 0,
+    "recall": 0,
+    "f1": 0,
+    "dynamicDiagnostic": false
+  },
+  "after": {
+    "detected": [
+      "ALIAS",
+      "BETA",
+      "DEFAULTED",
+      "PLAIN",
+      "STRING-KEY"
+    ],
+    "expected": [
+      "PLAIN",
+      "ALIAS",
+      "DEFAULTED",
+      "STRING-KEY",
+      "BETA"
+    ],
+    "forbidden": [
+      "COMMENT_ONLY",
+      "STRING_ONLY",
+      "DYNAMIC_UNKNOWN",
+      "key"
+    ],
+    "truePositives": 5,
+    "falsePositives": [],
+    "falseNegatives": [],
+    "precision": 1,
+    "recall": 1,
+    "f1": 1,
+    "dynamicDiagnostic": true
+  }
+}

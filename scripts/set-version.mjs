@@ -59,11 +59,17 @@ if (cargoMatch[2] !== version) {
   cargoNext = cargoNext.replace(cargoMatch[0], () => `${cargoMatch[1]}${version}${cargoMatch[3]}`);
 }
 // Workspace dependency pins are explicit so cargo-deny accepts them; they must
-// travel with the release version. Leave third-party pins untouched.
-cargoNext = cargoNext.replace(
-  /^(shrike-[a-z-]+ = \{ version = ")[^"]+(")/gm,
-  (_, prefix, suffix) => `${prefix}${version}${suffix}`,
-);
+// travel with the release version. Replace the version field wherever it sits
+// in the table so a hand-reordered `path` and `version` still updates. Leave
+// third-party pins untouched.
+cargoNext = cargoNext
+  .split("\n")
+  .map((line) => {
+    const pin = /^(shrike-[a-z0-9-]+ = \{)(.*)(\})$/.exec(line);
+    if (!pin) return line;
+    return `${pin[1]}${pin[2].replace(/version = "[^"]+"/, `version = "${version}"`)}${pin[3]}`;
+  })
+  .join("\n");
 if (cargoNext !== cargo) {
   writeFileSync(cargoPath, cargoNext);
 }
