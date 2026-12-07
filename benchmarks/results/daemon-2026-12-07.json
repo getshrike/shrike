@@ -1,0 +1,16 @@
+{
+  "engine": "/home/mark/code/projects/shrike/target/release/shrike-engine",
+  "files": 10000,
+  "runs": 30,
+  "baselineMs": 362.502,
+  "firstDeltaMs": 245.159,
+  "deltaMedianMs": 0.471,
+  "deltaMinMs": 0.366,
+  "deltaP95Ms": 0.752,
+  "pingMedianMs": 0.261,
+  "speedup": 770.352,
+  "target": 100,
+  "hit": true,
+  "identical": true,
+  "elapsedMs": 28046
+}

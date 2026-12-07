@@ -1,0 +1,6 @@
+{
+  "name": "corpus-commonjs-export-equals",
+  "private": true,
+  "type": "commonjs",
+  "main": "index.ts"
+}

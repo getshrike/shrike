@@ -31,6 +31,10 @@ async function child(socketPath, body, timeout = 30_000) {
 
 async function serve(socketPath, respond) {
   const server = createServer((socket) => {
+    // The client can close after reading its final response while a split
+    // write is still in flight. That is a cleanup race in this harness, not a
+    // protocol failure: the child asserts the bytes it actually received.
+    socket.on("error", () => {});
     let buffer = "";
     socket.setEncoding("utf8");
     socket.on("data", (chunk) => {

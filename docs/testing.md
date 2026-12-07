@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | Rust unit/integration | `cargo test --workspace` | Parsers, resolver, graph, delta, plan, engine |
 | Parser oracle | `node scripts/check-parser-oracle.mjs`; `cargo test -p shrike-syntax --test typescript_oracle` | Declaration, import, and export summaries against the TypeScript compiler |
+| Regression matrix | `node scripts/check-regressions.mjs` | Every historical `fix:` commit on the current branch is named in `docs/bug-regressions.md` (skips a shallow clone) |
 | Node tests | `pnpm run test:node` | CLI contracts, verifier, receipts, agent, action |
 | Both | `pnpm test` | Runs the two above in sequence |
 | Fixture matrix | `node scripts/run-fixtures.mjs --engine` | Delta, verification, build, build-graph fixtures |

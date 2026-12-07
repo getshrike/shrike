@@ -58,3 +58,54 @@ test("an unavailable compiler names the project root", () => {
   assert.match(error.message, /\/tmp\/example/);
   assert.equal(error.cause instanceof Error, true);
 });
+
+test("every supported TypeScript package layout resolves from the analyzed project", (t) => {
+  const layouts = [
+    { name: "main", manifest: { main: "index.js" } },
+    { name: "exports-string", manifest: { exports: "./index.js" } },
+    { name: "exports-object", manifest: { exports: { ".": "./index.js" } } },
+    {
+      name: "exports-conditions",
+      manifest: { exports: { ".": { require: "./index.js", default: "./other.js" } } },
+    },
+  ];
+  for (const layout of layouts) {
+    const root = mkdtempSync(join(tmpdir(), `shrike-ts-layout-${layout.name}-`));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const packageDirectory = join(root, "node_modules", "typescript");
+    mkdirSync(packageDirectory, { recursive: true });
+    writeFileSync(
+      join(packageDirectory, "package.json"),
+      JSON.stringify({ name: "typescript", version: "0.0.0", ...layout.manifest }),
+    );
+    writeFileSync(
+      join(packageDirectory, "index.js"),
+      `module.exports = { marker: ${JSON.stringify(layout.name)} };\n`,
+    );
+    writeFileSync(
+      join(packageDirectory, "other.js"),
+      `module.exports = { marker: "wrong-condition" };\n`,
+    );
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "app", private: true }));
+    assert.equal(typeScriptFrom(root).marker, layout.name);
+  }
+});
+
+test("a nested workspace root resolves the hoisted compiler from the project tree", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shrike-ts-nested-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const packageDirectory = join(root, "node_modules", "typescript");
+  mkdirSync(packageDirectory, { recursive: true });
+  writeFileSync(
+    join(packageDirectory, "package.json"),
+    JSON.stringify({ name: "typescript", version: "0.0.0", main: "index.js" }),
+  );
+  writeFileSync(
+    join(packageDirectory, "index.js"),
+    `module.exports = { marker: "hoisted" };\n`,
+  );
+  const app = join(root, "packages", "app");
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(app, "package.json"), JSON.stringify({ name: "app", private: true }));
+  assert.equal(typeScriptFrom(app).marker, "hoisted");
+});

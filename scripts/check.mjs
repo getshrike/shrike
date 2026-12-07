@@ -7,6 +7,8 @@ import { join, resolve } from "node:path";
 const root = resolve(new URL("..", import.meta.url).pathname);
 const steps = [
   ["rust-modules", ["scripts/check-rust-modules.mjs"]],
+  ["version-sync", ["scripts/check-version-sync.mjs"]],
+  ["regressions", ["scripts/check-regressions.mjs"]],
   ["defaults", ["scripts/check-defaults.mjs"]],
   ["schemas", ["scripts/check-schemas.mjs"]],
   ["schema-instances", ["scripts/validate-instances.mjs"]],

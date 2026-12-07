@@ -6,13 +6,13 @@
  * full verified deletion flow on the checked-out branch. Both modes are thin
  * wrappers over the CLI; the Action never re-implements analysis.
  */
-import { input } from "./inputs.ts";
+import { baseRef, input } from "./inputs.ts";
 import { runDelta } from "./delta.ts";
 import { runPrune } from "./prune.ts";
 
 function run(): number {
   const root = process.env.GITHUB_WORKSPACE ?? process.cwd();
-  const base = input("base") || process.env.GITHUB_BASE_REF || "origin/main";
+  const base = baseRef(input("base"), process.env);
   const mode = input("mode", "delta");
   const maxItems = Number(input("max-items", "0"));
   const failOn = input("fail-on", "never");

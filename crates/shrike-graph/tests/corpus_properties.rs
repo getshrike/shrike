@@ -6,12 +6,12 @@
 //! reachability proof must be internally consistent, and a semantics-preserving
 //! edit (one trailing newline per text file) must not change any classification.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use shrike_core::EngineConfig;
+use shrike_core::{EngineConfig, file_of_symbol_key};
 use shrike_graph::{GraphSnapshot, analyze_paths, discover_files};
 use tempfile::tempdir;
 
@@ -120,6 +120,155 @@ fn widening_roots(snapshot: &GraphSnapshot) -> BTreeSet<&str> {
     roots
 }
 
+/// Minimum edge distance from every entry or widening root. Reachability is
+/// seeded only by those two families, so this is an independent model of the
+/// BFS that produced `live`.
+fn reachable_distances(snapshot: &GraphSnapshot) -> BTreeMap<&str, usize> {
+    let mut outgoing: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for edge in &snapshot.edges {
+        outgoing
+            .entry(edge.source.as_str())
+            .or_default()
+            .push(edge.target.as_str());
+    }
+    let mut roots: BTreeSet<&str> = snapshot
+        .entries
+        .iter()
+        .map(|record| record.symbol.as_str())
+        .collect();
+    roots.extend(widening_roots(snapshot));
+    let mut distances: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut queue: VecDeque<&str> = VecDeque::new();
+    for root in roots {
+        if distances.insert(root, 0).is_none() {
+            queue.push_back(root);
+        }
+    }
+    while let Some(source) = queue.pop_front() {
+        let distance = distances[source] + 1;
+        if let Some(targets) = outgoing.get(source) {
+            for target in targets {
+                if let std::collections::btree_map::Entry::Vacant(slot) = distances.entry(target) {
+                    slot.insert(distance);
+                    queue.push_back(target);
+                }
+            }
+        }
+    }
+    distances
+}
+
+/// The candidate filter is a predicate over the snapshot, not an independent
+/// classification. Recompute it to catch a symbol that is neither live, nor a
+/// candidate, nor protected by a documented rule.
+fn expected_candidates(snapshot: &GraphSnapshot) -> BTreeSet<&str> {
+    let live: BTreeSet<&str> = snapshot.live.iter().map(String::as_str).collect();
+    let parsed: BTreeSet<&str> = snapshot
+        .files
+        .iter()
+        .filter(|file| file.parse_status == shrike_syntax::ParseStatus::Ok)
+        .map(|file| file.path.as_str())
+        .collect();
+    snapshot
+        .symbols
+        .iter()
+        .filter(|symbol| !live.contains(symbol.key.as_str()))
+        .filter(|symbol| symbol.kind != "module")
+        .filter(|symbol| !symbol.entry && !symbol.public_api && !symbol.generated)
+        .filter(|symbol| parsed.contains(symbol.file.as_str()))
+        .map(|symbol| symbol.key.as_str())
+        .collect()
+}
+
+/// `unusedFiles` is exactly the R7 predicate, never a partial view.
+fn expected_unused_files(snapshot: &GraphSnapshot) -> BTreeSet<&str> {
+    let entry_files: BTreeSet<&str> = snapshot
+        .entries
+        .iter()
+        .map(|record| file_of_symbol_key(record.symbol.as_str()))
+        .collect();
+    let incoming_files: BTreeSet<&str> = snapshot
+        .edges
+        .iter()
+        .filter(|edge| file_of_symbol_key(&edge.source) != file_of_symbol_key(&edge.target))
+        .map(|edge| file_of_symbol_key(&edge.target))
+        .collect();
+    let live: BTreeSet<&str> = snapshot.live.iter().map(String::as_str).collect();
+    snapshot
+        .files
+        .iter()
+        .filter(|file| file.parse_status == shrike_syntax::ParseStatus::Ok)
+        .filter(|file| file.module_kind != "html")
+        .filter(|file| !file.public_api && !file.generated)
+        .filter(|file| !entry_files.contains(file.path.as_str()))
+        .filter(|file| !incoming_files.contains(file.path.as_str()))
+        .filter(|file| !live.contains(format!("{}#__module__", file.path).as_str()))
+        .map(|file| file.path.as_str())
+        .collect()
+}
+
+/// Independent model of the `internalOnly` rule: an exported, live binding is
+/// internal-only exactly when no live (or unknown) cross-file use reaches it,
+/// including through same-file re-export and type-to-type reference chains.
+fn expected_internal_only(snapshot: &GraphSnapshot) -> BTreeSet<&str> {
+    let known: BTreeSet<&str> = snapshot.symbols.iter().map(|s| s.key.as_str()).collect();
+    let live: BTreeSet<&str> = snapshot.live.iter().map(String::as_str).collect();
+    let type_only: BTreeSet<&str> = snapshot
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.type_only)
+        .map(|symbol| symbol.key.as_str())
+        .collect();
+    let counts_as_external = |key: &str| !known.contains(key) || live.contains(key);
+
+    let mut external: BTreeSet<&str> = BTreeSet::new();
+    let mut propagates: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for edge in &snapshot.edges {
+        if file_of_symbol_key(&edge.source) != file_of_symbol_key(&edge.target) {
+            if counts_as_external(edge.source.as_str()) {
+                external.insert(edge.target.as_str());
+            }
+            continue;
+        }
+        let forwards = edge.kind == "re-export"
+            || (edge.kind == "reference"
+                && type_only.contains(edge.source.as_str())
+                && type_only.contains(edge.target.as_str()));
+        if forwards {
+            propagates
+                .entry(edge.source.as_str())
+                .or_default()
+                .push(edge.target.as_str());
+        }
+    }
+    let mut queue: VecDeque<&str> = external.iter().copied().collect();
+    while let Some(source) = queue.pop_front() {
+        if !counts_as_external(source) {
+            continue;
+        }
+        if let Some(targets) = propagates.get(source) {
+            for target in targets {
+                if external.insert(target) {
+                    queue.push_back(target);
+                }
+            }
+        }
+    }
+    snapshot
+        .symbols
+        .iter()
+        .filter(|symbol| {
+            symbol.exported
+                && !symbol.entry
+                && !symbol.public_api
+                && !symbol.generated
+                && live.contains(symbol.key.as_str())
+                && !external.contains(symbol.key.as_str())
+        })
+        .map(|symbol| symbol.key.as_str())
+        .collect()
+}
+
 fn assert_snapshot_invariants(entry: &Entry, snapshot: &GraphSnapshot) {
     let symbols: BTreeSet<&str> = snapshot
         .symbols
@@ -151,6 +300,13 @@ fn assert_snapshot_invariants(entry: &Entry, snapshot: &GraphSnapshot) {
         );
     }
 
+    assert_eq!(
+        candidates,
+        expected_candidates(snapshot),
+        "{}: candidates are not exactly the unprotected non-live symbols",
+        entry.id
+    );
+
     let witnesses = witness_map(snapshot);
     let entries: BTreeSet<&str> = snapshot
         .entries
@@ -158,6 +314,7 @@ fn assert_snapshot_invariants(entry: &Entry, snapshot: &GraphSnapshot) {
         .map(|record| record.symbol.as_str())
         .collect();
     let widening = widening_roots(snapshot);
+    let distances = reachable_distances(snapshot);
     let edges: BTreeSet<(&str, &str)> = snapshot
         .edges
         .iter()
@@ -172,6 +329,18 @@ fn assert_snapshot_invariants(entry: &Entry, snapshot: &GraphSnapshot) {
             path.last().map(String::as_str),
             Some(*key),
             "{}: witness for {key} must end at it",
+            entry.id
+        );
+        let distance = distances.get(key).copied().unwrap_or_else(|| {
+            panic!(
+                "{}: live symbol {key} is not reachable from any root",
+                entry.id
+            )
+        });
+        assert_eq!(
+            path.len() - 1,
+            distance,
+            "{}: witness for {key} is not shortest",
             entry.id
         );
         if path.len() == 1 {
@@ -248,6 +417,36 @@ fn assert_snapshot_invariants(entry: &Entry, snapshot: &GraphSnapshot) {
                 entry.id
             );
         }
+    }
+
+    assert_eq!(
+        unused,
+        expected_unused_files(snapshot),
+        "{}: unusedFiles is not exactly the R7 predicate",
+        entry.id
+    );
+    assert_eq!(
+        internal_only,
+        expected_internal_only(snapshot),
+        "{}: internalOnly is not exactly the no-external-use set",
+        entry.id
+    );
+    for key in &internal_only {
+        let symbol = snapshot
+            .symbols
+            .iter()
+            .find(|symbol| symbol.key == *key)
+            .unwrap_or_else(|| panic!("{}: internal-only {key} has no record", entry.id));
+        assert!(
+            live.contains(key),
+            "{}: internal-only {key} is not live",
+            entry.id
+        );
+        assert!(
+            symbol.exported && !symbol.entry && !symbol.public_api && !symbol.generated,
+            "{}: {key} is not eligible for internalOnly",
+            entry.id
+        );
     }
 
     for item in &entry.protected {

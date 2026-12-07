@@ -745,6 +745,94 @@
       ],
       "reExports": [],
       "exportAlls": []
+    },
+    {
+      "id": "using-declarations",
+      "file": "using-declarations.ts",
+      "source": "using handle = open();\nawait using resource = acquire();\n",
+      "declarations": [
+        "handle",
+        "resource"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "import-attributes",
+      "file": "import-attributes.ts",
+      "source": "import data from \"./data.json\" with { type: \"json\" };\nimport type { Shape } from \"./shape\" with { \"resolution-mode\": \"import\" };\nexport { data };\n",
+      "declarations": [],
+      "imports": [
+        {
+          "source": "./data.json",
+          "bindings": [
+            {
+              "imported": "default",
+              "local": "data",
+              "kind": "default"
+            }
+          ],
+          "typeOnly": false
+        },
+        {
+          "source": "./shape",
+          "bindings": [
+            {
+              "imported": "Shape",
+              "local": "Shape",
+              "kind": "named"
+            }
+          ],
+          "typeOnly": true
+        }
+      ],
+      "localExports": [
+        {
+          "local": "data",
+          "exported": "data"
+        }
+      ],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "dotted-namespace",
+      "file": "dotted-namespace.ts",
+      "source": "namespace Outer.Inner { export const value = 1; }\n",
+      "declarations": [
+        "Outer"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "global-augmentation",
+      "file": "global-augmentation.ts",
+      "source": "declare global {\n  interface Window { shrike: string; }\n}\nconst local = 1;\n",
+      "declarations": [
+        "global",
+        "local"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "export-equals",
+      "file": "export-equals.ts",
+      "source": "const value = 1;\nexport = value;\n",
+      "declarations": [
+        "value"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
     }
   ]
 }

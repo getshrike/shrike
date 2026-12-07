@@ -737,6 +737,110 @@ mod tests {
         }
     }
 
+    fn copy_case(source: &Path, dest: &Path) {
+        fs::create_dir_all(dest).expect("create case directory");
+        for item in fs::read_dir(source).expect("read corpus case") {
+            let item = item.expect("read corpus entry");
+            let name = item.file_name();
+            if name == ".shrike" || name == "node_modules" {
+                continue;
+            }
+            let path = item.path();
+            let target = dest.join(&name);
+            if path.is_dir() {
+                copy_case(&path, &target);
+            } else {
+                fs::copy(&path, &target).expect("copy corpus file");
+            }
+        }
+    }
+
+    /// Append one trailing newline to every script or component file. The edit
+    /// is semantics-preserving, so the incremental result must equal a cold
+    /// analysis of the same tree.
+    fn mutate_semantics_preserving(directory: &Path) -> usize {
+        let mut changed = 0;
+        for item in fs::read_dir(directory).expect("read mutated case") {
+            let item = item.expect("read mutated entry");
+            let path = item.path();
+            if path.is_dir() {
+                changed += mutate_semantics_preserving(&path);
+                continue;
+            }
+            let source = matches!(
+                path.extension().and_then(|value| value.to_str()),
+                Some(
+                    "ts" | "tsx"
+                        | "js"
+                        | "jsx"
+                        | "mjs"
+                        | "cjs"
+                        | "vue"
+                        | "svelte"
+                        | "astro"
+                        | "mdx"
+                )
+            );
+            if !source {
+                continue;
+            }
+            let source = fs::read_to_string(&path).expect("read source");
+            fs::write(&path, format!("{source}\n")).expect("append newline");
+            changed += 1;
+        }
+        changed
+    }
+
+    #[test]
+    fn corpus_semantics_preserving_edits_match_a_cold_analysis() {
+        let corpus =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/must-not-report/cases");
+        let entries: Vec<String> = fs::read_dir(&corpus)
+            .expect("read corpus")
+            .filter_map(|item| item.ok())
+            .filter(|item| item.path().is_dir())
+            .filter_map(|item| item.file_name().to_str().map(str::to_string))
+            .collect();
+        let mut ids = entries;
+        ids.sort();
+        // A deterministic sample keeps the test quick while covering every
+        // documentation root, framework fixture, and graph shape family.
+        ids.dedup();
+        let sample: Vec<&String> = ids
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| index % 25 == 0)
+            .map(|(_, id)| id)
+            .collect();
+        assert!(sample.len() >= 10, "sample: {sample:?}");
+        let temp = tempdir().expect("tempdir");
+        for (index, id) in sample.iter().enumerate() {
+            let root = temp.path().join(format!("case-{index}"));
+            copy_case(&corpus.join(id), &root);
+            let cache = temp.path().join(format!("cache-{index}"));
+            analyze_payload(&payload(&root, &cache)).expect("cold analysis");
+            let changed = mutate_semantics_preserving(&root);
+            assert!(changed > 0, "{id}: no source file to mutate");
+            remove_snapshots(&cache);
+            let incremental =
+                analyze_payload(&payload(&root, &cache)).expect("incremental analysis");
+            let analyzed_files = incremental.stats.summary_hits + incremental.stats.summary_misses;
+            if changed < analyzed_files {
+                assert!(
+                    incremental.stats.summary_hits > 0,
+                    "{id}: no summary reused ({changed} of {analyzed_files} files changed)"
+                );
+            }
+            let fresh_cache = temp.path().join(format!("fresh-{index}"));
+            let fresh = analyze_payload(&payload(&root, &fresh_cache)).expect("fresh analysis");
+            assert_eq!(
+                incremental.snapshot_json(),
+                fresh.snapshot_json(),
+                "{id}: incremental analysis differs from cold"
+            );
+        }
+    }
+
     #[test]
     fn warm_summary_cache_parses_only_changed_files_and_matches_cold() {
         let temp = tempdir().expect("tempdir");

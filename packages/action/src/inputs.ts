@@ -14,6 +14,15 @@ export function writeSummary(text: string): void {
 }
 
 /**
+ * The base ref precedence shared by both Action modes. An explicit workflow
+ * input wins, then the pull request's base ref, then the local default.
+ * `origin/main` is only a fallback when neither is set.
+ */
+export function baseRef(configured: string, env: NodeJS.ProcessEnv = process.env): string {
+  return configured || env.GITHUB_BASE_REF || "origin/main";
+}
+
+/**
  * Refuse write-capable flows on a fork PR. The event file is authoritative; a
  * missing or unreadable event on a PR fails closed.
  */

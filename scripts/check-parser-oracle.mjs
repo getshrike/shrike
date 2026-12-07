@@ -368,6 +368,46 @@ const cases = [
       "",
     ].join("\n"),
   },
+  {
+    id: "using-declarations",
+    file: "using-declarations.ts",
+    source: [
+      "using handle = open();",
+      "await using resource = acquire();",
+      "",
+    ].join("\n"),
+  },
+  {
+    id: "import-attributes",
+    file: "import-attributes.ts",
+    source: [
+      'import data from "./data.json" with { type: "json" };',
+      'import type { Shape } from "./shape" with { "resolution-mode": "import" };',
+      "export { data };",
+      "",
+    ].join("\n"),
+  },
+  {
+    id: "dotted-namespace",
+    file: "dotted-namespace.ts",
+    source: ["namespace Outer.Inner { export const value = 1; }", ""].join("\n"),
+  },
+  {
+    id: "global-augmentation",
+    file: "global-augmentation.ts",
+    source: [
+      "declare global {",
+      "  interface Window { shrike: string; }",
+      "}",
+      "const local = 1;",
+      "",
+    ].join("\n"),
+  },
+  {
+    id: "export-equals",
+    file: "export-equals.ts",
+    source: ["const value = 1;", "export = value;", ""].join("\n"),
+  },
 ];
 
 function textOf(name) {
@@ -404,7 +444,13 @@ function declarationNames(statement) {
     );
     return isDefault ? ["default"] : [];
   }
-  if (ts.isExportAssignment(statement)) return ["default"];
+  if (ts.isExportAssignment(statement)) {
+    // `export default value` declares the module's default binding. A
+    // CommonJS `export = value` assigns the module object itself; there is no
+    // `default` binding, and Shrike models the assigned expression as a
+    // reference from the module symbol instead.
+    return statement.isExportEquals ? [] : ["default"];
+  }
   if (ts.isModuleDeclaration(statement)) {
     return [textOf(statement.name)];
   }

@@ -37,7 +37,7 @@ function isExecutable(path: string): boolean {
   }
 }
 
-const PLATFORM_PACKAGES: Record<string, string> = {
+export const PLATFORM_PACKAGES: Record<string, string> = {
   "linux-x64": "getshrike-linux-x64",
   "linux-arm64": "getshrike-linux-arm64",
   "darwin-x64": "getshrike-darwin-x64",

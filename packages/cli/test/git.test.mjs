@@ -183,3 +183,31 @@ test("a branch worktree links the main checkout's installed dependencies", (t) =
     "dependency links must not dirty the worktree",
   );
 });
+
+test("pullRequestBase strips exactly one remote prefix from every branch shape", () => {
+  const remotes = ["origin", "upstream", "fork"];
+  const branches = ["main", "master", "release/1.0", "feature/auth/login", "origin-like"];
+  for (const remote of remotes) {
+    for (const branch of branches) {
+      assert.equal(
+        pullRequestBase(`${remote}/${branch}`, [remote]),
+        branch,
+        `${remote}/${branch} with ${remote} configured`,
+      );
+      assert.equal(
+        pullRequestBase(`${remote}/${branch}`, []),
+        `${remote}/${branch}`,
+        `${remote}/${branch} without remotes`,
+      );
+      assert.equal(
+        pullRequestBase(`${remote}/${branch}`, [`other-${remote}`]),
+        `${remote}/${branch}`,
+        `${remote}/${branch} with a different remote`,
+      );
+    }
+  }
+  assert.equal(pullRequestBase("origin/release/1.0", ["origin", "upstream"]), "release/1.0");
+  assert.equal(pullRequestBase("upstream/feature/a/b", ["origin", "upstream"]), "feature/a/b");
+  assert.equal(pullRequestBase("/main", ["origin"]), "/main");
+  assert.equal(pullRequestBase("", ["origin"]), "");
+});
