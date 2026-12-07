@@ -1,5 +1,5 @@
 {
-  "engine": "/home/mark/code/projects/shrike/target/release/shrike-engine",
+  "engine": "target/release/shrike-engine",
   "files": 10000,
   "runs": 30,
   "baselineMs": 362.502,

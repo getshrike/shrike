@@ -56,8 +56,8 @@ coverage packages, and resolved bindings; the recorded benchmark clears the
 
 ### Removed
 
-- The generated corpus `expected.json` projection, an unused hook command and
-  protocol alias, and the codebase-size goal document.
+- The generated corpus `expected.json` projection, an unused hook command, and
+  a protocol alias.
 - Host-specific absolute paths from recorded benchmark artifacts and eval notes.
 
 ## [1.6.0] — 2026-12-06
