@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "engine": "/home/mark/code/projects/shrike/target/release/shrike-engine",
+  "engine": "target/release/shrike-engine",
   "seed": 42,
   "requestedFiles": 10000,
   "sourceFiles": 10398,

@@ -19,7 +19,7 @@
       7.03
     ],
     "commit": "6ccb6c8d54eb747f9cf6113c68961235004bedaf",
-    "nodeBin": "/home/mark/.nvm/versions/node/v24.21.0/bin/node"
+    "nodeBin": "node"
   },
   "versions": {
     "shrike": "1.4.0",
@@ -30,7 +30,7 @@
     "depcheck": "1.4.7"
   },
   "commands": {
-    "shrike": "/home/mark/.nvm/versions/node/v24.21.0/bin/node /home/mark/code/projects/shrike/packages/cli/bin/shrike.mjs scan --json",
+    "shrike": "node packages/cli/bin/shrike.mjs scan --json",
     "fallow": "/tmp/opencode/bench-v2/tools/node_modules/.bin/fallow dead-code --quiet --format json --no-cache",
     "knip": "/tmp/opencode/bench-v2/tools/node_modules/.bin/knip --reporter json --no-progress",
     "ts-prune": "/tmp/opencode/bench-v2/tools/node_modules/.bin/ts-prune --project tsconfig.json",
