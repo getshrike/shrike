@@ -264,3 +264,268 @@ fn output_is_deterministic() {
     let second = serde_json::to_vec(&analyze(&snapshot(), &ArchOptions::default())).unwrap();
     assert_eq!(first, second);
 }
+
+const ARCH_FILES: [&str; 3] = ["src/a.ts", "src/b.ts", "src/c.ts"];
+const ARCH_SYMBOLS: [&str; 3] = ["src/a.ts#a", "src/b.ts#b", "src/c.ts#c"];
+
+fn reachable(edges: &[[bool; 3]; 3], start: usize) -> [bool; 3] {
+    let mut seen = [false; 3];
+    let mut stack = vec![start];
+    seen[start] = true;
+    while let Some(node) = stack.pop() {
+        for target in 0..3 {
+            if edges[node][target] && !seen[target] {
+                seen[target] = true;
+                stack.push(target);
+            }
+        }
+    }
+    seen
+}
+
+/// Independent strongly-connected-component partition, computed by reachability
+/// rather than by the graph builder the product uses.
+fn independent_sccs(edges: &[[bool; 3]; 3]) -> Vec<Vec<usize>> {
+    let mut assigned = [false; 3];
+    let mut groups = Vec::new();
+    for node in 0..3 {
+        if assigned[node] {
+            continue;
+        }
+        let forward = reachable(edges, node);
+        let mut group = Vec::new();
+        for other in 0..3 {
+            if !assigned[other] && forward[other] && reachable(edges, other)[node] {
+                group.push(other);
+            }
+        }
+        for &member in &group {
+            assigned[member] = true;
+        }
+        groups.push(group);
+    }
+    groups
+}
+
+fn arch_snapshot(edges: &[[bool; 3]; 3], sccs: &[Vec<usize>]) -> GraphSnapshot {
+    let files: Vec<serde_json::Value> = ARCH_FILES
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            serde_json::json!({
+                "path": path,
+                "contentHash": "blake3:00",
+                "moduleKind": "esm",
+                "parseStatus": "ok",
+                "generated": false,
+                "package": format!("@probe/{index}"),
+                "publicApi": false,
+                "lines": 10
+            })
+        })
+        .collect();
+    let symbols: Vec<serde_json::Value> = ARCH_SYMBOLS
+        .iter()
+        .enumerate()
+        .map(|(index, key)| {
+            serde_json::json!({
+                "key": key,
+                "name": key.rsplit_once('#').expect("key").1,
+                "kind": "function",
+                "file": ARCH_FILES[index],
+                "span": {"start": 0, "end": 1, "line": 1, "column": 1},
+                "exported": true,
+                "entry": false,
+                "publicApi": false,
+                "generated": false,
+                "typeOnly": false,
+                "lines": 1
+            })
+        })
+        .collect();
+    let mut edge_values = Vec::new();
+    for source in 0..3 {
+        for target in 0..3 {
+            if edges[source][target] {
+                edge_values.push(serde_json::json!({
+                    "source": ARCH_SYMBOLS[source],
+                    "target": ARCH_SYMBOLS[target],
+                    "kind": "import",
+                    "certainty": "certain",
+                    "file": ARCH_FILES[source],
+                    "span": {"start": 0, "end": 1, "line": 1, "column": 1}
+                }));
+            }
+        }
+    }
+    let scc_values: Vec<Vec<&str>> = sccs
+        .iter()
+        .map(|group| group.iter().map(|&node| ARCH_SYMBOLS[node]).collect())
+        .collect();
+    serde_json::from_value(serde_json::json!({
+        "schemaVersion": "1.0",
+        "protocolVersion": "1.0",
+        "toolVersion": "0.0.0",
+        "configHash": "blake3:00",
+        "resolverHash": "blake3:00",
+        "files": files,
+        "symbols": symbols,
+        "modules": [],
+        "entries": [],
+        "edges": edge_values,
+        "sccs": scc_values,
+        "live": [],
+        "candidates": [],
+        "unusedFiles": [],
+        "internalOnly": [],
+        "witnesses": [],
+        "proofs": [],
+        "unknowns": [],
+        "diagnostics": [],
+        "graphHash": "blake3:11"
+    }))
+    .expect("generated snapshot")
+}
+
+/// A1: every architecture cycle is the file projection of the non-trivial
+/// symbol SCCs, merged only when two SCCs have the identical file set.
+///
+/// The harness enumerates all 512 directed graphs on three symbols, computes
+/// the SCC partition independently by reachability, and checks that the report
+/// contains exactly the expected file-keyed cycles with exact symbol, size, and
+/// package projections. Each reported path must be a closed walk made of real
+/// edges inside its own cycle.
+#[test]
+fn every_cycle_is_an_scc_projection() {
+    let mut graphs_with_cycles = 0;
+    let mut graphs_with_multiple_cycles = 0;
+    let mut self_loop_cycles = 0;
+    let mut three_file_cycles = 0;
+
+    for bits in 0..(1u16 << 9) {
+        let mut edges = [[false; 3]; 3];
+        for (source, row) in edges.iter_mut().enumerate() {
+            for (target, edge) in row.iter_mut().enumerate() {
+                *edge = bits & (1 << (source * 3 + target)) != 0;
+            }
+        }
+        let sccs = independent_sccs(&edges);
+        let snapshot = arch_snapshot(&edges, &sccs);
+        let report = analyze(&snapshot, &ArchOptions::default());
+
+        let mut expected: std::collections::BTreeMap<
+            Vec<String>,
+            std::collections::BTreeSet<String>,
+        > = std::collections::BTreeMap::new();
+        for group in &sccs {
+            let self_loop = group.len() == 1 && edges[group[0]][group[0]];
+            if group.len() == 1 && !self_loop {
+                continue;
+            }
+            let files: Vec<String> = group
+                .iter()
+                .map(|&node| ARCH_FILES[node].to_string())
+                .collect();
+            let symbols: std::collections::BTreeSet<String> = group
+                .iter()
+                .map(|&node| ARCH_SYMBOLS[node].to_string())
+                .collect();
+            expected.entry(files).or_default().extend(symbols);
+        }
+
+        assert_eq!(
+            report.summary.cycles as usize,
+            report.cycles.len(),
+            "bits {bits}: summary does not project the cycles"
+        );
+        assert_eq!(
+            report.cycles.len(),
+            expected.len(),
+            "bits {bits}: cycle count is not the projected SCC count"
+        );
+        assert!(report.violations.is_empty());
+
+        let mut ids = std::collections::BTreeSet::new();
+        for (files, symbols) in &expected {
+            let cycle = report
+                .cycles
+                .iter()
+                .find(|cycle| &cycle.files == files)
+                .unwrap_or_else(|| panic!("bits {bits}: missing cycle for {files:?}"));
+            assert!(
+                ids.insert(cycle.id.as_str()),
+                "bits {bits}: duplicate cycle id"
+            );
+            assert!(cycle.id.starts_with("cyc:"));
+            assert_eq!(cycle.size as usize, symbols.len());
+            assert_eq!(
+                cycle
+                    .symbols
+                    .iter()
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>(),
+                *symbols
+            );
+            let mut expected_packages: Vec<String> = files
+                .iter()
+                .map(|file| {
+                    let index = ARCH_FILES
+                        .iter()
+                        .position(|candidate| candidate == file)
+                        .expect("known file");
+                    format!("@probe/{index}")
+                })
+                .collect();
+            expected_packages.sort();
+            expected_packages.dedup();
+            assert_eq!(cycle.packages, expected_packages);
+
+            let start = symbols.iter().next().expect("non-empty cycle");
+            assert_eq!(cycle.path.first(), Some(start));
+            assert_eq!(cycle.path.last(), Some(start));
+            assert!(cycle.path.len() >= 2);
+            for window in cycle.path.windows(2) {
+                let source = ARCH_SYMBOLS
+                    .iter()
+                    .position(|symbol| *symbol == window[0])
+                    .unwrap_or_else(|| panic!("bits {bits}: path symbol outside the model"));
+                let target = ARCH_SYMBOLS
+                    .iter()
+                    .position(|symbol| *symbol == window[1])
+                    .unwrap_or_else(|| panic!("bits {bits}: path symbol outside the model"));
+                assert!(
+                    edges[source][target],
+                    "bits {bits}: path edge {} -> {} does not exist",
+                    window[0], window[1]
+                );
+            }
+
+            self_loop_cycles += usize::from(files.len() == 1);
+            three_file_cycles += usize::from(files.len() == 3);
+        }
+
+        for pair in report.cycles.windows(2) {
+            let (left, right) = (&pair[0], &pair[1]);
+            let ordered = left.size > right.size
+                || (left.size == right.size
+                    && (left.files.first() < right.files.first()
+                        || (left.files.first() == right.files.first() && left.id < right.id)));
+            assert!(ordered, "bits {bits}: cycles are not canonically ordered");
+        }
+
+        if !expected.is_empty() {
+            graphs_with_cycles += 1;
+        }
+        if expected.len() >= 2 {
+            graphs_with_multiple_cycles += 1;
+        }
+    }
+
+    assert!(graphs_with_cycles >= 200, "too few cyclic graphs");
+    assert!(
+        graphs_with_multiple_cycles >= 50,
+        "too few graphs with multiple cycles"
+    );
+    assert!(self_loop_cycles >= 1, "no self-loop cycle was exercised");
+    assert!(three_file_cycles >= 1, "no three-file cycle was exercised");
+}

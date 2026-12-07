@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Determinism gate for opt-in analyses.
+ * Determinism gate for the analysis matrix.
  *
- * Every analysis must return byte-identical JSON for the same input,
- * regardless of Rayon's thread count or a warm cache. Each scenario runs
- * twice in a fresh cache with `RAYON_NUM_THREADS=1` and `=4`, then compares
- * the serialized result.
+ * Every scenario runs in a fresh cache at 1, 2, 4, and 8 Rayon threads, plus a
+ * second 1-thread run, and all serialized results must be byte-identical. The
+ * finite matrix is the evidence for D5: a fresh cache and a different thread
+ * count cannot change a byte, and the same configuration cannot either.
  */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +24,14 @@ if (engine === undefined) {
   process.exit(4);
 }
 
+const RUNS = [
+  [1, "repeat-a"],
+  [1, "repeat-b"],
+  [2, "parallel-2"],
+  [4, "parallel-4"],
+  [8, "parallel-8"],
+];
+
 const cacheRoot = mkdtempSync(join(tmpdir(), "shrike-determinism-"));
 
 function request(command, payload, threads, cacheName) {
@@ -35,7 +43,36 @@ function request(command, payload, threads, cacheName) {
   );
 }
 
+const failures = [];
+
+async function assertByteIdentical(label, command, payload) {
+  const outputs = [];
+  for (const [threads, suffix] of RUNS) {
+    const cacheName = `${label}-${threads}-${suffix}`.replace(/[^a-z0-9-]/gi, "-");
+    try {
+      outputs.push({
+        threads,
+        suffix,
+        bytes: JSON.stringify(await request(command, payload, threads, cacheName)),
+      });
+    } catch (error) {
+      failures.push(`${label}: ${threads}-thread ${suffix}: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+  }
+  const baseline = outputs[0].bytes;
+  for (const output of outputs.slice(1)) {
+    if (output.bytes !== baseline) {
+      failures.push(
+        `${label}: ${output.threads}-thread ${output.suffix} differs (${baseline.length} vs ${output.bytes.length} bytes)`,
+      );
+    }
+  }
+  if (baseline.includes(root)) failures.push(`${label}: result leaks an absolute path`);
+}
+
 const scenarios = [
+  ["analyze", "fixtures/health/basic", null],
   ["dupes", "fixtures/duplication/family", { minTokens: 20, minLines: 3 }],
   ["health", "fixtures/health/basic", { complexityThreshold: 2, crapThreshold: 30, hotspots: false }],
   [
@@ -54,31 +91,20 @@ const scenarios = [
   ["security", "fixtures/delta/removed-caller/head", null],
 ];
 
-const failures = [];
-let checked = 0;
 for (const [command, relative, options] of scenarios) {
-  checked += 1;
   const payload = { root: relative, config: {} };
   if (options !== null) payload.options = options;
-  try {
-    const single = await request(command, payload, 1, `${command}-1`);
-    const parallel = await request(command, payload, 4, `${command}-4`);
-    const left = JSON.stringify(single);
-    const right = JSON.stringify(parallel);
-    if (left !== right) {
-      failures.push(`${command}: thread-count output differs (${left.length} vs ${right.length} bytes)`);
-    }
-    if (left.includes(root)) failures.push(`${command}: result leaks an absolute path`);
-  } catch (error) {
-    failures.push(`${command}: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  await assertByteIdentical(command, command, payload);
 }
 
 // The unified cleanup projection is the input every deletion decision shares.
-checked += 1;
 try {
-  const analyzed = await request("analyze", { root: "fixtures/health/basic", config: {} }, 1, "analyze");
-  const snapshot = analyzed.snapshot;
+  const analyzed = await request(
+    "analyze",
+    { root: "fixtures/health/basic", config: {} },
+    1,
+    "cleanup-analyze",
+  );
   const options = {
     includeKinds: [],
     excludeKinds: [],
@@ -89,11 +115,7 @@ try {
     coverage: [],
     typeAware: [],
   };
-  const single = await request("cleanup", { snapshot, options }, 1, "cleanup-1");
-  const parallel = await request("cleanup", { snapshot, options }, 4, "cleanup-4");
-  if (JSON.stringify(single) !== JSON.stringify(parallel)) {
-    failures.push("cleanup: thread-count output differs");
-  }
+  await assertByteIdentical("cleanup", "cleanup", { snapshot: analyzed.snapshot, options });
 } catch (error) {
   failures.push(`cleanup: ${error instanceof Error ? error.message : String(error)}`);
 }
@@ -104,4 +126,6 @@ if (failures.length > 0) {
   console.error(`FAIL: ${failures.length} determinism assertion(s)`);
   process.exit(1);
 }
-console.log(`OK: ${checked} analyses are byte-identical across thread counts`);
+console.log(
+  `OK: ${scenarios.length + 1} analyses × ${RUNS.length} fresh-cache runs (threads ${[...new Set(RUNS.map(([threads]) => threads))].join("/")}) are byte-identical`,
+);

@@ -58,7 +58,7 @@ fn all_symbols() -> Vec<SymbolRecord> {
     symbols
 }
 
-fn snapshot(symbols: Vec<SymbolRecord>) -> GraphSnapshot {
+fn snapshot_with_edges(symbols: Vec<SymbolRecord>, edges: Vec<EdgeRecord>) -> GraphSnapshot {
     GraphSnapshot {
         schema_version: DEFAULT_REPORT_SCHEMA_VERSION.to_string(),
         protocol_version: PROTOCOL_VERSION.to_string(),
@@ -69,7 +69,7 @@ fn snapshot(symbols: Vec<SymbolRecord>) -> GraphSnapshot {
         symbols,
         modules: Vec::new(),
         entries: Vec::new(),
-        edges: DECLS.iter().map(|name| re_export(name)).collect(),
+        edges,
         sccs: Vec::new(),
         live: Vec::new(),
         candidates: Vec::new(),
@@ -81,6 +81,10 @@ fn snapshot(symbols: Vec<SymbolRecord>) -> GraphSnapshot {
         diagnostics: Vec::new(),
         graph_hash: "graph".to_string(),
     }
+}
+
+fn snapshot(symbols: Vec<SymbolRecord>) -> GraphSnapshot {
+    snapshot_with_edges(symbols, DECLS.iter().map(|name| re_export(name)).collect())
 }
 
 fn item(record: &SymbolRecord) -> DeltaItem {
@@ -256,6 +260,103 @@ fn every_batch_fits_capacity_or_is_one_indivisible_group() {
                 }),
                 "mask {mask:#08b}: an over-capacity batch is not one indivisible group: {batch:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn every_file_is_counted_once_toward_the_file_budget() {
+    for file_count in 1..=5 {
+        for per_file in 1..=6 {
+            let symbols: Vec<SymbolRecord> = (0..file_count)
+                .flat_map(|file| {
+                    (0..per_file).map(move |index| {
+                        symbol(&format!("lib/f{file}.ts"), &format!("s{index}"), "function")
+                    })
+                })
+                .collect();
+            let snapshot = snapshot(symbols.clone());
+            let chosen_symbols: Vec<&SymbolRecord> = symbols.iter().collect();
+            let mut config = EngineConfig::default();
+            config.batch_policy = BatchPolicy {
+                max_symbols: 50,
+                max_files: 1,
+                ..config.batch_policy
+            };
+            let plan = build_plan(&snapshot, &delta(&chosen_symbols), &config);
+            assert_eq!(
+                plan.batches.len(),
+                file_count,
+                "file_count {file_count}, per_file {per_file}: a repeated file consumed the budget"
+            );
+            for batch in &plan.batches {
+                assert_eq!(batch.files.len(), 1);
+                assert_eq!(batch.symbols.len(), per_file);
+            }
+        }
+    }
+}
+
+#[test]
+fn every_barrel_unit_keeps_only_its_own_target() {
+    for target_count in 1..=8 {
+        let mut symbols = Vec::new();
+        let mut edges = Vec::new();
+        for index in 0..target_count {
+            let target_file = format!("lib/t{index}.ts");
+            let alias = format!("a{index}");
+            // Each target group is larger than half the symbol cap, so two
+            // unrelated barrel targets cannot share a batch by capacity.
+            for symbol_index in 0..30 {
+                symbols.push(symbol(
+                    &target_file,
+                    &format!("s{symbol_index}"),
+                    "function",
+                ));
+            }
+            symbols.push(symbol("lib/index.ts", &alias, "re-export"));
+            edges.push(EdgeRecord {
+                source: format!("lib/index.ts#{alias}"),
+                target: format!("{target_file}#s0"),
+                kind: "re-export".to_string(),
+                certainty: "certain".to_string(),
+                file: "lib/index.ts".to_string(),
+                span: Span::new(0, 1, 1, 1),
+            });
+        }
+        let snapshot = snapshot_with_edges(symbols.clone(), edges);
+        let chosen_symbols: Vec<&SymbolRecord> = symbols.iter().collect();
+        let mut config = EngineConfig::default();
+        config.batch_policy = BatchPolicy {
+            max_symbols: 40,
+            max_files: 8,
+            ..config.batch_policy
+        };
+        let plan = build_plan(&snapshot, &delta(&chosen_symbols), &config);
+        assert_eq!(
+            plan.batches.len(),
+            target_count,
+            "targets {target_count}: one barrel merged unrelated targets"
+        );
+        for index in 0..target_count {
+            let alias = format!("lib/index.ts#a{index}");
+            let target = format!("lib/t{index}.ts#s0");
+            let batch = plan
+                .batches
+                .iter()
+                .find(|batch| batch.symbols.contains(&alias))
+                .unwrap_or_else(|| panic!("targets {target_count}: alias {alias} not planned"));
+            assert!(batch.symbols.contains(&target));
+            for other in (0..target_count).filter(|other| *other != index) {
+                assert!(
+                    !batch.symbols.contains(&format!("lib/index.ts#a{other}")),
+                    "targets {target_count}: alias {index} merged with alias {other}"
+                );
+                assert!(
+                    !batch.symbols.contains(&format!("lib/t{other}.ts#s0")),
+                    "targets {target_count}: target {index} merged with target {other}"
+                );
+            }
         }
     }
 }

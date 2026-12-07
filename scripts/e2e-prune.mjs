@@ -9,7 +9,7 @@
  * Requires target/debug/shrike-engine or SHRIKE_ENGINE.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, chmodSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -324,39 +324,88 @@ scenario("red baseline refuses verification", () => {
   }
 });
 
-scenario("pr creation failure is reported", () => {
-  const directory = makeRepo("pr-failure");
-  const remote = mkdtempSync(join(tmpdir(), "shrike-e2e-remote-"));
-  const bin = mkdtempSync(join(tmpdir(), "shrike-e2e-bin-"));
-  try {
-    git(remote, ["init", "-q", "--bare", "-b", "main"]);
-    baseFiles(directory, `import { readFileSync } from "node:fs";\nconst page = readFileSync("app/page.tsx", "utf8");\nif (page.includes("formatInvoice")) throw new Error("stale caller");\n`);
-    git(directory, ["add", "-A"]);
-    git(directory, ["commit", "-q", "-m", "base"]);
-    git(directory, ["remote", "add", "origin", remote]);
-    git(directory, ["push", "-q", "-u", "origin", "main"]);
-    git(directory, ["checkout", "-q", "-b", "feature"]);
-    write(directory, "app/page.tsx", `export default function Page() { return null; }\n`);
-    git(directory, ["add", "-A"]);
-    git(directory, ["commit", "-q", "-m", "remove caller"]);
+scenario("pr creation outcomes are exact at the gh boundary", () => {
+  const gitPath = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+  assert(gitPath.length > 0, "git must be resolvable for the gh boundary matrix");
+  const cases = [
+    {
+      name: "failure-with-stderr",
+      gh: "#!/bin/sh\necho 'GitHub Actions is not permitted to create or approve pull requests.' >&2\nexit 1\n",
+      status: 4,
+      stderr: ["gh pr create failed", "not permitted"],
+    },
+    {
+      name: "failure-without-stderr",
+      gh: "#!/bin/sh\nexit 1\n",
+      status: 4,
+      stderr: ["gh pr create failed"],
+    },
+    {
+      name: "missing-gh",
+      gh: null,
+      status: 4,
+      stderr: ["gh pr create failed", "manual"],
+    },
+    {
+      name: "success",
+      gh: "#!/bin/sh\necho 'https://github.com/example/pull/1'\n",
+      status: 0,
+      stderr: [],
+    },
+  ];
+  const caseFailures = [];
+  for (const item of cases) {
+    const directory = makeRepo(`pr-${item.name}`);
+    const remote = mkdtempSync(join(tmpdir(), "shrike-e2e-remote-"));
+    const bin = mkdtempSync(join(tmpdir(), "shrike-e2e-bin-"));
+    try {
+      git(remote, ["init", "-q", "--bare", "-b", "main"]);
+      baseFiles(directory, `import { readFileSync } from "node:fs";\nconst page = readFileSync("app/page.tsx", "utf8");\nif (page.includes("formatInvoice")) throw new Error("stale caller");\n`);
+      git(directory, ["add", "-A"]);
+      git(directory, ["commit", "-q", "-m", "base"]);
+      git(directory, ["remote", "add", "origin", remote]);
+      git(directory, ["push", "-q", "-u", "origin", "main"]);
+      git(directory, ["checkout", "-q", "-b", "feature"]);
+      write(directory, "app/page.tsx", `export default function Page() { return null; }\n`);
+      git(directory, ["add", "-A"]);
+      git(directory, ["commit", "-q", "-m", "remove caller"]);
 
-    const gh = join(bin, "gh");
-    writeFileSync(gh, "#!/bin/sh\necho 'GitHub Actions is not permitted to create or approve pull requests.' >&2\nexit 1\n");
-    chmodSync(gh, 0o755);
+      let path;
+      if (item.gh === null) {
+        // A PATH with only the commands prune and its checks need, so `gh`
+        // genuinely cannot be spawned.
+        symlinkSync(gitPath, join(bin, "git"));
+        symlinkSync(process.execPath, join(bin, "node"));
+        path = bin;
+      } else {
+        const gh = join(bin, "gh");
+        writeFileSync(gh, item.gh);
+        chmodSync(gh, 0o755);
+        path = `${bin}:${process.env.PATH}`;
+      }
 
-    const result = runCli(directory, ["prune", "--base", "main", "--json", "--pr"], {
-      PATH: `${bin}:${process.env.PATH}`,
-    });
-    assert(result.status === 4, `expected exit 4, got ${result.status}: ${result.stderr}`);
-    assert(result.stderr.includes("gh pr create failed"), `missing failure context: ${result.stderr}`);
-    assert(result.stderr.includes("not permitted"), `gh stderr was not surfaced: ${result.stderr}`);
-    const output = JSON.parse(result.stdout);
-    assert(output.outcome === "verified", "the verified outcome should still be reported");
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-    rmSync(remote, { recursive: true, force: true });
-    rmSync(bin, { recursive: true, force: true });
+      const result = runCli(directory, ["prune", "--base", "main", "--json", "--pr"], { PATH: path });
+      assert(result.status === item.status, `${item.name}: expected exit ${item.status}, got ${result.status}: ${result.stderr}`);
+      for (const text of item.stderr) {
+        assert(result.stderr.includes(text), `${item.name}: stderr is missing ${JSON.stringify(text)}: ${result.stderr}`);
+      }
+      if (item.status === 4) {
+        assert(
+          !result.stderr.includes("ENOENT") || item.name === "missing-gh",
+          `${item.name}: an unexpected spawn failure: ${result.stderr}`,
+        );
+      }
+      const output = JSON.parse(result.stdout);
+      assert(output.outcome === "verified", `${item.name}: the verified outcome should still be reported`);
+    } catch (error) {
+      caseFailures.push(`${item.name}: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+      rmSync(remote, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
+    }
   }
+  if (caseFailures.length > 0) throw new Error(caseFailures.join(" | "));
 });
 
 scenario("with analysis flags reach the cleanup validator", () => {
