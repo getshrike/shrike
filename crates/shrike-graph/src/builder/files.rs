@@ -2158,6 +2158,105 @@ mod tests {
         assert!(duplicates(&snapshot).is_empty());
     }
 
+    /// A finite model of the export-binding rule: a local clause is the export
+    /// record, a direct declaration binds itself, and only a second binding of
+    /// the same export name is a duplicate. The historical bug treated the
+    /// declaration under a local clause as already exported, so every
+    /// `function Accordion() {}; export { Accordion }` looked duplicated.
+    #[test]
+    fn local_and_direct_export_shapes_report_only_real_duplicates() {
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "local clause is the export",
+                "function f() { return 1; }\nexport { f };\n",
+                &[],
+            ),
+            (
+                "renamed local clause",
+                "function f() { return 1; }\nexport { f as g };\n",
+                &[],
+            ),
+            (
+                "direct declaration",
+                "export function f() { return 1; }\n",
+                &[],
+            ),
+            (
+                "direct plus same-name clause",
+                "export function f() { return 1; }\nexport { f };\n",
+                &["f"],
+            ),
+            (
+                "direct plus renamed clause",
+                "export function f() { return 1; }\nexport { f as g };\n",
+                &[],
+            ),
+            (
+                "repeated local alias",
+                "function f() { return 1; }\nexport { f as g };\nexport { f as g };\n",
+                &["g"],
+            ),
+            (
+                "repeated re-export",
+                "export { f } from \"./m\";\nexport { f } from \"./m\";\n",
+                &["f"],
+            ),
+            (
+                "repeated renamed re-export",
+                "export { f as x } from \"./m\";\nexport { f as x } from \"./m\";\n",
+                &["x"],
+            ),
+            (
+                "repeated namespace re-export",
+                "export * as ns from \"./m\";\nexport * as ns from \"./m\";\n",
+                &["ns"],
+            ),
+            (
+                "named and namespace collide",
+                "export { f } from \"./m\";\nexport * as f from \"./m\";\n",
+                &["f"],
+            ),
+            (
+                "two local clauses",
+                "const f = 1;\nexport { f };\nexport { f };\n",
+                &["f"],
+            ),
+            (
+                "default plus named local",
+                "export default function f() { return 1; }\nexport { f };\n",
+                &[],
+            ),
+            (
+                "overload signatures",
+                "export function parse(a: string): string;\nexport function parse(a: number): number;\n",
+                &[],
+            ),
+        ];
+        for (case, source, expected) in cases {
+            let snapshot = snapshot(&[
+                ("package.json", package()),
+                ("src/m.ts", "export const f = 1;\n"),
+                ("src/index.ts", source),
+            ]);
+            let findings = duplicates(&snapshot);
+            let mut found: Vec<String> = findings
+                .iter()
+                .map(|diagnostic| {
+                    let start = diagnostic.message.find('`').expect("opening quote") + 1;
+                    let end = diagnostic.message[start..]
+                        .find('`')
+                        .expect("closing quote")
+                        + start;
+                    diagnostic.message[start..end].to_string()
+                })
+                .collect();
+            found.sort();
+            let mut want: Vec<String> = expected.iter().map(|name| (*name).to_string()).collect();
+            want.sort();
+            assert_eq!(found, want, "{case}: {findings:?}");
+        }
+    }
+
     #[test]
     fn reports_a_declaration_shadowed_by_a_local_export_alias() {
         let snapshot = snapshot(&[
