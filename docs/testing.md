@@ -48,8 +48,7 @@ Choose the smallest layer that pins the behavior:
 
 - **False positive (live code reported dead):** add a case under
   `fixtures/must-not-report/cases/<name>/` and register it in
-  `fixtures/must-not-report/manifest.json`, then run
-  `node scripts/check-corpus.mjs --write` to regenerate `expected.json`. Run
+  `fixtures/must-not-report/manifest.json`. Run
   `node scripts/corpus-runner.mjs` and `node scripts/check-corpus.mjs`. A case
   must assert both sides when the rule is gated (protected on one side,
   reportable on the other).

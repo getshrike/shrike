@@ -12,6 +12,8 @@ The docs are organized by the job you are doing, not by chronology:
 | learning what Shrike does and what it reports | [features.md](features.md) |
 | learning the algorithms and invariants | [how-it-works.md](how-it-works.md) |
 | proving, changing, or falsifying an invariant | [invariants.md](invariants.md) |
+| checking which historical bug a test protects | [bug-regressions.md](bug-regressions.md) |
+| measuring the tree or planning a deletion | [codebase-size.md](codebase-size.md) |
 | deciding where a change belongs | [architecture.md](architecture.md) |
 | writing code that matches the repo's conventions | [code-patterns.md](code-patterns.md) |
 | adding or running tests | [testing.md](testing.md) |
