@@ -30,4 +30,5 @@ pub(crate) struct EntryContext {
     pub(crate) cypress_support: BTreeSet<String>,
     pub(crate) expo_roots: BTreeMap<String, String>,
     pub(crate) router_packages: BTreeMap<String, String>,
+    pub(crate) github_action_modules: BTreeSet<String>,
 }

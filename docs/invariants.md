@@ -63,6 +63,9 @@ records, `E` the edge records, and `W` the witnesses.
 | R8 | `internal_only ⊆ L` and an export is internal-only only when every cross-file use is dead or same-file. Type-only and re-export edges propagate visibility. | `builder/analysis.rs::internal_only` | property: `internal_only_requires_no_live_cross_file_use` |
 | R9 | A namespace import used as a value links the use site to every known export of the target; only targets with no known exports widen. | `builder/edges.rs::mark_namespace_value_uses` | regression: `namespace_value_uses_record_a_witness_from_the_entry` |
 | R10 | Every protected symbol in the must-not-report corpus stays out of `candidates`. Semantics-preserving edits (one added trailing newline per text file, one leading `//` comment per script file) do not change any classification. Candidate proofs name only edges that exist. | corpus runner + harness | property: `every_corpus_case_keeps_its_protected_symbols_out_of_candidates`, `trailing_newlines_do_not_change_corpus_classification`, `leading_comments_do_not_change_corpus_classification` |
+| R11 | Every top-level binding declared in a `.vue`, `.svelte`, or `.astro` component script is live whenever the component module is live, because the unparsed template can read any binding, including every name in a destructuring pattern. | `builder/edges.rs::component declaration edges` | regression: `destructured_component_script_bindings_stay_live_with_the_component`, `component_script_declarations_stay_live_with_the_imported_component` |
+| R12 | A package script or `bin` target marks a file as an entry only when the token resolves to that file; a directory token such as `.` never marks every file in the package. | `shrike-resolve/src/config.rs::package_script_files` | regression: `a_script_pointed_at_the_current_directory_is_not_a_glob`, `a_lint_target_directory_is_not_a_script_entry` |
+| R13 | A Node `action.yml` `runs.main`/`pre`/`post` module is an entry, with conventional `dist`/`build` output mapped back to `src`/`source`; unused helpers in that entry's imports remain candidates. | `builder/entries/precompute.rs::action_modules` | regression: `github_action_bundle_maps_to_its_source_entry`, corpus `github-action-node` |
 
 ## Orphan delta
 
@@ -105,8 +108,10 @@ recorded. This log keeps the cases that falsified a statement.
 | --- | --- | --- |
 | `namespace-value-dependency` | The first corpus run required every witness to start at an entry; `src/lib.ts#Unused` had a singleton witness even though the use site (`app/page.tsx#all`) was known. | Product fix: namespace value reads now emit reference edges from the use site to every known export (`9513323`). The witness starts at the entry and passes through the use site. |
 | `eval-dynamic-code` | The same original statement failed for a file-scope `eval`: a widened module symbol legitimately has a singleton witness because the unknown, not an edge, is its root. | Invariant refined, not a product bug: R2 now allows singleton witnesses for widening roots (R6). |
-| Corpus trailing-newline mutation | If classification depended on file length or a trailing newline, a semantics-preserving edit would change the report. | No counterexample found across 323 cases. |
-| Corpus leading-comment mutation | If classification depended on the first line's byte offset or on comments being absent, adding a comment would change the report. | No counterexample found across 323 cases. |
+| `astro-destructured-props` | R11 claimed every component script binding stays live, but a destructuring pattern linked only its first name; `const { title, count } = Astro.props` left `title` reportable. | Product fix: link every binding in `declaration.names` (`edfafaf`); the corpus now protects all destructured props. |
+| `eslint-current-directory` | R12 claimed a package script names executed files, but `"lint": "eslint ."` normalized to the package directory and marked every file under it as a script entry. | Product fix: a token that normalizes back to the package directory names a directory, not a file (`4e9d805`). |
+| Corpus trailing-newline mutation | If classification depended on file length or a trailing newline, a semantics-preserving edit would change the report. | No counterexample found across 324 cases. |
+| Corpus leading-comment mutation | If classification depended on the first line's byte offset or on comments being absent, adding a comment would change the report. | No counterexample found across 324 cases. |
 
 ## Known gaps
 

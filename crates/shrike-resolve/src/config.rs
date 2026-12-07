@@ -806,6 +806,13 @@ fn package_script_files(
             } else {
                 normalize_relative(&format!("{directory}/{token}"))
             };
+            // `.` and paths that normalize back to the package directory name
+            // the directory itself, not a file. Expanding it would mark every
+            // file in the package as a script entry just because a linter was
+            // pointed at the current directory (`eslint .`).
+            if relative.is_empty() || relative == directory {
+                continue;
+            }
             if files.contains(&relative) {
                 output.insert(relative);
                 continue;

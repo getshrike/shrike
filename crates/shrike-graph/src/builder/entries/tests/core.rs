@@ -48,6 +48,88 @@ fn documented_tool_scripts_are_not_entries_without_a_reference() {
 }
 
 #[test]
+fn a_lint_target_directory_is_not_a_script_entry() {
+    let snapshot = snapshot(&[
+        (
+            "package.json",
+            r#"{"name":"site","private":true,"scripts":{"lint":"eslint ."}}"#,
+        ),
+        ("src/lib.ts", "export function helper() { return 1; }\n"),
+        ("src/components/Widget.astro", "---\n---\n<p>hello</p>\n"),
+    ]);
+    let entries = entry_symbols(&snapshot);
+    for key in [
+        "src/lib.ts#__module__",
+        "src/components/Widget.astro#__module__",
+    ] {
+        assert!(
+            !entries.contains(&key),
+            "`eslint .` made {key} a script entry: {entries:?}"
+        );
+    }
+}
+
+#[test]
+fn github_action_bundle_maps_to_its_source_entry() {
+    let snapshot = snapshot(&[
+        ("package.json", r#"{"name":"action","private":true}"#),
+        (
+            "action.yml",
+            "name: Test\nruns:\n  using: node24\n  main: dist/main.cjs\n",
+        ),
+        (
+            "src/main.ts",
+            "import { helper } from './helper';\nhelper();\n",
+        ),
+        (
+            "src/helper.ts",
+            "export function helper() { return 1; }\nexport function unusedHelper() { return 2; }\n",
+        ),
+    ]);
+    let entries = entry_symbols(&snapshot);
+    assert!(
+        entries.contains(&"src/main.ts#__module__"),
+        "action.yml runs the bundled source: {entries:?}"
+    );
+    assert!(
+        snapshot.is_live("src/helper.ts#helper"),
+        "the action entry imports the helper: {:?}",
+        snapshot.candidates
+    );
+    assert!(
+        snapshot.is_candidate("src/helper.ts#unusedHelper"),
+        "unused helpers are still reportable: {:?}",
+        snapshot.candidates
+    );
+}
+
+#[test]
+fn github_action_direct_source_entry_is_live() {
+    let snapshot = snapshot(&[
+        ("package.json", r#"{"name":"action","private":true}"#),
+        (
+            "action.yml",
+            "name: Test\nruns:\n  using: node20\n  main: src/main.ts\n",
+        ),
+        (
+            "src/main.ts",
+            "import { helper } from './helper';\nhelper();\n",
+        ),
+        ("src/helper.ts", "export function helper() { return 1; }\n"),
+    ]);
+    assert!(
+        snapshot.is_live("src/main.ts#__module__"),
+        "action.yml names the source module directly: {:?}",
+        entry_symbols(&snapshot)
+    );
+    assert!(
+        snapshot.is_live("src/helper.ts#helper"),
+        "the action entry imports the helper: {:?}",
+        snapshot.candidates
+    );
+}
+
+#[test]
 fn client_server_leaks_follow_the_use_client_cone() {
     let next_snapshot = snapshot(&[
         (

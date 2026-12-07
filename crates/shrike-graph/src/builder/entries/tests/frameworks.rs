@@ -811,6 +811,35 @@ fn component_script_declarations_stay_live_with_the_imported_component() {
 }
 
 #[test]
+fn destructured_component_script_bindings_stay_live_with_the_component() {
+    let snapshot = snapshot(&[
+        (
+            "src/main.test.ts",
+            "import App from './App.astro';\nApp();\n",
+        ),
+        (
+            "src/App.astro",
+            "---\nconst { alpha, beta, gamma } = Astro.props;\n---\n<p>{alpha} {beta} {gamma}</p>\n",
+        ),
+    ]);
+    for key in [
+        "src/App.astro#alpha",
+        "src/App.astro#beta",
+        "src/App.astro#gamma",
+    ] {
+        assert!(
+            snapshot.is_live(key),
+            "the template may read {key}: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            !snapshot.is_candidate(key),
+            "a destructured template binding is never a deletion candidate: {key}"
+        );
+    }
+}
+
+#[test]
 fn modern_declaration_files_are_public_api() {
     let snapshot = snapshot(&[
         ("src/types.d.mts", "export type Foo = string;\n"),

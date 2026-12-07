@@ -168,24 +168,41 @@ impl<'a> Builder<'a> {
         // this does not keep an unused file alive.
         if is_component_file(&summary.path) {
             for declaration in &summary.declarations {
-                let target = if declaration.default {
-                    symbol_key(&summary.path, "default")
-                } else {
-                    self.locals
+                if declaration.default {
+                    let target = symbol_key(&summary.path, "default");
+                    if target != module {
+                        edges.push(edge(
+                            &module,
+                            &target,
+                            "reference",
+                            "certain",
+                            &summary.path,
+                            declaration.span,
+                        ));
+                    }
+                    continue;
+                }
+                // A destructuring pattern declares several bindings, and the
+                // template can read any of them. Using only `declaration.name`
+                // leaves every name but the first reportable despite the
+                // template reading it.
+                for name in &declaration.names {
+                    let target = self
+                        .locals
                         .get(&summary.path)
-                        .and_then(|map| map.get(&declaration.name))
+                        .and_then(|map| map.get(name))
                         .cloned()
-                        .unwrap_or_else(|| symbol_key(&summary.path, &declaration.name))
-                };
-                if target != module {
-                    edges.push(edge(
-                        &module,
-                        &target,
-                        "reference",
-                        "certain",
-                        &summary.path,
-                        declaration.span,
-                    ));
+                        .unwrap_or_else(|| symbol_key(&summary.path, name));
+                    if target != module {
+                        edges.push(edge(
+                            &module,
+                            &target,
+                            "reference",
+                            "certain",
+                            &summary.path,
+                            declaration.span,
+                        ));
+                    }
                 }
             }
         }
