@@ -91,6 +91,7 @@ Exit `4` is deliberate. Examples:
 
 - `shrike-engine was not found`, an unsupported platform, or a checksum mismatch in the installed engine.
 - An engine timeout (`SHRIKE_ENGINE_TIMEOUT_MS`) or a protocol mismatch.
+- A missing or closed resident engine socket when `SHRIKE_ENGINE_SOCKET` is set.
 - A base ref that cannot be resolved by `git merge-base` or `git rev-parse`.
 - No verification checks were found, and `--no-checks` is not supported.
 - A batch could not be bisected conclusively.
