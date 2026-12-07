@@ -7,6 +7,10 @@ import { join, resolve } from "node:path";
 const root = resolve(new URL("..", import.meta.url).pathname);
 const steps = [
   ["rust-modules", ["scripts/check-rust-modules.mjs"]],
+  ["stdout-boundary", ["scripts/check-stdout.mjs"]],
+  ["site-cta", ["scripts/check-site-cta.mjs"]],
+  ["readme-tagline", ["scripts/check-readme-tagline.mjs"]],
+  ["invariants", ["scripts/check-invariants.mjs"]],
   ["version-sync", ["scripts/check-version-sync.mjs"]],
   ["regressions", ["scripts/check-regressions.mjs"]],
   ["defaults", ["scripts/check-defaults.mjs"]],

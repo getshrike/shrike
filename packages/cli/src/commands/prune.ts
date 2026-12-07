@@ -773,7 +773,8 @@ export function openPullRequest(
       if (result.status !== 0) writeStderr(`Could not add label ${label} to ${url}.`);
     }
   }
-  if (!config.pr.commentReceipt) return url;  for (const receipt of receipts) {
+  if (!config.pr.commentReceipt) return url;
+  for (const receipt of receipts) {
     const comment = spawnSync("gh", ["pr", "comment", url, "--body", renderReceiptComment(receipt)], { cwd: root, encoding: "utf8" });
     if (comment.status !== 0) writeStderr(`Could not post receipt ${receipt.id} to the PR.`);
   }

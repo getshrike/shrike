@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULT_CONFIG, engineConfig } from "../packages/cli/src/config.ts";
+import { ENGINE_COMMANDS } from "../packages/protocol/src/index.ts";
 import { summarizeReceipts } from "../packages/receipts/src/summary.ts";
 
 const root = resolve(new URL("..", import.meta.url).pathname);
@@ -23,6 +24,7 @@ const engineCandidates = [
 ];
 const engine = process.env.SHRIKE_ENGINE ?? engineCandidates.find(existsSync);
 const failures = [];
+const coveredCommands = new Set();
 let checked = 0;
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
@@ -101,6 +103,7 @@ async function main() {
       continue;
     }
     validate("protocol", response, `${relative(dir)} response envelope`);
+    coveredCommands.add("analyze");
     if (!response.ok) {
       failures.push(`${relative(dir)} analyze: engine error ${response.error?.code}`);
       continue;
@@ -121,6 +124,7 @@ async function main() {
       config: {},
     })).result.snapshot;
     validate("graph-snapshot", head, "delta head snapshot");
+    samples.set("head", head);
 
     const commands = [
       ["ping", {}],
@@ -133,6 +137,7 @@ async function main() {
       validate("protocol", JSON.parse(line), `${command} request envelope`);
       const response = run(line);
       validate("protocol", response, `${command} response envelope`);
+      coveredCommands.add(command);
       if (command === "scan") validate("graph-snapshot", response.result.snapshot, "scan snapshot");
       if (command === "delta") {
         validate("delta", response.result, "delta result");
@@ -143,6 +148,7 @@ async function main() {
         }));
         validate("protocol", plan, "plan response envelope");
         validate("deletion-plan", plan.result, "deletion plan result");
+        coveredCommands.add("plan");
       }
     }
 
@@ -155,6 +161,7 @@ async function main() {
     validate("protocol", JSON.parse(editsRequest), "edits request envelope");
     const edits = run(editsRequest);
     validate("protocol", edits, "edits response envelope");
+    coveredCommands.add("edits");
     if (edits.ok) validate("edits", edits.result, "edits result");
     else failures.push(`edits: engine error ${edits.error?.code}`);
   }
@@ -174,9 +181,72 @@ async function main() {
     validate("protocol", JSON.parse(line), `${command} request envelope`);
     const response = run(line);
     validate("protocol", response, `${command} response envelope`);
+    coveredCommands.add(command);
     if (response.ok) validate(schema, response.result, `${command} result`);
     else failures.push(`${command}: engine error ${response.error?.code}`);
   }
+
+  // The remaining published commands. Success results without a dedicated
+  // schema are still envelope-checked; cleanup's projection has no schema.
+  for (const command of ["ping", "version", "shutdown"]) {
+    const line = request("req_schema", command, {});
+    validate("protocol", JSON.parse(line), `${command} request envelope`);
+    validate("protocol", run(line), `${command} response envelope`);
+    coveredCommands.add(command);
+  }
+
+  if (base) {
+    const head = samples.get("head");
+    for (const command of ["join-build", "augment-build"]) {
+      const line = request("req_schema", command, { snapshot: base, build: {} });
+      validate("protocol", JSON.parse(line), `${command} request envelope`);
+      validate("protocol", run(line), `${command} response envelope`);
+      coveredCommands.add(command);
+    }
+
+    const cleanupLine = request("req_schema", "cleanup", {
+      snapshot: base,
+      options: {},
+    });
+    validate("protocol", JSON.parse(cleanupLine), "cleanup request envelope");
+    const cleanup = run(cleanupLine);
+    validate("protocol", cleanup, "cleanup response envelope");
+    coveredCommands.add("cleanup");
+    if (!cleanup.ok) failures.push(`cleanup: engine error ${cleanup.error?.code}`);
+
+    const guardBase = run(request("req_schema", "analyze", {
+      root: "fixtures/delta/removed-caller/base",
+      config: {},
+    })).result.snapshot;
+    validate("graph-snapshot", guardBase, "guard base snapshot");
+    const guardLine = request("req_schema", "guard", {
+      baseRoot: "fixtures/delta/removed-caller/base",
+      headRoot: "fixtures/delta/removed-caller/head",
+      baseSnapshot: guardBase,
+      headSnapshot: head,
+    });
+    validate("protocol", JSON.parse(guardLine), "guard request envelope");
+    validate("protocol", run(guardLine), "guard response envelope");
+    coveredCommands.add("guard");
+  }
+
+  const gitHead = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).stdout.trim();
+  const sourcesLine = request("req_schema", "sources", {
+    root,
+    gitCommit: gitHead,
+    paths: ["README.md"],
+  });
+  validate("protocol", JSON.parse(sourcesLine), "sources request envelope");
+  validate("protocol", run(sourcesLine), "sources response envelope");
+  coveredCommands.add("sources");
+
+  const manifestsLine = request("req_schema", "manifests", { root });
+  validate("protocol", JSON.parse(manifestsLine), "manifests request envelope");
+  validate("protocol", run(manifestsLine), "manifests response envelope");
+  coveredCommands.add("manifests");
 
   validate("edits", {
     files: [{
@@ -298,12 +368,23 @@ async function main() {
     failures.push("negative self-test: invalid report mode was accepted");
   }
 
+  // H2's domain is the published command set: every command must have at
+  // least one validated request/response pair, so a new command cannot ship
+  // without an envelope instance.
+  for (const command of ENGINE_COMMANDS) {
+    if (!coveredCommands.has(command)) {
+      failures.push(`published command ${command} has no validated request/response pair`);
+    }
+  }
+
   if (failures.length) {
     for (const failure of failures.slice(0, 30)) console.error(`FAIL ${failure}`);
     if (failures.length > 30) console.error(`... and ${failures.length - 30} more`);
     process.exit(1);
   }
-  console.log(`OK: ${checked} JSON instances validate against ${schemas.size} schemas (${roots.length} fixture snapshots)`);
+  console.log(
+    `OK: ${checked} JSON instances validate against ${schemas.size} schemas (${roots.length} fixture snapshots, ${coveredCommands.size}/${ENGINE_COMMANDS.length} commands)`,
+  );
 }
 
 main().catch((error) => {

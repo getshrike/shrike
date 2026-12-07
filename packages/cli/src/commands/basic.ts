@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
 import { analysisSelection } from "../cleanup.ts";
 import { loadConfig, engineConfig, cacheDirectory } from "../config.ts";
+import { deltaRelevantFiles } from "../delta-files.ts";
 import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts";
 import { formatCount, writeHuman, writeJson } from "../output.ts";
@@ -68,10 +69,7 @@ export async function deltaCommand(root: string, args: ParsedArgs): Promise<numb
   try {
     const { addedSuppressionWarnings, parseSuppressions, parseSuppressionsFromText, symbolLineMap } =
       await import("../suppressions.ts");
-    const relevantFiles = [...new Set([
-      ...pair.delta.newlyDead.map((item) => item.file),
-      ...pair.delta.newlyDeadFiles,
-    ])].sort();
+    const relevantFiles = deltaRelevantFiles(pair.delta);
     const baseSuppressions = parseSuppressionsFromText(
       relevantFiles,
       relevantFiles.length > 0 ? await baseSourceTexts(pair, relevantFiles) : new Map(),

@@ -1075,6 +1075,207 @@ mod envelope_tests {
         assert_eq!(files, expected_files);
     }
 
+    /// The lean projection is a pure, exact projection: for every candidate and
+    /// unused-file shape it keeps exactly the candidate symbols, their files, and
+    /// the unused files, and it empties every bulk graph list.
+    #[test]
+    fn lean_projection_is_exact_for_every_candidate_and_unused_file_shape() {
+        use shrike_core::Span;
+        use shrike_graph::{EdgeRecord, EntryRecord, ModuleRecord, ProofRecord, WitnessRecord};
+
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path();
+        fs::write(root.join("package.json"), r#"{"name":"lean-property"}"#).expect("manifest");
+        fs::write(
+            root.join("a.ts"),
+            "export const dead = 1;\nexport const live = 2;\n",
+        )
+        .expect("source");
+        fs::write(
+            root.join("b.ts"),
+            "import { live } from \"./a\";\nconsole.log(live);\n",
+        )
+        .expect("consumer");
+        let analyzed = analyze_payload(&AnalyzePayload {
+            root: root.to_string_lossy().into_owned(),
+            config: EngineConfig::default(),
+            cache_dir: Some(temp.path().join("cache").to_string_lossy().into_owned()),
+            git_commit: None,
+            include_graph: true,
+        })
+        .expect("analyzed");
+        let mut snapshot = analyzed.snapshot;
+        assert!(snapshot.symbol("a.ts#dead").is_some());
+        assert!(snapshot.symbol("a.ts#live").is_some());
+
+        snapshot.modules.push(ModuleRecord {
+            path: "./a".to_string(),
+            file: "b.ts".to_string(),
+            specifiers: vec!["./a".to_string()],
+            resolved: vec!["a.ts".to_string()],
+            unresolved: Vec::new(),
+            external: Vec::new(),
+            type_refs: Vec::new(),
+        });
+        snapshot.entries.push(EntryRecord {
+            symbol: "a.ts#live".to_string(),
+            framework: "test".to_string(),
+            kind: "test".to_string(),
+            route: None,
+            runtime: "node".to_string(),
+            certainty: "exact".to_string(),
+        });
+        if snapshot.edges.is_empty() {
+            snapshot.edges.push(EdgeRecord {
+                source: "b.ts#live".to_string(),
+                target: "a.ts#live".to_string(),
+                kind: "import".to_string(),
+                certainty: "exact".to_string(),
+                file: "b.ts".to_string(),
+                span: Span::default(),
+            });
+        }
+        snapshot.sccs.push(vec!["a.ts#dead".to_string()]);
+        snapshot.live.push("a.ts#live".to_string());
+        snapshot.witnesses.push(WitnessRecord {
+            symbol: "a.ts#live".to_string(),
+            path: vec!["b.ts#live".to_string(), "a.ts#live".to_string()],
+        });
+        snapshot.proofs.push(ProofRecord {
+            symbol: "a.ts#live".to_string(),
+            reason: "test".to_string(),
+            incoming: vec!["b.ts#live".to_string()],
+            outgoing: Vec::new(),
+        });
+
+        let cases = vec![
+            (Vec::<String>::new(), Vec::<String>::new()),
+            (vec!["a.ts#dead".to_string()], Vec::new()),
+            (vec!["a.ts#dead".to_string()], vec!["b.ts".to_string()]),
+            (
+                vec!["a.ts#dead".to_string(), "a.ts#dead".to_string()],
+                vec!["a.ts".to_string()],
+            ),
+        ];
+        for (candidates, unused_files) in cases {
+            snapshot.candidates = candidates.clone();
+            snapshot.unused_files = unused_files.clone();
+            let lean: serde_json::Value =
+                serde_json::from_str(&super::lean_snapshot_json(&snapshot)).expect("lean json");
+
+            let keys: std::collections::BTreeSet<&str> = lean
+                .as_object()
+                .expect("lean object")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            let expected_keys: std::collections::BTreeSet<&str> = [
+                "schemaVersion",
+                "protocolVersion",
+                "toolVersion",
+                "configHash",
+                "resolverHash",
+                "files",
+                "symbols",
+                "modules",
+                "entries",
+                "edges",
+                "sccs",
+                "live",
+                "candidates",
+                "unusedFiles",
+                "internalOnly",
+                "witnesses",
+                "proofs",
+                "unknowns",
+                "diagnostics",
+                "graphHash",
+            ]
+            .into_iter()
+            .collect();
+            assert_eq!(keys, expected_keys, "the lean field set is exact");
+
+            for field in [
+                "modules",
+                "entries",
+                "edges",
+                "sccs",
+                "live",
+                "witnesses",
+                "proofs",
+            ] {
+                assert_eq!(
+                    lean[field].as_array().map(Vec::len),
+                    Some(0),
+                    "{field} must be empty for {candidates:?}"
+                );
+            }
+
+            let selected: std::collections::HashSet<&str> =
+                candidates.iter().map(String::as_str).collect();
+            let expected_symbols: Vec<&str> = snapshot
+                .symbols
+                .iter()
+                .filter(|symbol| selected.contains(symbol.key.as_str()))
+                .map(|symbol| symbol.key.as_str())
+                .collect();
+            let symbols: Vec<&str> = lean["symbols"]
+                .as_array()
+                .expect("symbols")
+                .iter()
+                .map(|symbol| symbol["key"].as_str().expect("symbol key"))
+                .collect();
+            assert_eq!(symbols, expected_symbols, "symbols for {candidates:?}");
+
+            let mut expected_files: Vec<&str> = Vec::new();
+            for symbol in &snapshot.symbols {
+                if selected.contains(symbol.key.as_str())
+                    && !expected_files.contains(&symbol.file.as_str())
+                {
+                    expected_files.push(symbol.file.as_str());
+                }
+            }
+            for file in &unused_files {
+                if !expected_files.contains(&file.as_str()) {
+                    expected_files.push(file.as_str());
+                }
+            }
+            expected_files.retain(|path| snapshot.files.iter().any(|file| file.path == *path));
+            let files: Vec<&str> = lean["files"]
+                .as_array()
+                .expect("files")
+                .iter()
+                .map(|file| file["path"].as_str().expect("file path"))
+                .collect();
+            assert_eq!(files, expected_files, "files for {candidates:?}");
+
+            assert_eq!(
+                lean["candidates"],
+                serde_json::to_value(&candidates).expect("candidates")
+            );
+            assert_eq!(
+                lean["unusedFiles"],
+                serde_json::to_value(&unused_files).expect("unused files")
+            );
+            assert_eq!(
+                lean["internalOnly"],
+                serde_json::to_value(&snapshot.internal_only).expect("internal only")
+            );
+            assert_eq!(
+                lean["unknowns"],
+                serde_json::to_value(&snapshot.unknowns).expect("unknowns")
+            );
+            assert_eq!(
+                lean["diagnostics"],
+                serde_json::to_value(&snapshot.diagnostics).expect("diagnostics")
+            );
+            assert_eq!(
+                lean["graphHash"],
+                serde_json::Value::String(snapshot.graph_hash.clone())
+            );
+        }
+    }
+
     /// A warm lean scan must serve the exact body the cold run produced,
     /// without decoding the snapshot. A damaged sidecar falls back to the
     /// snapshot cache and is rewritten.

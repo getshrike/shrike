@@ -609,3 +609,184 @@ fn semicolons_inside_values_never_split_a_declaration() {
         );
     }
 }
+
+/// Deterministic generator for the styling property harness.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) as usize) % limit
+    }
+}
+
+const CLASS_POOL: [&str; 6] = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StyleMode {
+    Module,
+    GlobalAdvisory,
+    GlobalAllowed,
+    ModuleDynamic,
+}
+
+impl StyleMode {
+    fn scope(self) -> &'static str {
+        match self {
+            Self::Module | Self::ModuleDynamic => "module",
+            Self::GlobalAdvisory | Self::GlobalAllowed => "global",
+        }
+    }
+
+    fn allow_unused(self) -> bool {
+        matches!(self, Self::GlobalAllowed)
+    }
+
+    fn deletable(self) -> bool {
+        matches!(self, Self::Module | Self::GlobalAllowed)
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Module | Self::GlobalAllowed => "unreferenced-class",
+            Self::GlobalAdvisory => "global-css-advisory",
+            Self::ModuleDynamic => "dynamic-class-name",
+        }
+    }
+}
+
+fn generated_styles(rng: &mut Rng) -> (String, Vec<String>, Vec<String>, StyleMode) {
+    let defined_count = 1 + rng.below(CLASS_POOL.len());
+    let mut defined = Vec::with_capacity(defined_count);
+    let mut remaining: Vec<&str> = CLASS_POOL.to_vec();
+    for _ in 0..defined_count {
+        let index = rng.below(remaining.len());
+        defined.push(remaining.remove(index).to_string());
+    }
+    let mut used = Vec::new();
+    for name in &defined {
+        if rng.below(3) == 0 {
+            used.push(name.clone());
+        }
+    }
+    let mode = match rng.below(4) {
+        0 => StyleMode::Module,
+        1 => StyleMode::GlobalAdvisory,
+        2 => StyleMode::GlobalAllowed,
+        _ => StyleMode::ModuleDynamic,
+    };
+    let mut css = String::new();
+    for (index, name) in defined.iter().enumerate() {
+        css.push_str(&format!(".{name} {{ color: rgb({index}, 0, 0); }}\n"));
+    }
+    (css, defined, used, mode)
+}
+
+fn assert_style_invariants(
+    report: &crate::StyleReport,
+    defined: &[String],
+    used: &[String],
+    css: &str,
+    mode: StyleMode,
+) {
+    let expected: Vec<&String> = defined.iter().filter(|name| !used.contains(name)).collect();
+    assert_eq!(report.summary.classes as usize, defined.len());
+    assert_eq!(report.summary.unused as usize, expected.len());
+    assert_eq!(report.unused_classes.len(), expected.len());
+    assert_eq!(report.summary.duplicates, 0);
+    assert_eq!(report.summary.broken_references, 0);
+
+    for (unused, name) in report.unused_classes.iter().zip(expected) {
+        assert_eq!(&unused.name, name);
+        assert_eq!(unused.deletable, mode.deletable(), "{}", unused.name);
+        assert_eq!(unused.reason, mode.reason(), "{}", unused.name);
+        if mode.deletable() {
+            let span = unused
+                .removal_span
+                .unwrap_or_else(|| panic!("{}: missing removal span", unused.name));
+            assert!(
+                css[span.start as usize..span.end as usize]
+                    .starts_with(&format!(".{} ", unused.name)),
+                "{}: removal span does not cover the rule",
+                unused.name
+            );
+        } else {
+            assert!(unused.removal_span.is_none(), "{}", unused.name);
+        }
+    }
+    for name in used {
+        assert!(
+            !report
+                .unused_classes
+                .iter()
+                .any(|unused| &unused.name == name),
+            "statically used class {name} was reported unused"
+        );
+    }
+    for pair in report.unused_classes.windows(2) {
+        assert!(
+            pair[0].span.start < pair[1].span.start,
+            "unused classes are not in source order"
+        );
+    }
+}
+
+/// S1: unused styling is exactly the defined class set minus static references,
+/// and deletability is gated by scope, dynamic usage, and safe rule removal.
+///
+/// Generated stylesheets vary the defined class set, the statically referenced
+/// subset, and four scope/usage modes. The expected unused set and every
+/// deletability reason are computed independently from the generator.
+#[test]
+fn unused_classes_are_exactly_the_unreferenced_defined_set() {
+    let mut rng = Rng(0x5701_e2026);
+    let mut rounds_with_unused = 0;
+    let mut rounds_without_unused = 0;
+
+    for round in 0..48 {
+        let (css, defined, used, mode) = generated_styles(&mut rng);
+        let global = !matches!(mode, StyleMode::Module | StyleMode::ModuleDynamic);
+        let extension = if global { "css" } else { "module.css" };
+        let css_path = format!("src/a.{extension}");
+        let kinds = if global { "css" } else { "module" };
+        let mut source = String::from("import styles from './a.module.css';\n");
+        for (index, name) in used.iter().enumerate() {
+            source.push_str(&format!(
+                "export const V{index} = () => <div className={{styles.{name}}} />;\n"
+            ));
+        }
+        if mode == StyleMode::ModuleDynamic {
+            source.push_str("const key = 'alpha';\nconst value = styles[key];\n");
+        }
+        let options = StyleOptions {
+            scope: mode.scope().to_string(),
+            allow_unused: mode.allow_unused(),
+        };
+        let report = analyze(
+            &[
+                CssInput::new(css_path, css.clone(), kinds, "ok"),
+                CssInput::new(format!("src/round{round}.tsx"), source, "tsx", "ok"),
+            ],
+            &options,
+            "blake3:00",
+        );
+        assert_style_invariants(&report, &defined, &used, &css, mode);
+        if report.unused_classes.is_empty() {
+            rounds_without_unused += 1;
+        } else {
+            rounds_with_unused += 1;
+        }
+    }
+
+    assert!(
+        rounds_with_unused >= 24,
+        "too few rounds with unused classes"
+    );
+    assert!(
+        rounds_without_unused >= 2,
+        "no round exercised full class usage"
+    );
+}

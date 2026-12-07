@@ -134,6 +134,36 @@ test("remoteRefArgs ends option parsing before the ref", () => {
   );
 });
 
+test("remoteRefArgs always places -- immediately before a caller ref", () => {
+  const subcommands = ["ls-remote", "fetch", "push", "pull"];
+  const flagSets = [[], ["--heads"], ["--quiet"], ["-u"], ["--force", "--prune"]];
+  const refs = [
+    "main",
+    "shrike/cleanup-abc",
+    "release/1.0",
+    "origin",
+    "a b",
+    "",
+    "-x",
+    "--upload-pack=touch /tmp/pwned",
+  ];
+  for (const subcommand of subcommands) {
+    for (const flags of flagSets) {
+      for (const ref of refs) {
+        const args = remoteRefArgs(subcommand, flags, ref);
+        assert.deepEqual(
+          args.slice(0, flags.length + 2),
+          [subcommand, ...flags, "origin"],
+          `${subcommand} ${flags.join(" ")} ${ref}: prefix`,
+        );
+        assert.equal(args[flags.length + 2], "--", `${subcommand} ${ref}: option terminator`);
+        assert.equal(args.at(-1), ref, `${subcommand} ${ref}: caller ref is last`);
+        assert.equal(args.length, flags.length + 4, `${subcommand} ${ref}: exact arity`);
+      }
+    }
+  }
+});
+
 test("an option-like ref cannot smuggle --upload-pack into ls-remote", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "shrike-git-ref-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
