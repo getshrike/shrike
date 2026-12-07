@@ -43,6 +43,15 @@ fn is_runtime_worker_url(specifier: &str) -> bool {
     specifier.starts_with('/') || is_scheme_specifier(specifier)
 }
 
+/// True when a static import executes nothing at runtime: `import type ...`,
+/// or a named import whose every binding is marked `type`
+/// (`import { type A } from ...`). A side-effect or empty-binding import still
+/// loads the module and stays actionable when it cannot resolve.
+fn import_is_type_only(import: &shrike_syntax::ImportRecord) -> bool {
+    import.type_only
+        || (!import.bindings.is_empty() && import.bindings.iter().all(|binding| binding.type_only))
+}
+
 fn is_scheme_specifier(specifier: &str) -> bool {
     specifier.starts_with("http://")
         || specifier.starts_with("https://")
@@ -202,11 +211,12 @@ impl<'a> Builder<'a> {
                 }
             } else if !resolution.external {
                 unresolved.push(import.source.clone());
-                // `import type` is erased before execution, so a missing
+                // Type-only imports are erased before execution, so a missing
                 // target is a TypeScript error, not an unresolved runtime
                 // edge. Keep the specifier as unresolved evidence without an
                 // actionable warning; a value import stays a real diagnostic.
-                if !import.type_only {
+                // `import { type A }` erases exactly like `import type { A }`.
+                if !import_is_type_only(import) {
                     diagnostics.push(
                         Diagnostic::warning(
                             shrike_core::DiagnosticCategory::UnresolvedImport,
@@ -819,6 +829,116 @@ mod tests {
             .expect("module");
         assert!(module.specifiers.contains(&"./+types/a".to_string()));
         assert!(module.unresolved.contains(&"./+types/a".to_string()));
+    }
+
+    /// Finite model of static import type erasure: every declaration shape is
+    /// exercised against a missing target. A declaration that executes nothing
+    /// (`import type`, or only inline `type` bindings) keeps unresolved
+    /// evidence but produces no actionable warning; any value binding, an empty
+    /// import list, and a side-effect import stay actionable.
+    #[test]
+    fn every_static_import_binding_shape_erases_only_its_type_bindings() {
+        struct Shape {
+            body: &'static str,
+            type_only: bool,
+        }
+        const SHAPES: &[Shape] = &[
+            Shape {
+                body: "import type { A } from \"./missing-0\";\n",
+                type_only: true,
+            },
+            Shape {
+                body: "import { type A } from \"./missing-1\";\n",
+                type_only: true,
+            },
+            Shape {
+                body: "import { type A, type B } from \"./missing-2\";\n",
+                type_only: true,
+            },
+            Shape {
+                body: "import type Default from \"./missing-3\";\n",
+                type_only: true,
+            },
+            Shape {
+                body: "import type * as NS from \"./missing-4\";\n",
+                type_only: true,
+            },
+            Shape {
+                body: "import { type A as B } from \"./missing-5\";\n",
+                type_only: true,
+            },
+            Shape {
+                body: "import { A } from \"./missing-6\";\n",
+                type_only: false,
+            },
+            Shape {
+                body: "import Default from \"./missing-7\";\n",
+                type_only: false,
+            },
+            Shape {
+                body: "import * as NS from \"./missing-8\";\n",
+                type_only: false,
+            },
+            Shape {
+                body: "import { type A, B } from \"./missing-9\";\n",
+                type_only: false,
+            },
+            Shape {
+                body: "import \"./missing-10\";\n",
+                type_only: false,
+            },
+            Shape {
+                body: "import {} from \"./missing-11\";\n",
+                type_only: false,
+            },
+        ];
+        let files: Vec<(String, String)> = SHAPES
+            .iter()
+            .enumerate()
+            .map(|(index, shape)| (format!("src/case-{index}.ts"), shape.body.to_string()))
+            .collect();
+        let borrowed: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, body)| (path.as_str(), body.as_str()))
+            .collect();
+        let snapshot = snapshot(&borrowed);
+        for (index, shape) in SHAPES.iter().enumerate() {
+            let file = format!("src/case-{index}.ts");
+            let specifier = format!("./missing-{index}");
+            let diagnostics: Vec<_> = snapshot
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| {
+                    diagnostic.code == "unresolved_import"
+                        && diagnostic.file.as_deref() == Some(file.as_str())
+                })
+                .collect();
+            let expected = usize::from(!shape.type_only);
+            assert_eq!(
+                diagnostics.len(),
+                expected,
+                "{file} {:?}: {:?}",
+                shape.body,
+                snapshot.diagnostics
+            );
+            if expected == 1 {
+                assert!(
+                    diagnostics[0].actionable && diagnostics[0].message.contains(&specifier),
+                    "{file}: {:?}",
+                    diagnostics[0]
+                );
+            }
+            let module = snapshot
+                .modules
+                .iter()
+                .find(|module| module.path == file)
+                .unwrap_or_else(|| panic!("missing module {file}"));
+            assert!(
+                module.unresolved.contains(&specifier),
+                "{file} should keep unresolved evidence: {:?}",
+                module.unresolved
+            );
+        }
     }
 
     #[test]

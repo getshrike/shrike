@@ -129,7 +129,6 @@ impl Default for EngineConfig {
                 "dist/**".into(),
                 "build/**".into(),
                 "out/**".into(),
-                "coverage/**".into(),
                 ".turbo/**".into(),
                 ".vercel/**".into(),
                 "*.min.js".into(),

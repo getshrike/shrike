@@ -976,3 +976,38 @@ test("a coverage package is evidence but a coverage report is not", (t) => {
     "packages/coverage/src/index.ts",
   ]);
 });
+
+test("dependency evidence prunes every output directory except a coverage package", (t) => {
+  const root = makeRepo(t);
+  manifest(root, { name: "root" });
+  // Mirrors `OUTPUT_DIRECTORIES` in crates/shrike-core/src/output.rs. A new
+  // output name must be added here and in dependencies.ts together.
+  const names = [
+    "node_modules",
+    ".git",
+    ".next",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    ".turbo",
+    ".vercel",
+    ".shrike",
+  ];
+  const expected = ["package.json"];
+  for (const [index, name] of names.entries()) {
+    for (const withManifest of [false, true]) {
+      const directory = `packages/case-${index}-${withManifest}/${name}`;
+      write(root, `${directory}/src/index.ts`, "export const value = 1;\n");
+      if (withManifest) {
+        manifest(root, { name: `case-${index}-${withManifest}` }, `${directory}/package.json`);
+      }
+      if (name === "coverage" && withManifest) {
+        expected.push(`${directory}/package.json`, `${directory}/src/index.ts`);
+      }
+    }
+  }
+
+  const cache = primeDependencyEvidence(root);
+  assert.deepEqual(cache.primed.files, expected.sort());
+});
