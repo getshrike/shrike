@@ -70,16 +70,18 @@ fn a_lint_target_directory_is_not_a_script_entry() {
 }
 
 /// Finite model of script entry detection: package scripts, workflow `run:`
-/// scalars, and static child-process literals mark a file as an entry, and the
+/// scalars, and runtime child-process literals mark a file as an entry, and the
 /// reference resolves importer-relative before repository-root. Comments,
-/// template interpolation, a non-`run` workflow key, and a literal in a module
-/// that never imports `child_process` do not mark anything.
+/// template interpolation, import/export specifiers (including TypeScript
+/// `import =` and ambient modules), dynamic imports, bare `require` sources,
+/// type positions, a non-`run` workflow key, and a literal in a module that
+/// never imports `child_process` do not mark anything.
 #[test]
 fn workflow_runs_and_child_process_calls_are_script_entries() {
     let snapshot = snapshot(&[
         (
             "package.json",
-            r#"{"name":"ci-scripts","private":true,"scripts":{"check":"node scripts/pkg.mjs","tools":"tsx tools/runner.mjs"}}"#,
+            r#"{"name":"ci-scripts","private":true,"scripts":{"check":"node scripts/pkg.mjs","tools":"tsx tools/runner.mjs","types":"tsx scripts/types.ts"}}"#,
         ),
         (
             ".github/workflows/ci.yml",
@@ -91,7 +93,7 @@ fn workflow_runs_and_child_process_calls_are_script_entries() {
         ),
         (
             "scripts/child.mjs",
-            "import { spawnSync } from \"node:child_process\";\nimport { helper } from \"./helper.mjs\";\nspawnSync(process.execPath, [\"scripts/transitive.mjs\"]);\nhelper();\n",
+            "import { spawnSync } from \"node:child_process\";\nimport { helper } from \"./helper.mjs\";\nimport(\"./import-only.mjs\");\nrequire(\"./require-only.mjs\");\nspawnSync(process.execPath, [\"scripts/transitive.mjs\"]);\nhelper();\n",
         ),
         (
             "scripts/transitive.mjs",
@@ -101,6 +103,33 @@ fn workflow_runs_and_child_process_calls_are_script_entries() {
         (
             "scripts/helper.mjs",
             "export function helper() { return 1; }\nexport function untaken() { return 2; }\n",
+        ),
+        (
+            "scripts/types.ts",
+            "import { spawnSync } from \"node:child_process\";\nimport legacy = require(\"./import-equals.mjs\");\ndeclare module \"scripts/ambient-module.mjs\" { export const value: string; }\ninterface Shape { \"scripts/interface-key.mjs\": string; }\ntype ObjectShape = { \"scripts/object-key.mjs\": string };\ntype Target = \"scripts/type-only.mjs\";\nconst target: Target = \"scripts/typed-runtime.mjs\";\nspawnSync(process.execPath, [target]);\n",
+        ),
+        (
+            "scripts/typed-runtime.mjs",
+            "export const typedRuntime = 1;\n",
+        ),
+        ("scripts/type-only.mjs", "export const typeOnly = 1;\n"),
+        (
+            "scripts/interface-key.mjs",
+            "export const interfaceKey = 1;\n",
+        ),
+        ("scripts/object-key.mjs", "export const objectKey = 1;\n"),
+        (
+            "scripts/import-equals.mjs",
+            "export const importEquals = 1;\n",
+        ),
+        (
+            "scripts/ambient-module.mjs",
+            "export const ambientModule = 1;\n",
+        ),
+        ("scripts/import-only.mjs", "export const importOnly = 1;\n"),
+        (
+            "scripts/require-only.mjs",
+            "export const requireOnly = 1;\n",
         ),
         ("scripts/single.mjs", "export const single = 1;\n"),
         ("scripts/block.mjs", "export const block = 1;\n"),
@@ -137,6 +166,8 @@ fn workflow_runs_and_child_process_calls_are_script_entries() {
         "scripts/child.mjs#__module__",
         "scripts/transitive.mjs#__module__",
         "scripts/deep.mjs#__module__",
+        "scripts/types.ts#__module__",
+        "scripts/typed-runtime.mjs#__module__",
         "tools/runner.mjs#__module__",
         "tools/shared.mjs#__module__",
         "scripts/root-only.mjs#__module__",
@@ -144,21 +175,23 @@ fn workflow_runs_and_child_process_calls_are_script_entries() {
         "tools/own.mjs#__module__",
     ];
     expected.sort_unstable();
-    // Known over-approximation (recorded in the counterexample log): the
-    // lexer-light scan follows every static script-extension literal in a
-    // `child_process` module, including this import specifier, so the imported
-    // helper's module symbol is an entry. Pin that behavior so a future AST
-    // narrowing changes this model deliberately.
-    let mut expected_with_import = expected.to_vec();
-    expected_with_import.push("scripts/helper.mjs#__module__");
-    expected_with_import.sort_unstable();
-    assert_eq!(module_entries, expected_with_import, "{entries:?}");
+    // Module specifiers and type positions are loads or declarations, not
+    // child-process arguments, so only runtime literals mark a script entry.
+    assert_eq!(module_entries, expected, "{entries:?}");
     for key in [
         "scripts/commented.mjs#__module__",
         "scripts/dynamic.mjs#__module__",
         "scripts/not-a-run-target.mjs#__module__",
         "scripts/lookalike.mjs#__module__",
         "scripts/orphan.mjs#__module__",
+        "scripts/helper.mjs#__module__",
+        "scripts/ambient-module.mjs#__module__",
+        "scripts/import-equals.mjs#__module__",
+        "scripts/import-only.mjs#__module__",
+        "scripts/interface-key.mjs#__module__",
+        "scripts/object-key.mjs#__module__",
+        "scripts/require-only.mjs#__module__",
+        "scripts/type-only.mjs#__module__",
         "shared.mjs#__module__",
     ] {
         assert!(
