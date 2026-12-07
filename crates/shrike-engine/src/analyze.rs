@@ -45,10 +45,13 @@ pub(crate) struct Analyzed {
     /// file was read successfully or written during this analysis, so a host
     /// can reference it from a later `delta` request.
     pub(crate) snapshot_key: Option<String>,
+    /// True when the caller asked for the candidate projection instead of the
+    /// full graph. `delta` only needs candidate symbols and their files.
+    pub(crate) lean: bool,
 }
 
-/// One working-tree analysis. A lean `scan` can reuse a complete cached
-/// response instead of decoding the snapshot; every other caller needs the
+/// One working-tree analysis. A lean `scan` or `analyze` can reuse a complete
+/// cached response instead of decoding the snapshot; other callers need the
 /// graph itself.
 pub(crate) enum Analysis {
     Analyzed(Box<Analyzed>),
@@ -75,6 +78,7 @@ impl Analyzed {
             manifests,
             cache_path: None,
             snapshot_key: None,
+            lean: false,
         }
     }
 
@@ -85,7 +89,7 @@ impl Analyzed {
 }
 
 pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed> {
-    match analyze_with_manifests(payload, false, false, false)? {
+    match analyze_with_manifests(payload, false, None, false)? {
         Analysis::Analyzed(analyzed) => Ok(*analyzed),
         Analysis::CachedLean { .. } | Analysis::CachedFull { .. } => {
             unreachable!("sidecar caches are only requested by analyze/scan commands")
@@ -93,16 +97,36 @@ pub(crate) fn analyze_payload(payload: &AnalyzePayload) -> ShrikeResult<Analyzed
     }
 }
 
-/// Analyze for the `analyze` command, allowing the full result body to be
-/// served from its sidecar cache without decoding the snapshot.
+/// Which lean sidecar a request may serve from cache.
+#[derive(Clone, Copy)]
+enum LeanSidecar {
+    /// The current-state report body produced by `scan`.
+    Scan,
+    /// The candidate-only body produced by `analyze`.
+    Analyze,
+}
+
+impl LeanSidecar {
+    fn path(self, cache_path: &Path) -> PathBuf {
+        match self {
+            Self::Scan => crate::snapshot::lean_sidecar_path(cache_path),
+            Self::Analyze => crate::snapshot::analyze_lean_sidecar_path(cache_path),
+        }
+    }
+}
+
+/// Analyze for the `analyze` command. A full request may be served from the
+/// full-result sidecar; `includeGraph: false` returns only the candidate
+/// projection and may be served from the lean analyze sidecar.
 pub(crate) fn analyze_command(payload: &AnalyzePayload) -> ShrikeResult<Analysis> {
-    analyze_with_manifests(payload, false, false, true)
+    let lean = (!payload.include_graph).then_some(LeanSidecar::Analyze);
+    analyze_with_manifests(payload, false, lean, payload.include_graph)
 }
 
 /// Analyze for `scan`, allowing a lean response to be served from its sidecar
 /// cache. The snapshot is not decoded when the sidecar hits.
 pub(crate) fn analyze_scan(payload: &AnalyzePayload, lean: bool) -> ShrikeResult<Analysis> {
-    analyze_with_manifests(payload, true, lean, false)
+    analyze_with_manifests(payload, true, lean.then_some(LeanSidecar::Scan), false)
 }
 
 fn mtime_ns(metadata: &fs::Metadata) -> u128 {
@@ -157,12 +181,11 @@ fn hash_paths(files: &[String]) -> String {
 fn analyze_with_manifests(
     payload: &AnalyzePayload,
     collect_manifests: bool,
-    lean: bool,
+    lean: Option<LeanSidecar>,
     full_sidecar: bool,
 ) -> ShrikeResult<Analysis> {
     if let Some(commit) = payload.git_commit.as_deref() {
-        return analyze_commit(payload, commit)
-            .map(|analyzed| Analysis::Analyzed(Box::new(analyzed)));
+        return analyze_commit(payload, commit, lean);
     }
     let timing = std::env::var_os(TIMING_ENV).is_some();
     let started = std::time::Instant::now();
@@ -351,8 +374,8 @@ fn analyze_with_manifests(
                 return Ok(Analysis::CachedFull { result });
             }
         }
-        if lean {
-            let sidecar = crate::snapshot::lean_sidecar_path(&cache_path);
+        if let Some(kind) = lean {
+            let sidecar = kind.path(&cache_path);
             if let Ok(sidecar_bytes) = fs::read(&sidecar)
                 && let Some(result) = crate::snapshot::decode_lean_result_owned(sidecar_bytes)
             {
@@ -409,6 +432,7 @@ fn analyze_with_manifests(
                 );
                 analyzed.cache_path = Some(cache_path);
                 analyzed.snapshot_key = Some(cache_key);
+                analyzed.lean = matches!(lean, Some(LeanSidecar::Analyze));
                 if timing {
                     eprintln!(
                         "shrike timing: discover={}ms scan={}ms cache_read={}ms cache_parse={}ms cache=hit snapshot_hit={} summary_hits={} summary_misses={} total={}ms",
@@ -482,6 +506,7 @@ fn analyze_with_manifests(
         packages,
     );
     analyzed.cache_path = Some(cache_path.clone());
+    analyzed.lean = matches!(lean, Some(LeanSidecar::Analyze));
     // Cache is an optimization. A read-only checkout still analyzes, but a
     // snapshot key is only advertised when the binary is actually readable.
     if let Ok(bytes) = crate::snapshot::encode(&analyzed.snapshot)
@@ -521,7 +546,11 @@ fn analyze_with_manifests(
 /// The working tree is never read: discovery, configuration, resolution, and
 /// parsing all use the tree. Summary shards are shared with working-tree runs
 /// by content, so a base analysis reuses every unchanged file.
-fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyzed> {
+fn analyze_commit(
+    payload: &AnalyzePayload,
+    commit: &str,
+    lean: Option<LeanSidecar>,
+) -> ShrikeResult<Analysis> {
     let timing = std::env::var_os(TIMING_ENV).is_some();
     let started = std::time::Instant::now();
     payload.config.validate().map_err(ShrikeError::Config)?;
@@ -563,6 +592,16 @@ fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyz
         .join("snapshots")
         .join(format!("{}.bin", cache_key.trim_start_matches("blake3:")));
     if crate::snapshot::cache_path_is_intact(&cache_path)
+        && let Some(kind) = lean
+    {
+        let sidecar = kind.path(&cache_path);
+        if let Ok(sidecar_bytes) = fs::read(&sidecar)
+            && let Some(result) = crate::snapshot::decode_lean_result_owned(sidecar_bytes)
+        {
+            return Ok(Analysis::CachedLean { result });
+        }
+    }
+    if crate::snapshot::cache_path_is_intact(&cache_path)
         && let Ok(bytes) = fs::read(&cache_path)
         && let Some(snapshot) = crate::snapshot::decode(&bytes)
         && snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION
@@ -578,6 +617,7 @@ fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyz
         );
         analyzed.cache_path = Some(cache_path);
         analyzed.snapshot_key = Some(cache_key);
+        analyzed.lean = matches!(lean, Some(LeanSidecar::Analyze));
         if timing {
             eprintln!(
                 "shrike timing: git_tree={}ms discover={}ms cache_read={}ms cache_parse={}ms cache=hit-git-tree snapshot_hit=true summary_hits=0 summary_misses=0 commit={} tree={} files={} total={}ms",
@@ -591,7 +631,7 @@ fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyz
                 started.elapsed().as_millis()
             );
         }
-        return Ok(analyzed);
+        return Ok(Analysis::Analyzed(Box::new(analyzed)));
     }
     let hashes: BTreeMap<&str, &str> = entries
         .iter()
@@ -638,6 +678,7 @@ fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyz
         Vec::new(),
     );
     analyzed.cache_path = Some(cache_path.clone());
+    analyzed.lean = matches!(lean, Some(LeanSidecar::Analyze));
     if let Ok(bytes) = crate::snapshot::encode(&analyzed.snapshot)
         && write_cache_bytes(&cache_path, &bytes).is_ok()
     {
@@ -659,7 +700,7 @@ fn analyze_commit(payload: &AnalyzePayload, commit: &str) -> ShrikeResult<Analyz
             started.elapsed().as_millis()
         );
     }
-    Ok(analyzed)
+    Ok(Analysis::Analyzed(Box::new(analyzed)))
 }
 
 #[cfg(test)]
@@ -1007,6 +1048,69 @@ mod tests {
         assert_eq!(warm.stats.summary_misses, 0);
         assert_eq!(warm.snapshot_key, cold.snapshot_key);
         assert_eq!(warm.snapshot_json(), cold.snapshot_json());
+    }
+
+    #[test]
+    fn commit_analysis_honors_the_lean_projection() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        let files = fixture(&[
+            (
+                "package.json",
+                r#"{"name":"lean-commit-app","main":"src/main.ts"}"#,
+            ),
+            (
+                "src/main.ts",
+                "import { live } from \"./a\";\nexport const main = live;\n",
+            ),
+            (
+                "src/a.ts",
+                "export const live = 1;\nexport const dead = 2;\n",
+            ),
+        ]);
+        for (path, bytes) in &files {
+            write(
+                &root,
+                path,
+                std::str::from_utf8(bytes).expect("utf-8 fixture"),
+            );
+        }
+        let odb = init_git(&root);
+        let tree = write_git_tree(&odb, &files);
+        let commit = write_git_commit(&odb, tree, None, "base");
+        let mut payload = commit_payload(&root, &cache, &commit.to_string());
+        payload.include_graph = false;
+
+        let lean = analyze_command(&payload).expect("lean commit analysis");
+        let analyzed = match lean {
+            Analysis::Analyzed(analyzed) => analyzed,
+            _ => panic!("a cold lean commit analysis must return the snapshot"),
+        };
+        assert!(analyzed.lean, "the response must use the lean projection");
+        assert!(
+            analyzed.snapshot_key.is_some(),
+            "delta needs a handle for the commit snapshot"
+        );
+        assert!(
+            analyzed
+                .snapshot
+                .candidates
+                .iter()
+                .any(|candidate| candidate == "src/a.ts#dead"),
+            "{:?}",
+            analyzed.snapshot.candidates
+        );
+
+        let full = analyze_payload(&commit_payload(&root, &cache, &commit.to_string()))
+            .expect("full commit analysis");
+        assert!(!full.lean);
+        assert!(
+            full.snapshot
+                .candidates
+                .iter()
+                .any(|candidate| candidate == "src/a.ts#dead")
+        );
     }
 
     #[test]

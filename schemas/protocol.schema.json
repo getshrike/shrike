@@ -309,7 +309,7 @@
         },
         "includeGraph": {
           "type": "boolean",
-          "description": "Scan only: include the complete graph. The lean default omits edges, witnesses, proofs, SCCs, the live set, and non-candidate symbols; `unusedFiles`, `candidates`, `diagnostics`, `graphHash`, and the dependency projection are unchanged."
+          "description": "Analyze and scan: include the complete graph. When false, the lean projection omits edges, witnesses, proofs, SCCs, the live set, and non-candidate symbols; `unusedFiles`, `candidates`, `diagnostics`, `graphHash`, and the dependency projection are unchanged. Scan defaults to the lean projection; analyze defaults to the full graph, and delta opts into the lean analyze projection because it only needs candidate symbols and their files."
         },
         "config": {
           "$ref": "config.schema.json"

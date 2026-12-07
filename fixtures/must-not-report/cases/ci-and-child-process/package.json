@@ -1,0 +1,7 @@
+{
+  "name": "ci-and-child-process",
+  "private": true,
+  "scripts": {
+    "check": "node scripts/check.mjs"
+  }
+}

@@ -120,6 +120,31 @@ pub fn write_response<W: std::io::Write>(
 ) -> std::io::Result<()> {
     match result {
         DispatchResult::Analyze(result) => {
+            if result.analyzed.lean {
+                // `delta` only needs candidate symbols and their files. Build
+                // that projection once, serve it verbatim on later warm runs.
+                let lean_snapshot = lean_snapshot_json(&result.analyzed.snapshot);
+                let mut body = Vec::new();
+                write_scan_body(
+                    &mut body,
+                    &result.analyzed,
+                    None,
+                    None,
+                    Some(&lean_snapshot),
+                    result.analyzed.snapshot_key.as_deref(),
+                )?;
+                if let Some(cache_path) = &result.analyzed.cache_path
+                    && let Ok(bytes) = crate::snapshot::encode_lean_result(&body)
+                {
+                    let _ = crate::cache::write_cache_bytes(
+                        &crate::snapshot::analyze_lean_sidecar_path(cache_path),
+                        &bytes,
+                    );
+                }
+                write_envelope_start(writer, id)?;
+                writer.write_all(&body)?;
+                return write_envelope_end(writer);
+            }
             if let Some(cache_path) = &result.analyzed.cache_path {
                 let sidecar = crate::snapshot::result_sidecar_path(cache_path);
                 if let Ok(bytes) = std::fs::read(&sidecar)
@@ -484,9 +509,8 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                 Analysis::Analyzed(analyzed) => Ok(DispatchResult::Analyze(AnalyzeResult {
                     analyzed: *analyzed,
                 })),
-                Analysis::CachedFull { result } => Ok(DispatchResult::CachedJson(result)),
-                Analysis::CachedLean { .. } => {
-                    unreachable!("analyze never requests the lean scan sidecar")
+                Analysis::CachedFull { result } | Analysis::CachedLean { result } => {
+                    Ok(DispatchResult::CachedJson(result))
                 }
             }
         }
@@ -1118,6 +1142,102 @@ mod envelope_tests {
         assert!(matches!(recovered, DispatchResult::Scan(_)));
         let mut recovered_bytes = Vec::new();
         write_response(&mut recovered_bytes, "req_scan", &recovered).expect("recovered response");
+        assert_eq!(recovered_bytes, cold_bytes);
+        assert!(
+            crate::snapshot::decode_lean_result(&fs::read(&sidecar).expect("repaired sidecar"))
+                .is_some()
+        );
+    }
+
+    /// A lean analyze used by `delta` keeps only candidate symbols and their
+    /// files. It must expose the snapshot key plus enough evidence to scope
+    /// suppression warnings, and a warm request must serve the exact body from
+    /// its own sidecar without decoding the snapshot.
+    #[test]
+    fn lean_analyze_keeps_candidate_evidence_and_recovers_from_corruption() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        fs::create_dir_all(&root).expect("repo dir");
+        fs::write(root.join("package.json"), r#"{"name":"lean-analyze"}"#).expect("manifest");
+        fs::write(
+            root.join("a.ts"),
+            "export const dead = 1;\nexport const live = 2;\n",
+        )
+        .expect("source");
+        fs::write(
+            root.join("b.ts"),
+            "import { live } from \"./a\";\nconsole.log(live);\n",
+        )
+        .expect("consumer");
+        let cache = temp.path().join("cache");
+        let request = shrike_protocol::Request::new(
+            "req_analyze_lean",
+            "analyze",
+            serde_json::json!({
+                "root": root.to_string_lossy(),
+                "config": EngineConfig::default(),
+                "cacheDir": cache.to_string_lossy(),
+                "includeGraph": false,
+            }),
+        );
+
+        let cold = dispatch(&request).expect("cold dispatch");
+        assert!(matches!(cold, DispatchResult::Analyze(_)));
+        let mut cold_bytes = Vec::new();
+        write_response(&mut cold_bytes, "req_analyze_lean", &cold).expect("cold response");
+        let envelope: serde_json::Value =
+            serde_json::from_slice(cold_bytes.strip_suffix(b"\n").unwrap_or(&cold_bytes))
+                .expect("envelope json");
+        let snapshot = &envelope["result"]["snapshot"];
+        assert_eq!(envelope["result"]["fileCount"], 2);
+        assert!(
+            envelope["result"]["snapshotKey"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("blake3:")),
+            "a lean analyze must still hand delta a snapshot handle"
+        );
+        for field in ["edges", "witnesses", "proofs", "sccs", "live"] {
+            assert!(
+                snapshot[field].as_array().expect(field).is_empty(),
+                "{field} must be empty in a lean analyze"
+            );
+        }
+        let candidates: std::collections::BTreeSet<&str> = snapshot["candidates"]
+            .as_array()
+            .expect("candidates")
+            .iter()
+            .map(|candidate| candidate.as_str().expect("candidate key"))
+            .collect();
+        assert!(!candidates.is_empty());
+        for symbol in snapshot["symbols"].as_array().expect("symbols") {
+            assert!(
+                candidates.contains(symbol["key"].as_str().expect("symbol key")),
+                "lean analyze symbols must be candidates"
+            );
+        }
+
+        let warm = dispatch(&request).expect("warm dispatch");
+        assert!(matches!(warm, DispatchResult::CachedJson(_)));
+        let mut warm_bytes = Vec::new();
+        write_response(&mut warm_bytes, "req_analyze_lean", &warm).expect("warm response");
+        assert_eq!(warm_bytes, cold_bytes);
+
+        let sidecar = fs::read_dir(cache.join("snapshots"))
+            .expect("snapshots")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().ends_with(".analyze-lean.json"))
+            })
+            .expect("lean analyze sidecar");
+        fs::write(&sidecar, b"not a lean result").expect("corrupt sidecar");
+
+        let recovered = dispatch(&request).expect("fallback dispatch");
+        assert!(matches!(recovered, DispatchResult::Analyze(_)));
+        let mut recovered_bytes = Vec::new();
+        write_response(&mut recovered_bytes, "req_analyze_lean", &recovered)
+            .expect("recovered response");
         assert_eq!(recovered_bytes, cold_bytes);
         assert!(
             crate::snapshot::decode_lean_result(&fs::read(&sidecar).expect("repaired sidecar"))

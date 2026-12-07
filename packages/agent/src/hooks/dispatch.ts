@@ -1,4 +1,4 @@
-import { HOOK_COMMAND, type HookTarget, type InstallResult } from "./common.ts";
+import type { HookTarget, InstallResult } from "./common.ts";
 import { installClaudeHook, uninstallClaudeHook } from "./claude.ts";
 import { installCursorHook, uninstallCursorHook } from "./cursor.ts";
 import { installOpenCodeHook, uninstallOpenCodeHook } from "./opencode.ts";
@@ -25,9 +25,4 @@ export function installHook(root: string, target: HookTarget): InstallResult {
     case "opencode":
       return installOpenCodeHook(root);
   }
-}
-
-/** The command an installed hook runs. */
-export function hookCommand(): string {
-  return HOOK_COMMAND;
 }
