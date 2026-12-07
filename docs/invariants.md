@@ -51,7 +51,7 @@ records, `E` the edge records, and `W` the witnesses.
 
 | ID | Invariant | Enforced at | Evidence |
 | --- | --- | --- | --- |
-| R1 | `L ∩ C = ∅` and `L ∪ C ⊆ S`. No symbol is both deletable and reachable, and every classification names a real record. | `builder/mod.rs::finish` candidate filter | property: `reachability_witnesses_are_complete_and_well_formed`, corpus harness |
+| R1 | `L ∩ C = ∅` and `L ∪ C ⊆ S`. No symbol is both deletable and reachable, and every classification names a real record. Reachability is closed under edges: if `s ∈ L` has an edge to `t`, then `t ∈ L`. | `builder/mod.rs::finish` candidate filter; BFS in `reachability` | property: `reachability_witnesses_are_complete_and_well_formed`, corpus harness |
 | R2 | Every `s ∈ L` has a witness path that ends at `s`; every consecutive pair is an edge. The path starts at an entry unless `s` is a singleton widening root (see R6). | `builder/analysis.rs::reachability` parent links | property + bounded proof (4-node model) + corpus |
 | R3 | Every witness is shortest in edge count. | BFS parent assignment in `reachability` | bounded proof: `all_four_node_import_graphs_preserve_reachability` compares path length to BFS distance for all 512 edge sets |
 | R4 | Every `c ∈ C` has a proof record and no witness. | `finish` retains proofs by candidate set; BFS never assigns a witness to an unreached symbol | property: `reachability_properties`, corpus harness |
@@ -60,7 +60,7 @@ records, `E` the edge records, and `W` the witnesses.
 | R7 | A file is unused only when it parsed, is not HTML/public-API/generated, contains no entry, has no cross-file incoming edge, and its module symbol is not live. | `types.rs::unused_files` | enforced + corpus `unused_files`/`used_files` |
 | R8 | `internal_only ⊆ L` and an export is internal-only only when every cross-file use is dead or same-file. Type-only and re-export edges propagate visibility. | `builder/analysis.rs::internal_only` | property: `internal_only_requires_no_live_cross_file_use` |
 | R9 | A namespace import used as a value links the use site to every known export of the target; only targets with no known exports widen. | `builder/edges.rs::mark_namespace_value_uses` | regression: `namespace_value_uses_record_a_witness_from_the_entry` |
-| R10 | Every protected symbol in the must-not-report corpus stays out of `candidates`, and a semantics-preserving edit (one added trailing newline per text file) does not change any classification. | corpus runner + harness | property: `every_corpus_case_keeps_its_protected_symbols_out_of_candidates`, `trailing_newlines_do_not_change_corpus_classification` |
+| R10 | Every protected symbol in the must-not-report corpus stays out of `candidates`. Semantics-preserving edits (one added trailing newline per text file, one leading `//` comment per script file) do not change any classification. Candidate proofs name only edges that exist. | corpus runner + harness | property: `every_corpus_case_keeps_its_protected_symbols_out_of_candidates`, `trailing_newlines_do_not_change_corpus_classification`, `leading_comments_do_not_change_corpus_classification` |
 
 ## Orphan delta
 
@@ -102,6 +102,7 @@ recorded. This log keeps the cases that falsified a statement.
 | `namespace-value-dependency` | The first corpus run required every witness to start at an entry; `src/lib.ts#Unused` had a singleton witness even though the use site (`app/page.tsx#all`) was known. | Product fix: namespace value reads now emit reference edges from the use site to every known export (`9513323`). The witness starts at the entry and passes through the use site. |
 | `eval-dynamic-code` | The same original statement failed for a file-scope `eval`: a widened module symbol legitimately has a singleton witness because the unknown, not an edge, is its root. | Invariant refined, not a product bug: R2 now allows singleton witnesses for widening roots (R6). |
 | Corpus trailing-newline mutation | If classification depended on file length or a trailing newline, a semantics-preserving edit would change the report. | No counterexample found across 323 cases. |
+| Corpus leading-comment mutation | If classification depended on the first line's byte offset or on comments being absent, adding a comment would change the report. | No counterexample found across 323 cases. |
 
 ## Known gaps
 

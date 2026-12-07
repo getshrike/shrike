@@ -216,6 +216,39 @@ fn assert_snapshot_invariants(entry: &Entry, snapshot: &GraphSnapshot) {
             entry.id
         );
     }
+    for proof in &snapshot.proofs {
+        if !candidates.contains(proof.symbol.as_str()) {
+            continue;
+        }
+        for source in &proof.incoming {
+            assert!(
+                edges.contains(&(source.as_str(), proof.symbol.as_str())),
+                "{}: proof for {} names a missing incoming edge from {source}",
+                entry.id,
+                proof.symbol
+            );
+        }
+        for target in &proof.outgoing {
+            assert!(
+                edges.contains(&(proof.symbol.as_str(), target.as_str())),
+                "{}: proof for {} names a missing outgoing edge to {target}",
+                entry.id,
+                proof.symbol
+            );
+        }
+    }
+    // Reachability is closed under edges: if a live symbol has an edge to a
+    // symbol, that target must be live too. A counterexample here means the
+    // BFS and the recorded edge stream disagree.
+    for (source, target) in &edges {
+        if live.contains(source) {
+            assert!(
+                live.contains(target),
+                "{}: live {source} has an edge to non-live {target}",
+                entry.id
+            );
+        }
+    }
 
     for item in &entry.protected {
         let key = item.symbol.as_str();
@@ -295,6 +328,41 @@ fn trailing_newline_variant(entry: &Entry) -> tempfile::TempDir {
     copy_tree(&case_dir(entry), temp.path());
     append_newlines(temp.path());
     temp
+}
+
+fn leading_comment_variant(entry: &Entry) -> tempfile::TempDir {
+    let temp = tempdir().expect("tempdir");
+    copy_tree(&case_dir(entry), temp.path());
+    prepend_source_comments(temp.path());
+    temp
+}
+
+fn prepend_source_comments(directory: &Path) {
+    for item in fs::read_dir(directory).expect("read transformed case") {
+        let item = item.expect("read transformed entry");
+        let path = item.path();
+        if path.is_dir() {
+            prepend_source_comments(&path);
+            continue;
+        }
+        let source = matches!(
+            path.extension().and_then(|extension| extension.to_str()),
+            Some("ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs")
+        );
+        if !source {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        // A shebang must stay on the first line; comments are legal before a
+        // directive prologue, so `"use client"` and `"use strict"` still work.
+        if text.starts_with("#!") {
+            continue;
+        }
+        fs::write(&path, format!("// shrike corpus mutation\n{text}"))
+            .expect("prepend source comment");
+    }
 }
 
 fn append_newlines(directory: &Path) {
@@ -389,6 +457,26 @@ fn trailing_newlines_do_not_change_corpus_classification() {
             classification(&original),
             classification(&transformed),
             "{} ({}) changed classification after a trailing newline",
+            entry.id,
+            entry.category
+        );
+    }
+}
+
+#[test]
+fn leading_comments_do_not_change_corpus_classification() {
+    let manifest: Manifest = serde_json::from_str(
+        &fs::read_to_string(corpus_root().join("manifest.json")).expect("read manifest"),
+    )
+    .expect("parse manifest");
+    for entry in &manifest.entries {
+        let original = analyze(&case_dir(entry));
+        let variant = leading_comment_variant(entry);
+        let transformed = analyze(variant.path());
+        assert_eq!(
+            classification(&original),
+            classification(&transformed),
+            "{} ({}) changed classification after a leading comment",
             entry.id,
             entry.category
         );
