@@ -5,7 +5,6 @@
 //! of `candidates`, but `shrike why` printed each export as its own witness
 //! instead of the use site. The use site is known, so it should be an edge.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use shrike_core::EngineConfig;
