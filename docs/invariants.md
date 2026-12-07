@@ -29,12 +29,20 @@ cargo test -p shrike-delta --test properties
 cargo test -p shrike-delta --test cascade_properties
 cargo test -p shrike-plan --test batching_properties
 cargo test -p shrike-engine --lib commit_analysis
+cargo test -p shrike-syntax --test typescript_oracle
+node scripts/check-parser-oracle.mjs   # regenerate with --write after a case change
 pnpm --filter getshrike test           # UTF-8 span bridge, daemon client
 pnpm --filter @shrike/receipts test    # receipt validation
 node scripts/check-determinism.mjs     # byte-identical output across thread counts
 node scripts/check-schemas.mjs         # protocol/schema conformance
 node scripts/check.mjs                 # full repository gate
 ```
+
+## Parser summary
+
+| ID | Invariant | Enforced at | Evidence |
+| --- | --- | --- | --- |
+| S1 | On the finite oracle domain, Shrike's top-level declaration names, import sources/bindings, local exports, re-exports, and export-alls equal the TypeScript compiler's AST. | `crates/shrike-syntax/src/parse`, `scripts/check-parser-oracle.mjs` | bounded proof: 40 cases against TypeScript 5.9.3; `typescript_oracle` |
 
 ## Determinism and serialization
 
@@ -45,6 +53,7 @@ node scripts/check.mjs                 # full repository gate
 | D3 | `graph_hash` is deterministic and covers graph shape (files, symbols, modules, entries, edges, SCCs, live/candidate sets, unknowns), not derived evidence (witnesses, proofs, unused files, diagnostics). Evidence joins call `rehash_snapshot`. | `snapshot.rs::graph_hash`, `rehash_snapshot` | property: `rehash_is_deterministic`, `graph_hash_covers_graph_shape_but_not_derived_evidence` |
 | D4 | Every emitted collection has a total, content-derived order: symbols by `(file, span.start, kind, key)`, edges by `(source, target, kind, file, span.start)` then deduped, entries by `(symbol, framework)`, SCC members and components sorted, `live` sorted. | `builder/mod.rs::finish`, `builder/edges.rs::finish_edges`, `builder/analysis.rs::sccs` | enforced + `node scripts/check-determinism.mjs` |
 | D5 | The same tree analyzed twice produces byte-identical snapshots across thread counts. | rayon collections are order-preserving or re-sorted | regression: `scripts/check-determinism.mjs` |
+| D6 | `normalize_relative` is idempotent, emits `/` separators, has no empty or `.` segment, keeps every `..` before any name, and never invents a parent. | `crates/shrike-core/src/config.rs::normalize_relative` | bounded proof: `every_generated_path_normalizes_to_a_canonical_relative_path` over 9,324 paths |
 
 ## Reachability
 
@@ -113,17 +122,19 @@ recorded. This log keeps the cases that falsified a statement.
 | `eval-dynamic-code` | The same original statement failed for a file-scope `eval`: a widened module symbol legitimately has a singleton witness because the unknown, not an edge, is its root. | Invariant refined, not a product bug: R2 now allows singleton witnesses for widening roots (R6). |
 | `astro-destructured-props` | R11 claimed every component script binding stays live, but a destructuring pattern linked only its first name; `const { title, count } = Astro.props` left `title` reportable. | Product fix: link every binding in `declaration.names` (`edfafaf`); the corpus now protects all destructured props. |
 | `eslint-current-directory` | R12 claimed a package script names executed files, but `"lint": "eslint ."` normalized to the package directory and marked every file under it as a script entry. | Product fix: a token that normalizes back to the package directory names a directory, not a file (`4e9d805`). |
-| Corpus trailing-newline mutation | If classification depended on file length or a trailing newline, a semantics-preserving edit would change the report. | No counterexample found across 324 cases. |
-| Corpus leading-comment mutation | If classification depended on the first line's byte offset or on comments being absent, adding a comment would change the report. | No counterexample found across 324 cases. |
+| Corpus trailing-newline mutation | If classification depended on file length or a trailing newline, a semantics-preserving edit would change the report. | No counterexample found across 325 cases. |
+| Corpus leading-comment mutation | If classification depended on the first line's byte offset or on comments being absent, adding a comment would change the report. | No counterexample found across 325 cases. |
+| Oxc import-clause comment | Parser fidelity assumed every valid TypeScript module parses. TypeScript 5.9 accepts `import impl, // note\n { dead } from "./impl";`, but Oxc 0.90 reports `Unexpected token`. | Fail-closed: the module is unparsed and its symbols are protected from deletion. Recorded as a parser-fidelity gap; the fix belongs upstream or in a span-preserving preprocessing step. |
 
 ## Known gaps
 
 These are not claimed as proved. They are the next places to look for a
 counterexample.
 
-- **Parser fidelity.** The harness proves properties of the graph the parser
-  produced, not that the parser matches TypeScript semantics. Differential
-  parsing against `tsc` is the missing oracle.
+- **Parser fidelity.** S1 compares 40 syntax families with TypeScript 5.9.3,
+  but it is not a full-fidelity claim. In particular, Oxc 0.90 rejects a line
+  comment between a default import and its named clause (see the
+  counterexample log), and type-checking semantics remain outside the oracle.
 - **Resolver completeness.** tsconfig paths, package exports, and dynamic
   patterns are covered by fixtures and the corpus, not by an exhaustive model.
 - **Host/engine equivalence.** Schema validation and the lean-snapshot splice

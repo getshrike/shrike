@@ -5,6 +5,7 @@
 | Layer | Command | What it covers |
 | --- | --- | --- |
 | Rust unit/integration | `cargo test --workspace` | Parsers, resolver, graph, delta, plan, engine |
+| Parser oracle | `node scripts/check-parser-oracle.mjs`; `cargo test -p shrike-syntax --test typescript_oracle` | Declaration, import, and export summaries against the TypeScript compiler |
 | Node tests | `pnpm run test:node` | CLI contracts, verifier, receipts, agent, action |
 | Both | `pnpm test` | Runs the two above in sequence |
 | Fixture matrix | `node scripts/run-fixtures.mjs --engine` | Delta, verification, build, build-graph fixtures |
@@ -76,6 +77,11 @@ Choose the smallest layer that pins the behavior:
   variant) and run `node scripts/differential.mjs`; for duplication, add to
   `fixtures/duplication-differential/` and run
   `node scripts/differential-dupes.mjs`.
+- **Parser summary change:** add the syntax family to
+  `scripts/check-parser-oracle.mjs`, regenerate
+  `fixtures/parser-oracle/oracle.json` with `--write`, then run the Rust
+  `typescript_oracle` test. The oracle is generated from TypeScript; do not
+  hand-edit it.
 - **Pure function or protocol bug:** a Rust `#[test]` or a `*.test.mjs` beside
   the package source is enough.
 - **Public skill behavior:** edit `skills/shrike/`, then run

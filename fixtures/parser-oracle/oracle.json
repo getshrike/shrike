@@ -1,0 +1,750 @@
+{
+  "schemaVersion": "1.0",
+  "generator": "scripts/check-parser-oracle.mjs",
+  "typescript": "5.9.3",
+  "cases": [
+    {
+      "id": "variable-declarations",
+      "file": "variables.ts",
+      "source": "const a = 1, b = 2;\nlet c;\nvar d = 3;\nexport const e = 4, f = 5;\n",
+      "declarations": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "destructuring",
+      "file": "destructuring.ts",
+      "source": "const { a, b: renamed, c = 1, ...rest } = source;\nconst [first, , third = 2, ...tail] = list;\nexport const { nested: { deep } } = value;\n",
+      "declarations": [
+        "a",
+        "c",
+        "deep",
+        "first",
+        "renamed",
+        "rest",
+        "tail",
+        "third"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "declarations",
+      "file": "declarations.ts",
+      "source": "function f() { return 1; }\nclass C { method() { return 1; } }\ntype T = string;\ninterface I { value: number; }\nenum E { A, B = 2 }\nnamespace N { export const x = 1; }\n",
+      "declarations": [
+        "C",
+        "E",
+        "I",
+        "N",
+        "T",
+        "f"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "exported-declarations",
+      "file": "exported.ts",
+      "source": "export function f() { return 1; }\nexport class C { method() { return 1; } }\nexport type T = string;\nexport interface I { value: number; }\nexport enum E { A }\nexport namespace N { export const x = 1; }\nexport const a = 1, b = 2;\n",
+      "declarations": [
+        "C",
+        "E",
+        "I",
+        "N",
+        "T",
+        "a",
+        "b",
+        "f"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "default-declarations",
+      "file": "defaults.ts",
+      "source": "export default function Page() { return null; }\nexport default class App { render() { return null; } }\n",
+      "declarations": [
+        "App",
+        "Page"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "static-imports",
+      "file": "imports.ts",
+      "source": "import def, { a, b as c } from \"./m\";\nimport * as ns from \"./n\";\nimport \"./side-effect\";\nimport type { U } from \"./types\";\nimport { type V, w } from \"./mixed\";\n",
+      "declarations": [],
+      "imports": [
+        {
+          "source": "./m",
+          "bindings": [
+            {
+              "imported": "default",
+              "local": "def",
+              "kind": "default"
+            },
+            {
+              "imported": "a",
+              "local": "a",
+              "kind": "named"
+            },
+            {
+              "imported": "b",
+              "local": "c",
+              "kind": "named"
+            }
+          ],
+          "typeOnly": false
+        },
+        {
+          "source": "./mixed",
+          "bindings": [
+            {
+              "imported": "V",
+              "local": "V",
+              "kind": "named"
+            },
+            {
+              "imported": "w",
+              "local": "w",
+              "kind": "named"
+            }
+          ],
+          "typeOnly": false
+        },
+        {
+          "source": "./n",
+          "bindings": [
+            {
+              "imported": "*",
+              "local": "ns",
+              "kind": "namespace"
+            }
+          ],
+          "typeOnly": false
+        },
+        {
+          "source": "./side-effect",
+          "bindings": [],
+          "typeOnly": false
+        },
+        {
+          "source": "./types",
+          "bindings": [
+            {
+              "imported": "U",
+              "local": "U",
+              "kind": "named"
+            }
+          ],
+          "typeOnly": true
+        }
+      ],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "import-equals",
+      "file": "equals.ts",
+      "source": "import settings = require(\"./settings\");\nexport import exportedSettings = require(\"./exported-settings\");\n",
+      "declarations": [
+        "exportedSettings"
+      ],
+      "imports": [
+        {
+          "source": "./exported-settings",
+          "bindings": [
+            {
+              "imported": "*",
+              "local": "exportedSettings",
+              "kind": "namespace"
+            }
+          ],
+          "typeOnly": false
+        },
+        {
+          "source": "./settings",
+          "bindings": [
+            {
+              "imported": "*",
+              "local": "settings",
+              "kind": "namespace"
+            }
+          ],
+          "typeOnly": false
+        }
+      ],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "local-exports",
+      "file": "local-exports.ts",
+      "source": "const a = 1, b = 2;\nexport { a, b as c };\nexport type { T as U };\ntype T = string;\n",
+      "declarations": [
+        "T",
+        "a",
+        "b"
+      ],
+      "imports": [],
+      "localExports": [
+        {
+          "local": "a",
+          "exported": "a"
+        },
+        {
+          "local": "b",
+          "exported": "c"
+        },
+        {
+          "local": "T",
+          "exported": "U"
+        }
+      ],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "re-exports",
+      "file": "re-exports.ts",
+      "source": "export { a, b as c } from \"./m\";\nexport type { T } from \"./types\";\n",
+      "declarations": [],
+      "imports": [],
+      "localExports": [],
+      "reExports": [
+        {
+          "imported": "a",
+          "exported": "a",
+          "source": "./m"
+        },
+        {
+          "imported": "b",
+          "exported": "c",
+          "source": "./m"
+        },
+        {
+          "imported": "T",
+          "exported": "T",
+          "source": "./types"
+        }
+      ],
+      "exportAlls": []
+    },
+    {
+      "id": "export-alls",
+      "file": "export-alls.ts",
+      "source": "export * from \"./m\";\nexport * as ns from \"./n\";\n",
+      "declarations": [],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": [
+        {
+          "source": "./m",
+          "exported": null
+        },
+        {
+          "source": "./n",
+          "exported": "ns"
+        }
+      ]
+    },
+    {
+      "id": "string-export-names",
+      "file": "string-names.ts",
+      "source": "const a = 1;\nexport { a as \"a-b\" };\n",
+      "declarations": [
+        "a"
+      ],
+      "imports": [],
+      "localExports": [
+        {
+          "local": "a",
+          "exported": "a-b"
+        }
+      ],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "string-import-names",
+      "file": "string-imports.ts",
+      "source": "import { \"a-b\" as value } from \"./m\";\n",
+      "declarations": [],
+      "imports": [
+        {
+          "source": "./m",
+          "bindings": [
+            {
+              "imported": "a-b",
+              "local": "value",
+              "kind": "named"
+            }
+          ],
+          "typeOnly": false
+        }
+      ],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "async-and-generators",
+      "file": "functions.ts",
+      "source": "export async function load() { return 1; }\nexport function* walk() { yield 1; }\nexport async function* stream() { yield 1; }\n",
+      "declarations": [
+        "load",
+        "stream",
+        "walk"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "tsx-component",
+      "file": "component.tsx",
+      "source": "export function Card() { return <div className=\"card\" />; }\n",
+      "declarations": [
+        "Card"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "type-only-imports-and-exports",
+      "file": "type-only.ts",
+      "source": "type Local = string;\nimport type DefaultType, { Named } from \"./types\";\nexport type { Local };\nexport type { Remote } from \"./remote\";\n",
+      "declarations": [
+        "Local"
+      ],
+      "imports": [
+        {
+          "source": "./types",
+          "bindings": [
+            {
+              "imported": "default",
+              "local": "DefaultType",
+              "kind": "default"
+            },
+            {
+              "imported": "Named",
+              "local": "Named",
+              "kind": "named"
+            }
+          ],
+          "typeOnly": true
+        }
+      ],
+      "localExports": [
+        {
+          "local": "Local",
+          "exported": "Local"
+        }
+      ],
+      "reExports": [
+        {
+          "imported": "Remote",
+          "exported": "Remote",
+          "source": "./remote"
+        }
+      ],
+      "exportAlls": []
+    },
+    {
+      "id": "unicode-identifiers",
+      "file": "unicode.ts",
+      "source": "const café = 1;\nfunction naïve() { return café; }\nexport { café as \"café-name\" };\n",
+      "declarations": [
+        "café",
+        "naïve"
+      ],
+      "imports": [],
+      "localExports": [
+        {
+          "local": "café",
+          "exported": "café-name"
+        }
+      ],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "generics",
+      "file": "generics.ts",
+      "source": "function identity<T>(value: T): T { return value; }\nclass Box<T> { value!: T; }\ntype Mapper<T> = (value: T) => T;\nexport interface Pair<A, B> { first: A; second: B; }\n",
+      "declarations": [
+        "Box",
+        "Mapper",
+        "Pair",
+        "identity"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "function-overloads",
+      "file": "overloads.ts",
+      "source": "export function parse(value: string): number;\nexport function parse(value: number): number;\nexport function parse(value: string | number): number { return Number(value); }\n",
+      "declarations": [
+        "parse"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "ambient-modules",
+      "file": "ambient.ts",
+      "source": "declare module \"virtual\" { export function load(): void; }\ndeclare global { interface Window { app: string; } }\n",
+      "declarations": [
+        "global",
+        "virtual"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "export-type-star",
+      "file": "export-type-star.ts",
+      "source": "export type * from \"./types\";\nexport type * as types from \"./types\";\n",
+      "declarations": [],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": [
+        {
+          "source": "./types",
+          "exported": "types"
+        },
+        {
+          "source": "./types",
+          "exported": null
+        }
+      ]
+    },
+    {
+      "id": "import-attributes",
+      "file": "attributes.ts",
+      "source": "import data from \"./data.json\" with { type: \"json\" };\n",
+      "declarations": [],
+      "imports": [
+        {
+          "source": "./data.json",
+          "bindings": [
+            {
+              "imported": "default",
+              "local": "data",
+              "kind": "default"
+            }
+          ],
+          "typeOnly": false
+        }
+      ],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "using-declarations",
+      "file": "using.ts",
+      "source": "using resource = open();\nawait using asyncResource = openAsync();\n",
+      "declarations": [
+        "asyncResource",
+        "resource"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "class-members",
+      "file": "class-members.ts",
+      "source": "export class Counter {\n  #value = 0;\n  static count = 0;\n  static { Counter.count += 1; }\n  get value() { return this.#value; }\n}\n",
+      "declarations": [
+        "Counter"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "decorators",
+      "file": "decorators.ts",
+      "source": "@sealed\nclass Sealed {\n  @logged method() {}\n}\n",
+      "declarations": [
+        "Sealed"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "jsx-fragment",
+      "file": "fragment.tsx",
+      "source": "export function List() { return <><span>one</span><span>two</span></>; }\n",
+      "declarations": [
+        "List"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "satisfies-and-assertions",
+      "file": "satisfies.ts",
+      "source": "const config = { port: 1 } satisfies Record<string, number>;\nconst value = config.port as number;\n",
+      "declarations": [
+        "config",
+        "value"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "namespace-merge",
+      "file": "namespace-merge.ts",
+      "source": "function build() { return 1; }\nnamespace build { export const version = 1; }\n",
+      "declarations": [
+        "build"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "string-enum-members",
+      "file": "enum-members.ts",
+      "source": "export enum Status { Ready = \"ready\", \"not-ready\" = \"not-ready\" }\n",
+      "declarations": [
+        "Status"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "default-expression",
+      "file": "default-expression.ts",
+      "source": "const answer = 42;\nexport default answer;\n",
+      "declarations": [
+        "answer",
+        "default"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "anonymous-default-function",
+      "file": "anonymous-function.ts",
+      "source": "export default function () { return 1; }\n",
+      "declarations": [
+        "default"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "anonymous-default-class",
+      "file": "anonymous-class.ts",
+      "source": "export default class { render() { return null; } }\n",
+      "declarations": [
+        "default"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "default-interface",
+      "file": "default-interface.ts",
+      "source": "export default interface Props { value: string; }\n",
+      "declarations": [
+        "Props"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "export-as-namespace",
+      "file": "umd.ts",
+      "source": "export as namespace MyLibrary;\n",
+      "declarations": [],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "empty-export",
+      "file": "empty-export.ts",
+      "source": "export {};\n",
+      "declarations": [],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "default-aliases",
+      "file": "default-aliases.ts",
+      "source": "const value = 1;\nexport { value as default };\nexport { default as other } from \"./m\";\n",
+      "declarations": [
+        "value"
+      ],
+      "imports": [],
+      "localExports": [
+        {
+          "local": "value",
+          "exported": "default"
+        }
+      ],
+      "reExports": [
+        {
+          "imported": "default",
+          "exported": "other",
+          "source": "./m"
+        }
+      ],
+      "exportAlls": []
+    },
+    {
+      "id": "declaration-modifiers",
+      "file": "modifiers.ts",
+      "source": "export declare const version: string;\nexport declare function ping(): void;\nexport abstract class Base { abstract run(): void; }\nexport default abstract class Derived extends Base { run() {} }\nexport const enum Mode { Read = 1, Write = 2 }\n",
+      "declarations": [
+        "Base",
+        "Derived",
+        "Mode",
+        "ping",
+        "version"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "default-namespace-import",
+      "file": "default-namespace.ts",
+      "source": "import value, * as ns from \"./m\";\n",
+      "declarations": [],
+      "imports": [
+        {
+          "source": "./m",
+          "bindings": [
+            {
+              "imported": "default",
+              "local": "value",
+              "kind": "default"
+            },
+            {
+              "imported": "*",
+              "local": "ns",
+              "kind": "namespace"
+            }
+          ],
+          "typeOnly": false
+        }
+      ],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "type-import-equals",
+      "file": "type-equals.ts",
+      "source": "import type Settings = require(\"./settings\");\n",
+      "declarations": [],
+      "imports": [
+        {
+          "source": "./settings",
+          "bindings": [
+            {
+              "imported": "*",
+              "local": "Settings",
+              "kind": "namespace"
+            }
+          ],
+          "typeOnly": true
+        }
+      ],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "decorated-export",
+      "file": "decorated-export.ts",
+      "source": "@sealed\nexport class Sealed {\n  @logged method() {}\n}\n",
+      "declarations": [
+        "Sealed"
+      ],
+      "imports": [],
+      "localExports": [],
+      "reExports": [],
+      "exportAlls": []
+    },
+    {
+      "id": "interface-merge",
+      "file": "interface-merge.ts",
+      "source": "interface Settings { name: string; }\ninterface Settings { value: number; }\nexport { Settings };\n",
+      "declarations": [
+        "Settings"
+      ],
+      "imports": [],
+      "localExports": [
+        {
+          "local": "Settings",
+          "exported": "Settings"
+        }
+      ],
+      "reExports": [],
+      "exportAlls": []
+    }
+  ]
+}
