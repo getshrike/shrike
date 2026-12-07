@@ -13,7 +13,10 @@
 //! catches truncation. The header is not an artifact and never reaches scan
 //! output.
 
-use serde::{Deserialize, Serialize};
+use std::io::Read;
+
+use serde::ser::SerializeSeq;
+use serde::{Deserialize, Serialize, Serializer};
 use shrike_core::{Diagnostic, DiagnosticCategory, Severity, Span};
 use shrike_graph::{
     EdgeRecord, EntryRecord, FileRecord, GraphSnapshot, ModuleRecord, ProofRecord, SymbolRecord,
@@ -44,59 +47,55 @@ struct LeanHeader {
     hash: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CachedFileRecord {
-    path: String,
-    content_hash: String,
-    module_kind: String,
+struct CachedFileRecordRef<'a> {
+    path: &'a str,
+    content_hash: &'a str,
+    module_kind: &'a str,
     parse_status: ParseStatus,
     generated: bool,
-    package: Option<String>,
+    package: Option<&'a str>,
     public_api: bool,
     lines: u32,
-    dead_branches: Vec<DeadBranchRecord>,
+    dead_branches: &'a [DeadBranchRecord],
 }
 
-impl From<&FileRecord> for CachedFileRecord {
-    fn from(file: &FileRecord) -> Self {
+impl<'a> From<&'a FileRecord> for CachedFileRecordRef<'a> {
+    fn from(file: &'a FileRecord) -> Self {
         Self {
-            path: file.path.clone(),
-            content_hash: file.content_hash.clone(),
-            module_kind: file.module_kind.clone(),
+            path: &file.path,
+            content_hash: &file.content_hash,
+            module_kind: &file.module_kind,
             parse_status: file.parse_status,
             generated: file.generated,
-            package: file.package.clone(),
+            package: file.package.as_deref(),
             public_api: file.public_api,
             lines: file.lines,
-            dead_branches: file.dead_branches.clone(),
+            dead_branches: &file.dead_branches,
         }
     }
 }
 
-impl From<CachedFileRecord> for FileRecord {
-    fn from(file: CachedFileRecord) -> Self {
-        Self {
-            path: file.path,
-            content_hash: file.content_hash,
-            module_kind: file.module_kind,
-            parse_status: file.parse_status,
-            generated: file.generated,
-            package: file.package,
-            public_api: file.public_api,
-            lines: file.lines,
-            dead_branches: file.dead_branches,
+struct CachedFilesSlice<'a>(&'a [FileRecord]);
+
+impl Serialize for CachedFilesSlice<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for file in self.0 {
+            seq.serialize_element(&CachedFileRecordRef::from(file))?;
         }
+        seq.end()
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CachedSymbolRecord {
-    key: String,
-    name: String,
-    kind: String,
-    file: String,
+struct CachedSymbolRecordRef<'a> {
+    key: &'a str,
+    name: &'a str,
+    kind: &'a str,
+    file: &'a str,
     span: Span,
     declarator_span: Option<Span>,
     exported: bool,
@@ -107,13 +106,13 @@ struct CachedSymbolRecord {
     lines: u32,
 }
 
-impl From<&SymbolRecord> for CachedSymbolRecord {
-    fn from(symbol: &SymbolRecord) -> Self {
+impl<'a> From<&'a SymbolRecord> for CachedSymbolRecordRef<'a> {
+    fn from(symbol: &'a SymbolRecord) -> Self {
         Self {
-            key: symbol.key.clone(),
-            name: symbol.name.clone(),
-            kind: symbol.kind.clone(),
-            file: symbol.file.clone(),
+            key: &symbol.key,
+            name: &symbol.name,
+            kind: &symbol.kind,
+            file: &symbol.file,
             span: symbol.span,
             declarator_span: symbol.declarator_span,
             exported: symbol.exported,
@@ -126,159 +125,106 @@ impl From<&SymbolRecord> for CachedSymbolRecord {
     }
 }
 
-impl From<CachedSymbolRecord> for SymbolRecord {
-    fn from(symbol: CachedSymbolRecord) -> Self {
-        Self {
-            key: symbol.key,
-            name: symbol.name,
-            kind: symbol.kind,
-            file: symbol.file,
-            span: symbol.span,
-            declarator_span: symbol.declarator_span,
-            exported: symbol.exported,
-            entry: symbol.entry,
-            public_api: symbol.public_api,
-            generated: symbol.generated,
-            type_only: symbol.type_only,
-            lines: symbol.lines,
+struct CachedSymbolsSlice<'a>(&'a [SymbolRecord]);
+
+impl Serialize for CachedSymbolsSlice<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for symbol in self.0 {
+            seq.serialize_element(&CachedSymbolRecordRef::from(symbol))?;
         }
+        seq.end()
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CachedDiagnostic {
-    code: String,
+struct CachedDiagnosticRef<'a> {
+    code: &'a str,
     severity: Severity,
-    message: String,
+    message: &'a str,
     category: DiagnosticCategory,
     actionable: bool,
-    file: Option<String>,
+    file: Option<&'a str>,
     span: Option<Span>,
     removal_span: Option<Span>,
 }
 
-impl From<&Diagnostic> for CachedDiagnostic {
-    fn from(diagnostic: &Diagnostic) -> Self {
+impl<'a> From<&'a Diagnostic> for CachedDiagnosticRef<'a> {
+    fn from(diagnostic: &'a Diagnostic) -> Self {
         Self {
-            code: diagnostic.code.clone(),
+            code: &diagnostic.code,
             severity: diagnostic.severity,
-            message: diagnostic.message.clone(),
+            message: &diagnostic.message,
             category: diagnostic.category,
             actionable: diagnostic.actionable,
-            file: diagnostic.file.clone(),
+            file: diagnostic.file.as_deref(),
             span: diagnostic.span,
             removal_span: diagnostic.removal_span,
         }
     }
 }
 
-impl From<CachedDiagnostic> for Diagnostic {
-    fn from(diagnostic: CachedDiagnostic) -> Self {
-        Self {
-            code: diagnostic.code,
-            severity: diagnostic.severity,
-            message: diagnostic.message,
-            category: diagnostic.category,
-            actionable: diagnostic.actionable,
-            file: diagnostic.file,
-            span: diagnostic.span,
-            removal_span: diagnostic.removal_span,
+struct CachedDiagnosticsSlice<'a>(&'a [Diagnostic]);
+
+impl Serialize for CachedDiagnosticsSlice<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for diagnostic in self.0 {
+            seq.serialize_element(&CachedDiagnosticRef::from(diagnostic))?;
         }
+        seq.end()
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CachedSnapshot {
-    schema_version: String,
-    protocol_version: String,
-    tool_version: String,
-    config_hash: String,
-    resolver_hash: String,
-    files: Vec<CachedFileRecord>,
-    symbols: Vec<CachedSymbolRecord>,
-    modules: Vec<ModuleRecord>,
-    entries: Vec<EntryRecord>,
-    edges: Vec<EdgeRecord>,
-    sccs: Vec<Vec<String>>,
-    live: Vec<String>,
-    candidates: Vec<String>,
-    unused_files: Vec<String>,
-    internal_only: Vec<String>,
-    witnesses: Vec<WitnessRecord>,
-    proofs: Vec<ProofRecord>,
-    unknowns: Vec<UnknownRecord>,
-    diagnostics: Vec<CachedDiagnostic>,
-    graph_hash: String,
+struct CachedSnapshotRef<'a> {
+    schema_version: &'a str,
+    protocol_version: &'a str,
+    tool_version: &'a str,
+    config_hash: &'a str,
+    resolver_hash: &'a str,
+    files: CachedFilesSlice<'a>,
+    symbols: CachedSymbolsSlice<'a>,
+    modules: &'a [ModuleRecord],
+    entries: &'a [EntryRecord],
+    edges: &'a [EdgeRecord],
+    sccs: &'a [Vec<String>],
+    live: &'a [String],
+    candidates: &'a [String],
+    unused_files: &'a [String],
+    internal_only: &'a [String],
+    witnesses: &'a [WitnessRecord],
+    proofs: &'a [ProofRecord],
+    unknowns: &'a [UnknownRecord],
+    diagnostics: CachedDiagnosticsSlice<'a>,
+    graph_hash: &'a str,
 }
 
-impl From<&GraphSnapshot> for CachedSnapshot {
-    fn from(snapshot: &GraphSnapshot) -> Self {
+impl<'a> From<&'a GraphSnapshot> for CachedSnapshotRef<'a> {
+    fn from(snapshot: &'a GraphSnapshot) -> Self {
         Self {
-            schema_version: snapshot.schema_version.clone(),
-            protocol_version: snapshot.protocol_version.clone(),
-            tool_version: snapshot.tool_version.clone(),
-            config_hash: snapshot.config_hash.clone(),
-            resolver_hash: snapshot.resolver_hash.clone(),
-            files: snapshot.files.iter().map(CachedFileRecord::from).collect(),
-            symbols: snapshot
-                .symbols
-                .iter()
-                .map(CachedSymbolRecord::from)
-                .collect(),
-            modules: snapshot.modules.clone(),
-            entries: snapshot.entries.clone(),
-            edges: snapshot.edges.clone(),
-            sccs: snapshot.sccs.clone(),
-            live: snapshot.live.clone(),
-            candidates: snapshot.candidates.clone(),
-            unused_files: snapshot.unused_files.clone(),
-            internal_only: snapshot.internal_only.clone(),
-            witnesses: snapshot.witnesses.clone(),
-            proofs: snapshot.proofs.clone(),
-            unknowns: snapshot.unknowns.clone(),
-            diagnostics: snapshot
-                .diagnostics
-                .iter()
-                .map(CachedDiagnostic::from)
-                .collect(),
-            graph_hash: snapshot.graph_hash.clone(),
-        }
-    }
-}
-
-impl From<CachedSnapshot> for GraphSnapshot {
-    fn from(snapshot: CachedSnapshot) -> Self {
-        Self {
-            schema_version: snapshot.schema_version,
-            protocol_version: snapshot.protocol_version,
-            tool_version: snapshot.tool_version,
-            config_hash: snapshot.config_hash,
-            resolver_hash: snapshot.resolver_hash,
-            files: snapshot.files.into_iter().map(FileRecord::from).collect(),
-            symbols: snapshot
-                .symbols
-                .into_iter()
-                .map(SymbolRecord::from)
-                .collect(),
-            modules: snapshot.modules,
-            entries: snapshot.entries,
-            edges: snapshot.edges,
-            sccs: snapshot.sccs,
-            live: snapshot.live,
-            candidates: snapshot.candidates,
-            unused_files: snapshot.unused_files,
-            internal_only: snapshot.internal_only,
-            witnesses: snapshot.witnesses,
-            proofs: snapshot.proofs,
-            unknowns: snapshot.unknowns,
-            diagnostics: snapshot
-                .diagnostics
-                .into_iter()
-                .map(Diagnostic::from)
-                .collect(),
-            graph_hash: snapshot.graph_hash,
+            schema_version: &snapshot.schema_version,
+            protocol_version: &snapshot.protocol_version,
+            tool_version: &snapshot.tool_version,
+            config_hash: &snapshot.config_hash,
+            resolver_hash: &snapshot.resolver_hash,
+            files: CachedFilesSlice(&snapshot.files),
+            symbols: CachedSymbolsSlice(&snapshot.symbols),
+            modules: &snapshot.modules,
+            entries: &snapshot.entries,
+            edges: &snapshot.edges,
+            sccs: &snapshot.sccs,
+            live: &snapshot.live,
+            candidates: &snapshot.candidates,
+            unused_files: &snapshot.unused_files,
+            internal_only: &snapshot.internal_only,
+            witnesses: &snapshot.witnesses,
+            proofs: &snapshot.proofs,
+            unknowns: &snapshot.unknowns,
+            diagnostics: CachedDiagnosticsSlice(&snapshot.diagnostics),
+            graph_hash: &snapshot.graph_hash,
         }
     }
 }
@@ -288,7 +234,7 @@ impl From<CachedSnapshot> for GraphSnapshot {
 /// # Errors
 /// Returns a protocol error if postcard cannot encode the snapshot.
 pub(crate) fn encode(snapshot: &GraphSnapshot) -> shrike_core::ShrikeResult<Vec<u8>> {
-    let payload = postcard::to_allocvec(&CachedSnapshot::from(snapshot))
+    let payload = postcard::to_allocvec(&CachedSnapshotRef::from(snapshot))
         .map_err(|error| shrike_core::ShrikeError::Protocol(error.to_string()))?;
     let header = CacheHeader {
         format: FORMAT_VERSION,
@@ -324,6 +270,32 @@ pub(crate) fn cache_file_is_intact(bytes: &[u8]) -> bool {
     header.format == FORMAT_VERSION
         && header.schema_version == shrike_core::SNAPSHOT_SCHEMA_VERSION
         && bytes.len() == MAGIC.len() + consumed + header.bytes as usize
+}
+
+/// Fast header + file-length integrity check for warm `hit-lean` scans so the
+/// multi-megabyte binary snapshot does not need to be read into memory unless
+/// the lean sidecar misses.
+pub(crate) fn cache_path_is_intact(path: &std::path::Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    let file_len = meta.len();
+    let mut prefix = [0u8; 512];
+    let Ok(read) = file.read(&mut prefix) else {
+        return false;
+    };
+    if let Some((header, consumed)) = parse_header::<CacheHeader>(&prefix[..read], MAGIC) {
+        return header.format == FORMAT_VERSION
+            && header.schema_version == shrike_core::SNAPSHOT_SCHEMA_VERSION
+            && file_len == (MAGIC.len() + consumed) as u64 + header.bytes;
+    }
+    // Fallback in case a header exceeds 512 bytes.
+    std::fs::read(path)
+        .ok()
+        .is_some_and(|bytes| cache_file_is_intact(&bytes))
 }
 
 /// Decode a cached snapshot, returning `None` for any corrupt or stale file.
@@ -377,6 +349,16 @@ pub(crate) fn lean_sidecar_path(cache_path: &std::path::Path) -> std::path::Path
     cache_path.with_extension("lean.json")
 }
 
+/// The sidecar that stores one already-serialized full `analyze` result.
+///
+/// A warm full-graph request otherwise decodes the binary snapshot and
+/// re-serializes tens of megabytes of JSON. The body is deterministic for a
+/// snapshot key, so it can be served verbatim like the lean scan sidecar.
+#[must_use]
+pub(crate) fn result_sidecar_path(cache_path: &std::path::Path) -> std::path::PathBuf {
+    cache_path.with_extension("result.json")
+}
+
 /// Encode a lean `scan` result body for the sidecar cache.
 ///
 /// # Errors
@@ -399,21 +381,35 @@ pub(crate) fn encode_lean_result(payload: &[u8]) -> shrike_core::ShrikeResult<Ve
 }
 
 /// Decode a lean result sidecar, returning `None` for a corrupt or stale file.
+#[cfg(test)]
 pub(crate) fn decode_lean_result(bytes: &[u8]) -> Option<Vec<u8>> {
+    let prefix_len = verified_lean_prefix_len(bytes)?;
+    Some(bytes[prefix_len..].to_vec())
+}
+
+/// Zero-copy lean sidecar decoder that validates hash & removes header in place.
+pub(crate) fn decode_lean_result_owned(mut bytes: Vec<u8>) -> Option<Vec<u8>> {
+    let prefix_len = verified_lean_prefix_len(&bytes)?;
+    bytes.drain(..prefix_len);
+    Some(bytes)
+}
+
+fn verified_lean_prefix_len(bytes: &[u8]) -> Option<usize> {
     let (header, consumed) = parse_header::<LeanHeader>(bytes, LEAN_MAGIC)?;
     if header.format != FORMAT_VERSION
         || header.schema_version != shrike_core::SNAPSHOT_SCHEMA_VERSION
     {
         return None;
     }
-    let payload = bytes.get(LEAN_MAGIC.len() + consumed..)?;
+    let prefix_len = LEAN_MAGIC.len() + consumed;
+    let payload = bytes.get(prefix_len..)?;
     if payload.len() as u64 != header.bytes {
         return None;
     }
     if shrike_core::hash_bytes(payload) != header.hash {
         return None;
     }
-    Some(payload.to_vec())
+    Some(prefix_len)
 }
 
 #[cfg(test)]
