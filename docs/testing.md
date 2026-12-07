@@ -147,10 +147,12 @@ node benchmarks/daemon.mjs --files 10000 --runs 30
 ```
 
 It exits non-zero unless the warm delta median beats the 100x target, the
-planted symbol is present, and repeated calls return identical JSON. A measured
-run on 2026-12-06 recorded a 0.47 ms median against a 362.5 ms baseline
-(770x). That number is the protocol round trip; a warm CLI `delta` also pays
-for the base and head snapshot payloads and host-side suppression scanning.
+planted symbol is present, and repeated calls return identical JSON. Measured
+runs on 2026-12-06 recorded 0.47-0.60 ms medians against a 362.5 ms baseline
+(600-770x). That number is the protocol round trip. A warm CLI `delta` over
+10,000 files measured about 0.76 s after the lean analyze projection and
+suppression scoping replaced the two full snapshot bodies; it still pays Node
+startup, Git metadata, two analyses, and source reads.
 
 `pnpm bench:verify` checks generator determinism, label invariants, scoring on
 hand-computed examples, and result shape. It runs in `node scripts/check.mjs`.

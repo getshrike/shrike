@@ -21,12 +21,15 @@ interface AnalyzedSnapshot {
   snapshot: Snapshot;
   /** Cache handle the engine can reload instead of receiving inline JSON. */
   handle: SnapshotHandle | null;
+  /** True when the snapshot omits the graph and must not be sent inline. */
+  lean: boolean;
 }
 
 async function analyzeCommit(
   root: string,
   config: ShrikeConfig,
   commit: string,
+  lean: boolean,
 ): Promise<AnalyzedSnapshot> {
   const cacheDir = cacheDirectory(root, config);
   const result = await requestEngine<AnalyzeResult>("analyze", {
@@ -34,31 +37,36 @@ async function analyzeCommit(
     config: engineConfig(config),
     cacheDir,
     gitCommit: commit,
+    includeGraph: !lean,
   });
   return {
     snapshot: result.snapshot,
     handle: result.snapshotKey ? { cacheDir, key: result.snapshotKey } : null,
+    lean,
   };
 }
 
 async function analyzeWithHandle(
   root: string,
   config: ShrikeConfig,
+  lean: boolean,
 ): Promise<AnalyzedSnapshot> {
   const cacheDir = cacheDirectory(root, config);
   const result = await requestEngine<AnalyzeResult>("analyze", {
     root,
     config: engineConfig(config),
     cacheDir,
+    includeGraph: !lean,
   });
   return {
     snapshot: result.snapshot,
     handle: result.snapshotKey ? { cacheDir, key: result.snapshotKey } : null,
+    lean,
   };
 }
 
 export async function analyze(root: string, config: ShrikeConfig): Promise<Snapshot> {
-  return (await analyzeWithHandle(root, config)).snapshot;
+  return (await analyzeWithHandle(root, config, false)).snapshot;
 }
 
 /**
@@ -81,6 +89,7 @@ async function computeDelta(
     headCommit: string;
     dirty: boolean;
   },
+  lean: boolean,
 ): Promise<DeltaReport> {
   if (base.handle !== null || head.handle !== null) {
     const payload = {
@@ -95,7 +104,12 @@ async function computeDelta(
     try {
       return await requestEngine<DeltaReport>("delta", payload);
     } catch (error) {
-      if (!(error instanceof EngineUnavailableError && error.engineCode === "snapshot_error")) {
+      // A lean snapshot has no edges, so retransmitting it inline would
+      // produce a meaningless delta. Only a full snapshot may fall back.
+      if (
+        lean ||
+        !(error instanceof EngineUnavailableError && error.engineCode === "snapshot_error")
+      ) {
         throw error;
       }
     }
@@ -125,6 +139,12 @@ export interface AnalysisPair {
 
 export interface AnalyzePairOptions {
   allowDirty?: boolean;
+  /**
+   * Ask the engine for the candidate-only projection. `delta` only needs
+   * candidate symbols and their files, so it can avoid transferring the full
+   * graph for both snapshots.
+   */
+  lean?: boolean;
   /** Flags owned by the calling command that the shared validation must accept. */
   extraFlags?: string[];
 }
@@ -146,6 +166,14 @@ export async function analyzePair(
     ...(options.extraFlags ?? []),
   ]);
   const config = await loadConfig(root);
+  // Build evidence augments a full snapshot, so a request that can load it
+  // must keep the graph even when the command only prints a delta.
+  const buildRequested = stringFlag(args, "build") !== undefined
+    || booleanFlag(args, "run-build")
+    || booleanFlag(args, "require-build-evidence")
+    || config.build.evidence
+    || config.build.requireEvidence;
+  const lean = options.lean === true && !buildRequested;
   const baseRef = resolveDefaultBase(root, stringFlag(args, "base"));
   const baseCommit = mergeBase(root, baseRef);
   const head = headCommit(root);
@@ -156,8 +184,10 @@ export async function analyzePair(
   let worktree: Worktree | null = null;
   try {
     let base: AnalyzedSnapshot;
+    let baseRoot = root;
+    let baseFromCommit = true;
     try {
-      base = await analyzeCommit(root, config, baseCommit);
+      base = await analyzeCommit(root, config, baseCommit, lean);
     } catch (error) {
       if (!missingGitObjects(error)) throw error;
       // A shallow or promisor clone may lack tree or blob objects. Only then
@@ -166,9 +196,20 @@ export async function analyzePair(
         "shrike: base commit objects are unavailable; analyzing a temporary worktree instead",
       );
       worktree = createWorktree(root, baseCommit, "base");
-      base = await analyzeWithHandle(worktree.directory, config);
+      baseRoot = worktree.directory;
+      baseFromCommit = false;
+      base = await analyzeWithHandle(baseRoot, config, lean);
     }
-    const headInfo = await analyzeWithHandle(root, config);
+    let headInfo = await analyzeWithHandle(root, config, lean);
+    // Lean snapshots cannot be sent inline because they omit edges. If either
+    // cache handle was unavailable, redo both sides with the full graph so
+    // delta can still run from handles or from the inline fallback.
+    if (lean && (base.handle === null || headInfo.handle === null)) {
+      base = baseFromCommit
+        ? await analyzeCommit(root, config, baseCommit, false)
+        : await analyzeWithHandle(baseRoot, config, false);
+      headInfo = await analyzeWithHandle(root, config, false);
+    }
     const headSnapshot = headInfo.snapshot;
     const build = await attachBuildEvidence(root, headSnapshot, args, config);
     if (build?.join.status === "full" || build?.join.status === "partial") {
@@ -179,7 +220,7 @@ export async function analyzePair(
     }
     const delta = await computeDelta(base, headInfo, {
       baseRef, baseCommit, headCommit: head, dirty,
-    });
+    }, base.lean || headInfo.lean);
     return {
       base: base.snapshot,
       head: headSnapshot,

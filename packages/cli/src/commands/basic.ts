@@ -61,19 +61,22 @@ export async function deltaCommand(root: string, args: ParsedArgs): Promise<numb
   // analyzePair rejects unknown flags; consume this one first so the shared
   // analyzer does not need to know about delta-only policy.
   args.values.delete("fail-on");
-  const pair = await analyzePair(root, args);
+  // Only newly dead symbols and files can produce an added-suppression
+  // warning. Reading every head file would make a warm delta scale with the
+  // repository size for a handful of findings.
+  const pair = await analyzePair(root, args, { lean: true });
   try {
     const { addedSuppressionWarnings, parseSuppressions, parseSuppressionsFromText, symbolLineMap } =
       await import("../suppressions.ts");
-    const baseFiles = pair.base.files.map((file) => file.path);
+    const relevantFiles = [...new Set([
+      ...pair.delta.newlyDead.map((item) => item.file),
+      ...pair.delta.newlyDeadFiles,
+    ])].sort();
     const baseSuppressions = parseSuppressionsFromText(
-      baseFiles,
-      await baseSourceTexts(pair, baseFiles),
+      relevantFiles,
+      relevantFiles.length > 0 ? await baseSourceTexts(pair, relevantFiles) : new Map(),
     );
-    const headSuppressions = parseSuppressions(
-      root,
-      pair.head.files.map((file) => file.path),
-    );
+    const headSuppressions = parseSuppressions(root, relevantFiles);
     const warnings = addedSuppressionWarnings(
       baseSuppressions,
       headSuppressions,

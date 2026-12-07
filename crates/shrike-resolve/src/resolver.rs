@@ -410,6 +410,36 @@ impl Resolver {
         self.root.join(relative).is_file()
     }
 
+    /// Files directly inside a repository-relative directory, sorted. Commit
+    /// views read the tree; working trees list the directory. This reaches
+    /// metadata that discovery does not parse as a module, such as the GitHub
+    /// Actions workflows that name script entries.
+    #[must_use]
+    pub fn directory_files(&self, directory: &str) -> Vec<String> {
+        let directory = directory.trim_end_matches('/');
+        if let Some(tree) = &self.tree {
+            let prefix = format!("{directory}/");
+            return tree
+                .paths()
+                .filter(|path| {
+                    path.strip_prefix(&prefix)
+                        .is_some_and(|rest| !rest.contains('/'))
+                })
+                .map(ToString::to_string)
+                .collect();
+        }
+        let Ok(entries) = std::fs::read_dir(self.root.join(directory)) else {
+            return Vec::new();
+        };
+        let mut files: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .map(|entry| format!("{directory}/{}", entry.file_name().to_string_lossy()))
+            .collect();
+        files.sort();
+        files
+    }
+
     /// The analyzed commit tree, when this resolver is not reading the
     /// working directory.
     #[must_use]

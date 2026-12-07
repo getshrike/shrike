@@ -31,4 +31,7 @@ pub(crate) struct EntryContext {
     pub(crate) expo_roots: BTreeMap<String, String>,
     pub(crate) router_packages: BTreeMap<String, String>,
     pub(crate) github_action_modules: BTreeSet<String>,
+    /// Modules a package script, workflow `run:` step, or child-process call
+    /// executes. They are entries even without an import edge.
+    pub(crate) script_modules: BTreeSet<String>,
 }

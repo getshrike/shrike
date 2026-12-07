@@ -349,6 +349,13 @@ pub(crate) fn lean_sidecar_path(cache_path: &std::path::Path) -> std::path::Path
     cache_path.with_extension("lean.json")
 }
 
+/// The sidecar that stores one already-serialized lean `analyze` result. It is
+/// separate from the scan sidecar because the two response bodies differ.
+#[must_use]
+pub(crate) fn analyze_lean_sidecar_path(cache_path: &std::path::Path) -> std::path::PathBuf {
+    cache_path.with_extension("analyze-lean.json")
+}
+
 /// The sidecar that stores one already-serialized full `analyze` result.
 ///
 /// A warm full-graph request otherwise decodes the binary snapshot and
