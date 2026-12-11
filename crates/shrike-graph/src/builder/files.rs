@@ -615,6 +615,27 @@ impl<'a> Builder<'a> {
                 lines: summary.line_count,
                 dead_branches: summary.dead_branches.clone(),
             });
+            // A path segment padded with whitespace breaks naive shell
+            // tooling and is never intentional; report it as hygiene
+            // advice, independent of whether the file parses.
+            if summary
+                .path
+                .split('/')
+                .any(|segment| segment != segment.trim())
+            {
+                diagnostics.push(
+                    Diagnostic::info(
+                        shrike_core::DiagnosticCategory::Other,
+                        false,
+                        "whitespace_filename",
+                        format!(
+                            "file path `{}` has leading or trailing whitespace in a path segment",
+                            summary.path
+                        ),
+                    )
+                    .in_file(&summary.path),
+                );
+            }
             if summary.parse_status != ParseStatus::Ok {
                 diagnostics.extend(summary.diagnostics.clone());
                 if !is_component_file(&summary.path) {
@@ -2117,6 +2138,34 @@ mod tests {
 
     fn package() -> &'static str {
         r#"{"name":"probe","private":true,"main":"src/index.ts"}"#
+    }
+
+    #[test]
+    fn reports_whitespace_padded_path_segments() {
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            ("src/index.ts", "export const entry = 1;\n"),
+            (" announce-life.mjs", "export const stray = 1;\n"),
+            ("trailing.mjs ", "export const stray2 = 1;\n"),
+        ]);
+        let findings: Vec<_> = snapshot
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "whitespace_filename")
+            .collect();
+        let files: Vec<&str> = findings
+            .iter()
+            .filter_map(|diagnostic| diagnostic.file.as_deref())
+            .collect();
+        assert_eq!(
+            files,
+            [" announce-life.mjs", "trailing.mjs "],
+            "{findings:?}"
+        );
+        assert!(
+            findings.iter().all(|diagnostic| !diagnostic.actionable),
+            "whitespace filenames are advisory: {findings:?}"
+        );
     }
 
     #[test]

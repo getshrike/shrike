@@ -68,6 +68,7 @@ Categories used by the CLI:
 | `types` | `unused_enum_member`, `unused_class_member`, `unused_namespace_member`, `duplicate_export` |
 | `build-evidence` | evidence completeness and status problems |
 | `parse` / `unresolved-import` / `asset-import` | parse failures and unresolved or non-code imports |
+| `other` | hygiene advisories such as `whitespace_filename` (a path segment padded with whitespace) |
 
 `absent_component_props` fires once per (component, prop), only when every
 known render site omits the prop and the component defines no default for it
