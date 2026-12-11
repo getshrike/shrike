@@ -174,6 +174,7 @@ most to least precise:
 | static prefix / template | directory | `probable` edges to all matches |
 | `import.meta.glob`, `require.context` | glob / directory | all matched modules' exports live; excludes honored |
 | literal namespace member reads, destructuring, `.then` callbacks | export names | narrow to the actually accessed names |
+| template-prefix destructure / namespace member reads | export names in each matched module | narrow per matched module, like the literal form; widening shapes (rest, bare returned member, side-effect only) stay widened |
 | static worker / worklet URL | module | live module edge |
 | root-relative worker URL naming a served file (`register("/sw.js")`) | served file | `worker` edge to the analyzed `public/` file; other runtime URLs create no edge and widen nothing |
 | `eval` / `new Function` | file | every symbol in the file is live |

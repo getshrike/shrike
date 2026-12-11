@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 328,
+  "count": 329,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6665,6 +6665,29 @@
         "src/barrel.ts#Ghost",
         "src/types.ts#Ghost",
         "src/shared.tsx#DeadCard"
+      ]
+    },
+    {
+      "id": "dynamic-template-destructure",
+      "category": "dynamic-import",
+      "files": [
+        "app",
+        "package.json",
+        "src",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "src/loader.ts#load",
+          "reason": "the page imports the loader"
+        },
+        {
+          "symbol": "src/mod-a.ts#used",
+          "reason": "the destructured template-prefix dynamic import reads only the used export"
+        }
+      ],
+      "mustReport": [
+        "src/mod-a.ts#dead"
       ]
     }
   ]

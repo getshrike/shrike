@@ -1102,6 +1102,67 @@ fn destructured_dynamic_imports_keep_only_named_exports_live() {
     );
 }
 
+/// Bounded enumeration of template-prefix dynamic shapes: every precise
+/// shape keeps only the named export live in each prefix-matched module,
+/// and every widening shape keeps every export live.
+#[test]
+fn every_template_prefix_dynamic_shape_links_its_named_exports() {
+    // (loader body, whether the unnamed export stays a candidate)
+    const SHAPES: &[(&str, bool)] = &[
+        (
+            "const { used } = await import(`./mod-${name}`);\n  return used;",
+            true,
+        ),
+        (
+            "const mod = await import(`./mod-${name}`);\n  return mod.used;",
+            true,
+        ),
+        // A bare returned member access widens, exactly as the literal
+        // form does; only declaration-site shapes narrow.
+        ("return (await import(`./mod-${name}`)).used;", false),
+        // No static member is read: the namespace may be used anywhere.
+        ("await import(`./mod-${name}`);", false),
+        // A rest binding escapes with every remaining export.
+        (
+            "const { used, ...rest } = await import(`./mod-${name}`);\n  return used + Object.keys(rest).length;",
+            false,
+        ),
+    ];
+    for (index, (body, dead_is_candidate)) in SHAPES.iter().enumerate() {
+        let loader = format!("export async function load(name: string) {{\n  {body}\n}}\n");
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { load } from '../src/loader';\nexport default function Page() { return load('a'); }\n",
+            ),
+            ("src/loader.ts", loader.as_str()),
+            (
+                "src/mod-a.ts",
+                "export const used = 1;\nexport const dead = 2;\n",
+            ),
+            (
+                "src/mod-b.ts",
+                "export const used = 1;\nexport const dead = 2;\n",
+            ),
+        ]);
+        for module in ["src/mod-a.ts", "src/mod-b.ts"] {
+            let used = format!("{module}#used");
+            let dead = format!("{module}#dead");
+            assert!(
+                !snapshot.candidates.contains(&used),
+                "shape {index}: the named export stays live in every matched module: {:?}",
+                snapshot.candidates
+            );
+            assert_eq!(
+                snapshot.candidates.contains(&dead),
+                *dead_is_candidate,
+                "shape {index}: unnamed export candidate expectation in {module}: {:?}",
+                snapshot.candidates
+            );
+        }
+    }
+}
+
 #[test]
 fn promise_all_destructuring_keeps_only_named_exports_live() {
     let snapshot = snapshot(&[

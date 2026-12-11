@@ -309,6 +309,17 @@ impl<'a> Builder<'a> {
                                 &summary.path,
                                 dynamic.span,
                             ));
+                            // A destructured template import names its
+                            // exports precisely, like the literal form;
+                            // link them in every matched module (the Glob
+                            // branch does the same). An unknown shape
+                            // widens to every export inside the helper.
+                            self.link_dynamic_exports(
+                                &summary.path,
+                                &file.path,
+                                dynamic,
+                                &mut edges,
+                            );
                         }
                     }
                     if matched == 0 {
@@ -1369,6 +1380,42 @@ mod tests {
         assert!(
             is_candidate(&snapshot, "src/types.ts#Ghost"),
             "an unreferenced type target stays a candidate: {:?}",
+            snapshot.candidates
+        );
+    }
+
+    /// A destructured template-prefix dynamic import names its exports
+    /// precisely, like the literal form: the named export stays live in
+    /// every prefix-matched module, and an un-named sibling stays a
+    /// candidate (two-sided).
+    #[test]
+    fn template_prefix_destructured_import_keeps_the_named_export_live() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { load } from '../src/loader';\n\
+                 export default function Page() { return load('a'); }\n",
+            ),
+            (
+                "src/loader.ts",
+                "export async function load(name: string) {\n\
+                 \x20 const { used } = await import(`./mod-${name}`);\n\
+                 \x20 return used;\n\
+                 }\n",
+            ),
+            (
+                "src/mod-a.ts",
+                "export const used = 1;\nexport const dead = 2;\n",
+            ),
+        ]);
+        assert!(
+            is_live(&snapshot, "src/mod-a.ts#used"),
+            "the destructured export is witnessed: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/mod-a.ts#dead"),
+            "an un-named export of a matched module stays a candidate: {:?}",
             snapshot.candidates
         );
     }
