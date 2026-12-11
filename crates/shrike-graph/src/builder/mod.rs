@@ -398,17 +398,17 @@ impl<'a> Builder<'a> {
             })
             .collect();
         let candidates: Vec<String> = timed!(timing, "candidates", {
-                    self.symbols
-                        .iter()
-                        .filter(|symbol| !live.contains(&symbol.key))
-                        .filter(|symbol| symbol.kind != "module")
-        <                .filter(|symbol| !symbol.entry && !symbol.public_api)
-                        .filter(|symbol| !decorated_classes.contains(&symbol.key))
-                        .filter(|symbol| self.config.include_generated || !symbol.generated)
-                        .filter(|symbol| self.file_parse_ok.contains(&symbol.file))
-                        .map(|symbol| symbol.key.clone())
-                        .collect()
-                });
+            self.symbols
+                .iter()
+                .filter(|symbol| !live.contains(&symbol.key))
+                .filter(|symbol| symbol.kind != "module")
+                .filter(|symbol| !symbol.entry && !symbol.public_api)
+                .filter(|symbol| !decorated_classes.contains(&symbol.key))
+                .filter(|symbol| self.config.include_generated || !symbol.generated)
+                .filter(|symbol| self.file_parse_ok.contains(&symbol.file))
+                .map(|symbol| symbol.key.clone())
+                .collect()
+        });
         let candidate_set: FastSet<&str> = candidates.iter().map(String::as_str).collect();
         proofs.retain(|proof| candidate_set.contains(proof.symbol.as_str()));
         drop(candidate_set);
