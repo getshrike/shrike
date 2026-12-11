@@ -385,7 +385,7 @@ fixtures and in [architecture.md](architecture.md#where-to-make-a-change).
 | --- | --- |
 | Next.js App Router | `page`, `layout`, `route`, `loading`, `error`, `template`, metadata and icon files, middleware/proxy, instrumentation, route segment config, server actions, RSC boundaries |
 | Next.js Pages Router | `pages/**` routes, `_app`/`_document`, `getStaticProps`/`getServerSideProps`/`getInitialProps`, route-tree conflicts |
-| React / bundlers | `createRoot`/legacy roots, Vite `index.html` scripts, webpack entries, `import.meta.glob`, `require.context` |
+| React / bundlers | `createRoot`/legacy roots, Vite `index.html` scripts, webpack entries, `import.meta.glob`, `require.context`, runtime worker/service-worker URLs naming an analyzed `public/` file |
 | Routers | React Router, Remix, TanStack Router, Expo Router, Nuxt, SvelteKit |
 | Tooling | Storybook, Ladle, React Cosmos, Cypress, Docusaurus, Gatsby, Metro platform variants |
 | Packages | `package.json` `exports`/`main`/`bin`, workspace packages, public API surfaces |

@@ -237,8 +237,23 @@ impl<'a> Builder<'a> {
                 DynamicSpecifier::Literal(specifier) => {
                     specifiers.push(specifier.clone());
                     if dynamic.kind == DynamicKind::Worker && is_runtime_worker_url(specifier) {
-                        // A runtime URL is not a package or a module edge;
-                        // keep it out of dependency evidence as well.
+                        // A runtime URL is not a package import. A
+                        // root-relative URL can still name an analyzed
+                        // served file (`register("/sw.js")` loads
+                        // `public/sw.js`); an exact served-file match is a
+                        // worker edge, and every other URL keeps the
+                        // historical no-edge behavior without widening.
+                        if let Some(target) = self.served_asset_target(&summary.path, specifier) {
+                            edges.push(edge(
+                                &module_symbol_key(&summary.path),
+                                &module_symbol_key(&target),
+                                dynamic_edge_kind(dynamic),
+                                "certain",
+                                &summary.path,
+                                dynamic.span,
+                            ));
+                            self.link_dynamic_exports(&summary.path, &target, dynamic, &mut edges);
+                        }
                         continue;
                     }
                     let resolution = self.resolver.resolve_shared(&summary.path, specifier);
@@ -591,6 +606,52 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Map a root-relative runtime URL to the analyzed file that serves it.
+    ///
+    /// Served roots are `public/` directories: the importer's own package
+    /// root is an ancestor of the importing file, so each ancestor's
+    /// `public/<path>` is tried from the file's directory up to the
+    /// repository root, then the path itself at the root. Only an exact
+    /// analyzed-file hit resolves; schemes, protocol-relative URLs, parent
+    /// traversals, and glob or template characters never match.
+    fn served_asset_target(&self, importer: &str, url: &str) -> Option<String> {
+        if is_scheme_specifier(url) || url.starts_with("//") {
+            return None;
+        }
+        let relative = url.strip_prefix('/')?;
+        let relative = relative.split(['?', '#']).next().unwrap_or(relative);
+        if relative.is_empty()
+            || relative
+                .chars()
+                .any(|ch| matches!(ch, '*' | '[' | ']' | '{' | '}' | '$' | '\\'))
+            || relative.split('/').any(|segment| segment == "..")
+        {
+            return None;
+        }
+        let mut directory = parent_dir(importer);
+        loop {
+            let candidate = if directory.is_empty() {
+                let public = format!("public/{relative}");
+                if self.files.iter().any(|file| file.path == public) {
+                    return Some(public);
+                }
+                if self.files.iter().any(|file| file.path == relative) {
+                    return Some(relative.to_string());
+                }
+                return None;
+            } else {
+                format!("{directory}/public/{relative}")
+            };
+            if self.files.iter().any(|file| file.path == candidate) {
+                return Some(candidate);
+            }
+            match directory.rsplit_once('/') {
+                Some((parent, _)) => directory = parent.to_string(),
+                None => directory = String::new(),
+            }
+        }
+    }
+
     pub(super) fn resolve_export(&self, file: &str, name: &str) -> Option<String> {
         if let Some(map) = self.exports.get(file)
             && let Some(key) = map.get(name)
@@ -779,6 +840,59 @@ mod tests {
         assert!(is_non_source_specifier("../.next/static/chunk.js"));
         assert!(is_non_source_specifier("./asset.svg#fragment"));
         assert!(!is_non_source_specifier("./module.ts"));
+    }
+
+    /// A service worker registered by URL string (`register("/sw.js")`)
+    /// loads `public/sw.js` at runtime: it has no import edge, but the
+    /// literal URL is an exact reference to the served file. A sibling
+    /// public file nobody names stays unused (two-sided).
+    #[test]
+    fn service_worker_registered_by_url_keeps_the_public_file_live() {
+        let snapshot = snapshot(&[
+            (
+                "package.json",
+                r#"{"name":"sw-app","private":true,"dependencies":{"next":"^16.0.0"}}"#,
+            ),
+            (
+                "app/page.tsx",
+                "export default function Page() {\n\
+                 \x20 if (\"serviceWorker\" in navigator) {\n\
+                 \x20   void navigator.serviceWorker.register(\"/sw.js\");\n\
+                 \x20 }\n\
+                 \x20 return null;\n\
+                 }\n",
+            ),
+            (
+                "public/sw.js",
+                "self.addEventListener(\"fetch\", () => {});\n",
+            ),
+            (
+                "public/orphan.js",
+                "self.addEventListener(\"fetch\", () => {});\n",
+            ),
+        ]);
+        assert!(
+            !snapshot.unused_files.contains(&"public/sw.js".to_string()),
+            "a worker registered by URL is live: {:?}",
+            snapshot.unused_files
+        );
+        assert!(
+            snapshot
+                .unused_files
+                .contains(&"public/orphan.js".to_string()),
+            "an unreferenced public file stays unused: {:?}",
+            snapshot.unused_files
+        );
+        assert!(
+            snapshot
+                .edges
+                .iter()
+                .any(|edge| edge.source == "app/page.tsx#__module__"
+                    && edge.target == "public/sw.js#__module__"
+                    && edge.kind == "worker"),
+            "the registration is a worker edge: {:?}",
+            snapshot.edges
+        );
     }
 
     #[test]

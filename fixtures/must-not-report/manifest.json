@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 326,
+  "count": 327,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6614,6 +6614,28 @@
       "usedFiles": [
         "helper.ts",
         "index.ts"
+      ]
+    },
+    {
+      "id": "service-worker-register",
+      "category": "worker",
+      "files": [
+        "app",
+        "package.json",
+        "public",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "public/sw.js#__module__",
+          "reason": "serviceWorker.register(\"/sw.js\") loads public/sw.js by URL"
+        }
+      ],
+      "unusedFiles": [
+        "public/orphan.js"
+      ],
+      "usedFiles": [
+        "public/sw.js"
       ]
     }
   ]
