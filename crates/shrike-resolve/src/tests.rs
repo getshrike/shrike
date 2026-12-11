@@ -609,6 +609,41 @@ fn resolves_type_script_extension_aliases() {
     }
 }
 
+/// The lexical fallback (root-relative specifiers, tsconfig-alias and
+/// workspace fallbacks) must apply the same extension-alias table as the
+/// oxc path, for every row: `.js`, `.jsx`, `.mjs`, and `.cjs`.
+#[test]
+fn lexical_fallback_resolves_every_extension_alias() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    for (name, body) in [
+        ("src/a.mts", "export const a = 1;\n"),
+        ("src/b.cts", "export const b = 2;\n"),
+        ("src/c.tsx", "export const c = 3;\n"),
+        ("src/d.ts", "export const d = 4;\n"),
+        ("src/page.ts", "export const page = 5;\n"),
+    ] {
+        fs::write(temp.path().join(name), body).unwrap();
+    }
+    let files = vec![
+        "src/a.mts".to_string(),
+        "src/b.cts".to_string(),
+        "src/c.tsx".to_string(),
+        "src/d.ts".to_string(),
+        "src/page.ts".to_string(),
+    ];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    for (specifier, target) in [
+        ("/src/a.mjs", "src/a.mts"),
+        ("/src/b.cjs", "src/b.cts"),
+        ("/src/c.jsx", "src/c.tsx"),
+        ("/src/d.js", "src/d.ts"),
+    ] {
+        let resolved = resolver.resolve("src/page.ts", specifier);
+        assert_eq!(resolved.target.as_deref(), Some(target), "{resolved:?}");
+    }
+}
+
 #[test]
 fn resolver_hash_tracks_tsconfig_contents() {
     let temp = tempfile::tempdir().unwrap();

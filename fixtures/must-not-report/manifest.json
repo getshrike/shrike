@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 329,
+  "count": 330,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6688,6 +6688,30 @@
       ],
       "mustReport": [
         "src/mod-a.ts#dead"
+      ]
+    },
+    {
+      "id": "root-relative-extension-alias",
+      "category": "entries",
+      "files": [
+        "app",
+        "package.json",
+        "src",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "src/c.tsx#c",
+          "reason": "a root-relative .jsx specifier resolves to the .tsx source through the lexical fallback"
+        },
+        {
+          "symbol": "src/b.cts#b",
+          "reason": "a root-relative .cjs specifier resolves to the .cts source through the lexical fallback"
+        }
+      ],
+      "mustReport": [
+        "src/c.tsx#deadC",
+        "src/b.cts#deadB"
       ]
     }
   ]
