@@ -171,6 +171,7 @@ most to least precise:
 | `import.meta.glob`, `require.context` | glob / directory | all matched modules' exports live; excludes honored |
 | literal namespace member reads, destructuring, `.then` callbacks | export names | narrow to the actually accessed names |
 | static worker / worklet URL | module | live module edge |
+| root-relative worker URL naming a served file (`register("/sw.js")`) | served file | `worker` edge to the analyzed `public/` file; other runtime URLs create no edge and widen nothing |
 | `eval` / `new Function` | file | every symbol in the file is live |
 | computed access or non-literal dynamic import | package → repo | widen; repo scope blocks deletion |
 
