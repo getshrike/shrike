@@ -183,7 +183,7 @@ impl<'a> Builder<'a> {
                     symbol: symbol.key.clone(),
                     reason: if symbol.public_api {
                         "blocked by public API".to_string()
-                    } else if symbol.generated {
+                    } else if symbol.generated && !self.config.include_generated {
                         "blocked by generated file".to_string()
                     } else if symbol.entry {
                         "entry".to_string()

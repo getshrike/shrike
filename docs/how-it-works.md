@@ -74,7 +74,8 @@ members. A variable symbol records both its statement span and its exact
 declarator span, so `export const a = 1, b = 2` can distinguish removing `a`
 from removing the whole statement. A parse failure is a diagnostic; **unparsed
 files never yield candidates**. Generated files and public API surfaces are
-recorded and excluded by policy.
+recorded and excluded by policy (generated symbols become candidates only
+under the `includeGenerated` opt-in).
 
 A module that binds the same exported name twice through aliases, re-exports,
 or a declaration shadowed by an alias gets a `duplicate_export` diagnostic.

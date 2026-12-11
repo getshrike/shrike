@@ -906,6 +906,63 @@ mod tests {
         );
     }
 
+    /// `includeGenerated` is the documented opt-in to treat generated
+    /// symbols as deletion candidates. Off (the default) a generated
+    /// export is never a candidate; on, an unused generated export is a
+    /// candidate and a used one stays live.
+    #[test]
+    fn include_generated_treats_generated_symbols_as_candidates() {
+        let directory = tempdir().expect("tempdir");
+        for (path, content) in [
+            ("package.json", r#"{"name":"gen-app","private":true}"#),
+            (
+                "src/gen.ts",
+                "// @generated do not edit\nexport const deadGen = 1;\nexport const usedGen = 2;\n",
+            ),
+            (
+                "src/index.ts",
+                "import { usedGen } from \"./gen\";\nexport const entry = usedGen;\n",
+            ),
+        ] {
+            let full = directory.path().join(path);
+            if let Some(parent) = full.parent() {
+                fs::create_dir_all(parent).expect("create parents");
+            }
+            fs::write(full, content).expect("write fixture");
+        }
+        let paths: Vec<String> = ["package.json", "src/gen.ts", "src/index.ts"]
+            .iter()
+            .map(|path| path.to_string())
+            .collect();
+
+        let default_snapshot = analyze_paths(directory.path(), &EngineConfig::default(), &paths);
+        assert!(
+            !default_snapshot
+                .candidates
+                .contains(&"src/gen.ts#deadGen".to_string()),
+            "generated symbols are excluded by default: {:?}",
+            default_snapshot.candidates
+        );
+
+        let included = EngineConfig {
+            include_generated: true,
+            ..EngineConfig::default()
+        };
+        let included_snapshot = analyze_paths(directory.path(), &included, &paths);
+        assert!(
+            included_snapshot.is_live("src/gen.ts#usedGen"),
+            "a used generated export stays live: {:?}",
+            included_snapshot.candidates
+        );
+        assert!(
+            included_snapshot
+                .candidates
+                .contains(&"src/gen.ts#deadGen".to_string()),
+            "includeGenerated makes the unused generated export a candidate: {:?}",
+            included_snapshot.candidates
+        );
+    }
+
     #[test]
     fn producers_declare_diagnostic_categories() {
         let snapshot = snapshot(&[(
