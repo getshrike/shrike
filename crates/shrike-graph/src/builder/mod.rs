@@ -372,12 +372,38 @@ impl<'a> Builder<'a> {
         //
         // `export *` does not create per-name alias symbols, so this only
         // covers named re-exports whose specifier span the patch can remove.
+        // A decorated class is instantiated or invoked by framework
+        // machinery (DI containers, NestJS/Angular conventions) that no
+        // static reference reaches, so the class itself abstains from
+        // candidates like a public-API symbol. Its members already
+        // abstain from member diagnostics through the opaque flag.
+        let decorated_classes: FastSet<String> = self
+            .summaries
+            .iter()
+            .flat_map(|summary| {
+                summary
+                    .classes
+                    .iter()
+                    .filter(|class| class.decorated)
+                    .map(|class| {
+                        shrike_core::symbol_key(
+                            &summary.path,
+                            if class.default {
+                                "default"
+                            } else {
+                                class.name.as_str()
+                            },
+                        )
+                    })
+            })
+            .collect();
         let candidates: Vec<String> = timed!(timing, "candidates", {
             self.symbols
                 .iter()
                 .filter(|symbol| !live.contains(&symbol.key))
                 .filter(|symbol| symbol.kind != "module")
                 .filter(|symbol| !symbol.entry && !symbol.public_api && !symbol.generated)
+                .filter(|symbol| !decorated_classes.contains(&symbol.key))
                 .filter(|symbol| !self.config.include_generated || !symbol.generated)
                 .filter(|symbol| self.file_parse_ok.contains(&symbol.file))
                 .map(|symbol| symbol.key.clone())

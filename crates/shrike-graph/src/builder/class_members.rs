@@ -1241,6 +1241,53 @@ new Ambient();
         );
     }
 
+    /// A decorated class is instantiated or invoked by framework machinery
+    /// (NestJS providers/controllers, Angular components, DI containers)
+    /// that static references cannot see, so the class itself abstains
+    /// from deletion candidates. A plain unused class in the same file
+    /// stays a candidate (two-sided).
+    #[test]
+    fn decorated_classes_are_not_deletion_candidates() {
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            (
+                "src/services.ts",
+                r#"
+function Injectable() { return (target: unknown) => target; }
+
+@Injectable()
+export class ProviderService {
+  run() { return 1; }
+}
+
+export class PlainService {
+  run() { return 2; }
+}
+
+export const used = 1;
+"#,
+            ),
+            (
+                "src/index.ts",
+                "import { used } from \"./services\";\nexport const entry = used;\n",
+            ),
+        ]);
+        assert!(
+            !snapshot
+                .candidates
+                .contains(&"src/services.ts#ProviderService".to_string()),
+            "a decorated class abstains from candidates: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            snapshot
+                .candidates
+                .contains(&"src/services.ts#PlainService".to_string()),
+            "a plain unused class stays a candidate: {:?}",
+            snapshot.candidates
+        );
+    }
+
     #[test]
     fn skips_public_api_classes() {
         let snapshot = snapshot(&[

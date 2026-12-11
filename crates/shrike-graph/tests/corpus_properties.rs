@@ -158,10 +158,34 @@ fn reachable_distances(snapshot: &GraphSnapshot) -> BTreeMap<&str, usize> {
     distances
 }
 
+/// Decorated-class symbol keys, recomputed from the case sources: the
+/// snapshot carries no decorated flag, so the independent model re-parses.
+fn decorated_class_keys(entry: &Entry, snapshot: &GraphSnapshot) -> BTreeSet<String> {
+    let root = case_dir(entry);
+    let mut keys = BTreeSet::new();
+    for file in &snapshot.files {
+        if let Ok(source) = fs::read_to_string(root.join(&file.path)) {
+            let summary = shrike_syntax::parse_source(&file.path, &source);
+            for class in summary.classes.iter().filter(|class| class.decorated) {
+                keys.insert(format!(
+                    "{}#{}",
+                    file.path,
+                    if class.default {
+                        "default"
+                    } else {
+                        class.name.as_str()
+                    }
+                ));
+            }
+        }
+    }
+    keys
+}
+
 /// The candidate filter is a predicate over the snapshot, not an independent
 /// classification. Recompute it to catch a symbol that is neither live, nor a
 /// candidate, nor protected by a documented rule.
-fn expected_candidates(snapshot: &GraphSnapshot) -> BTreeSet<&str> {
+fn expected_candidates<'a>(entry: &Entry, snapshot: &'a GraphSnapshot) -> BTreeSet<&'a str> {
     let live: BTreeSet<&str> = snapshot.live.iter().map(String::as_str).collect();
     let parsed: BTreeSet<&str> = snapshot
         .files
@@ -169,12 +193,14 @@ fn expected_candidates(snapshot: &GraphSnapshot) -> BTreeSet<&str> {
         .filter(|file| file.parse_status == shrike_syntax::ParseStatus::Ok)
         .map(|file| file.path.as_str())
         .collect();
+    let decorated = decorated_class_keys(entry, snapshot);
     snapshot
         .symbols
         .iter()
         .filter(|symbol| !live.contains(symbol.key.as_str()))
         .filter(|symbol| symbol.kind != "module")
         .filter(|symbol| !symbol.entry && !symbol.public_api && !symbol.generated)
+        .filter(|symbol| !decorated.contains(symbol.key.as_str()))
         .filter(|symbol| parsed.contains(symbol.file.as_str()))
         .map(|symbol| symbol.key.as_str())
         .collect()
@@ -302,7 +328,7 @@ fn assert_snapshot_invariants(entry: &Entry, snapshot: &GraphSnapshot) {
 
     assert_eq!(
         candidates,
-        expected_candidates(snapshot),
+        expected_candidates(entry, snapshot),
         "{}: candidates are not exactly the unprotected non-live symbols",
         entry.id
     );

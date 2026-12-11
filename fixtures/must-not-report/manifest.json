@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 330,
+  "count": 331,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6712,6 +6712,29 @@
       "mustReport": [
         "src/c.tsx#deadC",
         "src/b.cts#deadB"
+      ]
+    },
+    {
+      "id": "decorated-class",
+      "category": "decorator",
+      "files": [
+        "app",
+        "package.json",
+        "src",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "src/services.ts#ProviderService",
+          "reason": "a decorated class is instantiated by framework machinery, not by a static reference"
+        },
+        {
+          "symbol": "src/services.ts#used",
+          "reason": "the entry imports the live module export"
+        }
+      ],
+      "mustReport": [
+        "src/services.ts#PlainService"
       ]
     }
   ]
