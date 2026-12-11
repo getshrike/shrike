@@ -394,7 +394,8 @@ pub struct ComponentPropRecord {
 }
 
 /// One optional prop of a React component contract. The absent-prop rule
-/// reports an optional prop that every statically known render site omits.
+/// reports an optional prop that every statically known render site omits
+/// and that has no destructuring default (`has_default`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComponentContractProp {

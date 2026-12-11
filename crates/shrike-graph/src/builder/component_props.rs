@@ -285,17 +285,20 @@ impl<'a> Builder<'a> {
                         .flat_map(|site| site.supplied.iter().map(String::as_str))
                         .collect();
                     for prop in &contract.props {
-                        if !prop.optional || !prop.used || supplied.contains(prop.name.as_str()) {
+                        // A prop with a component-defined default is never
+                        // actionable: every render site may omit it safely,
+                        // and reporting it at every component drowns the
+                        // diagnostics that matter.
+                        if !prop.optional
+                            || !prop.used
+                            || prop.has_default
+                            || supplied.contains(prop.name.as_str())
+                        {
                             continue;
                         }
                         let sites = match sites.len() {
                             1 => "its only known render site does not supply it".to_string(),
                             count => format!("none of its {count} known render sites supply it"),
-                        };
-                        let default = if prop.has_default {
-                            " (the component defines a default)"
-                        } else {
-                            ""
                         };
                         diagnostics.push(
                             Diagnostic::warning(
@@ -303,7 +306,7 @@ impl<'a> Builder<'a> {
                                 true,
                                 "absent_component_prop",
                                 format!(
-                                    "`{}` reads optional prop `{}` but {sites}{default}",
+                                    "`{}` reads optional prop `{}` but {sites}",
                                     contract.component, prop.name
                                 ),
                             )
@@ -983,7 +986,7 @@ export function load() {
     }
 
     #[test]
-    fn reports_typed_optional_prop_and_mentions_the_default() {
+    fn reports_typed_optional_prop_but_not_a_defaulted_one() {
         let typed = snapshot(&[
             ("package.json", react_package()),
             (
@@ -1021,8 +1024,10 @@ export function Card(props: CardProps) {
             ),
         ]);
         let findings = absent(&defaulted);
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert!(findings[0].message.contains("defines a default"));
+        assert!(
+            findings.is_empty(),
+            "a prop with a component-defined default is not actionable: {findings:?}"
+        );
     }
 
     #[test]
