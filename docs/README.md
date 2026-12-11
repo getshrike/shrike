@@ -18,6 +18,8 @@ The docs are organized by the job you are doing, not by chronology:
 | adding or running tests | [testing.md](testing.md) |
 | opening or reviewing a PR | [contributing.md](contributing.md) |
 | preparing a release | [release.md](release.md) |
+| checking field evidence on dead files and false positives | [dead-file-findings.md](dead-file-findings.md) |
+| improving detection accuracy from that evidence | [dead-file-accuracy-philfacilities.md](dead-file-accuracy-philfacilities.md) |
 
 ## Conventions for these docs
 
