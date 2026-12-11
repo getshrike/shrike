@@ -127,7 +127,12 @@ pub(super) fn narrow_assertion_bindings(program: &Program<'_>, summary: &mut Fil
             let Some(binding) = &record.binding else {
                 return None;
             };
-            if !matches!(&record.specifier, DynamicSpecifier::Literal(_)) {
+            // A template prefix matches several files, but the narrowed
+            // names are linked per matched file, so they stay precise.
+            if !matches!(
+                &record.specifier,
+                DynamicSpecifier::Literal(_) | DynamicSpecifier::TemplatePrefix(_)
+            ) {
                 return None;
             }
             Some((index, binding.clone()))
