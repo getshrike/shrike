@@ -75,6 +75,11 @@ known render site omits the prop and the component defines no default for it
 (a destructured default such as `flag = false`); defaulted props are safe to
 omit everywhere and are not reported.
 
+`absent_component_props` fires once per (component, prop), only when every
+known render site omits the prop and the component defines no default for it
+(a destructured default such as `flag = false`); defaulted props are safe to
+omit everywhere and are not reported.
+
 ### Delta triggers
 
 For each newly dead symbol, the delta names the changed edge that removed its
