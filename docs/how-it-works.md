@@ -95,7 +95,9 @@ analyzed file set: nearest `tsconfig.json` discovery with `extends` chains and
 project references, tsconfig `paths`/`baseUrl`, workspace packages and
 symlinks, `package.json` `exports`/`imports` including wildcard and nested
 conditional targets, TypeScript extension aliases (`.js` to `.ts`, `.jsx` to
-`.tsx`, `.mjs` to `.mts`, `.cjs` to `.cts`), barrel chains, and platform
+`.tsx`, `.mjs` to `.mts`, `.cjs` to `.cts`) through one shared table used by
+both the oxc path and the lexical fallback behind root-relative, tsconfig
+alias, and workspace resolution, barrel chains, and platform
 variants (for example Metro's `ios`/`android`/`native` order). The repository
 walk collects source files, `tsconfig*.json`, and `package.json` manifests in
 one pass, so the resolver does not traverse the tree again. A target outside

@@ -964,20 +964,18 @@ impl Resolver {
                 return Some(path);
             }
         }
-        // TypeScript ESM style: `./x.js` refers to `./x.ts`.
-        if let Some(stem) = candidate.strip_suffix(".js") {
-            for extension in ["ts", "tsx", "d.ts"] {
-                let path = format!("{stem}.{extension}");
-                if accept(&path) {
-                    return Some(path);
-                }
-            }
-        }
-        if let Some(stem) = candidate.strip_suffix(".mjs") {
-            for extension in ["mts", "ts"] {
-                let path = format!("{stem}.{extension}");
-                if accept(&path) {
-                    return Some(path);
+        // TypeScript ESM style: `./x.js` refers to `./x.ts`. The lexical
+        // fallback applies the same extension-alias table as the oxc path
+        // for every row (`.js`, `.jsx`, `.mjs`, `.cjs`); the exact
+        // candidate already ran above, so the self-extension entries are
+        // harmless rechecks.
+        for (suffix, extensions) in EXTENSION_ALIAS {
+            if let Some(stem) = candidate.strip_suffix(suffix) {
+                for extension in *extensions {
+                    let path = format!("{stem}{extension}");
+                    if accept(&path) {
+                        return Some(path);
+                    }
                 }
             }
         }
