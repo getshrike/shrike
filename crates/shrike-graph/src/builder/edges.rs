@@ -35,6 +35,22 @@ impl<'a> Builder<'a> {
         unknowns: &mut Vec<UnknownRecord>,
     ) {
         let module = module_symbol_key(&summary.path);
+        // Local names bound by a type-only import (`import type ...` or an
+        // inline `type` specifier). The type checker verifies every type
+        // reference in the file, including references from declarations
+        // reachability never visits, so a referenced type-only binding is
+        // credited from the module below.
+        let type_only_locals: FastSet<&str> = summary
+            .imports
+            .iter()
+            .flat_map(|import| {
+                import
+                    .bindings
+                    .iter()
+                    .filter(move |binding| import.type_only || binding.type_only)
+                    .map(|binding| binding.local.as_str())
+            })
+            .collect();
         for declaration in &summary.declarations {
             let source = if declaration.default {
                 symbol_key(&summary.path, "default")
@@ -82,6 +98,25 @@ impl<'a> Builder<'a> {
                             &target,
                             "reference",
                             "certain",
+                            &summary.path,
+                            Span::default(),
+                        ));
+                    }
+                    // The same credit for a referenced type-only import:
+                    // deleting the alias (or its target) breaks this file's
+                    // typecheck even when the only referencing declaration
+                    // is dead, because the file itself is still checked.
+                    // A value import referenced only by a dead declaration
+                    // gets no module credit and stays a candidate.
+                    if imported
+                        && type_only_locals.contains(identifier.as_str())
+                        && target != module
+                    {
+                        edges.push(edge(
+                            &module,
+                            &target,
+                            "import",
+                            "type",
                             &summary.path,
                             Span::default(),
                         ));

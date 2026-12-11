@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 327,
+  "count": 328,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6636,6 +6636,35 @@
       ],
       "usedFiles": [
         "public/sw.js"
+      ]
+    },
+    {
+      "id": "type-only-dead-consumer",
+      "category": "type-only",
+      "files": [
+        "app",
+        "package.json",
+        "src",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "src/barrel.ts#Payload",
+          "reason": "a type-only import in a live module witnesses the barrel alias even when the referencing declaration is dead"
+        },
+        {
+          "symbol": "src/types.ts#Payload",
+          "reason": "the type target stays live through the witnessed alias"
+        },
+        {
+          "symbol": "src/shared.tsx#used",
+          "reason": "the entry imports the live module export"
+        }
+      ],
+      "mustReport": [
+        "src/barrel.ts#Ghost",
+        "src/types.ts#Ghost",
+        "src/shared.tsx#DeadCard"
       ]
     }
   ]
