@@ -149,6 +149,10 @@ shortest witness path from an entry. Key invariants:
   name) also credits the enum from its module, so a read from a dead type alias
   does not make the exported enum a deletion candidate;
 - a dead named re-export alias is reported even when its target is dead;
+- a referenced type-only import is credited from its importing module, so a
+  barrel type alias named by a dead declaration in a live file stays live
+  (the file is still typechecked); a value import referenced only by dead
+  code is not credited this way and stays a candidate;
 - an unused file is reported only when no entry names it, no other module edges
   into it, its module symbol is dead, and it parsed successfully.
 

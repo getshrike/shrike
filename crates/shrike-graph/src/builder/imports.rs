@@ -1315,6 +1315,64 @@ mod tests {
         );
     }
 
+    /// A type-only import is checked by the type checker for the whole
+    /// importing file, including declarations reachability never visits.
+    /// When the referencing declaration is dead but its module is live,
+    /// the barrel alias (and its target) must stay live: deleting the
+    /// alias breaks the file's typecheck. The unused sibling type and the
+    /// dead referencing declaration stay candidates (two-sided).
+    #[test]
+    fn type_only_import_from_a_dead_declaration_keeps_the_alias_live() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { used } from '../src/shared';\n\
+                 export default function Page() { return used; }\n",
+            ),
+            (
+                "src/shared.tsx",
+                "import type { Payload } from './barrel';\n\
+                 export const used = 1;\n\
+                 export function DeadCard(p: Payload) { return p.label; }\n",
+            ),
+            (
+                "src/barrel.ts",
+                "export type { Payload } from './types';\n\
+                 export type { Ghost } from './types';\n",
+            ),
+            (
+                "src/types.ts",
+                "export interface Payload { label: string }\n\
+                 export interface Ghost { label: string }\n",
+            ),
+        ]);
+        assert!(
+            is_live(&snapshot, "src/barrel.ts#Payload"),
+            "the barrel alias is witnessed by the live module: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_live(&snapshot, "src/types.ts#Payload"),
+            "the alias target stays live: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/shared.tsx#DeadCard"),
+            "the dead referencing declaration stays a candidate: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/barrel.ts#Ghost"),
+            "an unreferenced type alias stays a candidate: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/types.ts#Ghost"),
+            "an unreferenced type target stays a candidate: {:?}",
+            snapshot.candidates
+        );
+    }
+
     #[test]
     fn import_meta_glob_keeps_matching_exports_live() {
         let snapshot = snapshot(&[
