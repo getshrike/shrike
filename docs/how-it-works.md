@@ -155,6 +155,9 @@ shortest witness path from an entry. Key invariants:
   barrel type alias named by a dead declaration in a live file stays live
   (the file is still typechecked); a value import referenced only by dead
   code is not credited this way and stays a candidate;
+- a decorated class is never a candidate: framework machinery may
+  instantiate it without any static reference, so it abstains like a
+  public-API symbol (a plain unused class beside it still reports);
 - an unused file is reported only when no entry names it, no other module edges
   into it, its module symbol is dead, and it parsed successfully.
 
