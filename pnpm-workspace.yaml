@@ -7,6 +7,13 @@ allowBuilds:
   esbuild: true
   workerd: true
 
+# css-what 7.x (via svgo/css-select in the site toolchain) carries
+# GHSA-9j36-46c5-8qff / GHSA-2xp8-p559-r942; the patched line is 8.1.0+.
+# svgo 4.1 still ranges ^7.0.0, so force the patched major until upstream
+# widens its range.
+overrides:
+  css-what: ^8.1.0
+
 minimumReleaseAgeExclude:
   - "@typescript-eslint/eslint-plugin@8.74.0"
   - "@typescript-eslint/parser@8.74.0"
