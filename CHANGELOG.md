@@ -4,6 +4,43 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] — 2026-12-12
+
+An accuracy release driven by two field reports (Requo and PhilFacilities
+dead-code cleanups, now recorded under `docs/`). String-referenced assets,
+type-only witnesses, template-prefix dynamic imports, and decorator-framework
+classes no longer read as dead code, and the dependency advisories that were
+failing the required `rust`/`node` checks are cleared.
+
+### Added
+
+- Field-evidence reports: the Requo findings and accuracy improvements, and
+  the PhilFacilities findings and accuracy audit, linked from the docs index.
+- A `whitespace_filename` hygiene diagnostic for path segments padded with
+  whitespace.
+
+### Fixed
+
+- A service worker or worker registered by root-relative URL
+  (`register("/sw.js")`) now resolves to the analyzed `public/` file instead
+  of being reported unused.
+- A type-only import referenced by a dead declaration in a live module now
+  keeps its barrel alias and target live; deleting them would break that
+  file's typecheck.
+- Destructured and namespace-read template-prefix dynamic imports are
+  narrowed to their named exports in every matched module, like literals.
+- The lexical resolver fallback applies every TypeScript extension-alias row
+  (`.jsx` to `.tsx`, `.cjs` to `.cts`, not just `.js`/`.mjs`).
+- `absent_component_prop` no longer fires for props with a destructuring
+  default.
+- Decorated classes abstain from deletion candidates, since framework
+  machinery instantiates them without a static reference.
+- `includeGenerated` now actually treats generated symbols as candidates
+  when set; the predicate was inverted and the opt-in was a no-op.
+- Dependency advisories: gix stack updated past the `heapless` advisory
+  (faster-hex 2.1), serde family updated past the 2026 RustSec advisories,
+  and `css-what` overridden to the patched 8.1 line for the site toolchain.
+
 ## [1.7.0] — 2026-12-07
 
 A speed, accuracy, and verification release. The engine now serves repeated
