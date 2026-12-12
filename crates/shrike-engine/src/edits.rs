@@ -201,6 +201,39 @@ pub(crate) fn compute(
     }
     files.extend(whole.iter().copied());
     files.extend(importers);
+    // Files with no selected symbols can still carry unused import bindings
+    // the batch should prune (the `*Config` shape in otherwise-live files).
+    // Discover them by parsing untouched eligible files once here.
+    let no_selected: BTreeSet<&str> = BTreeSet::new();
+    let mut discovery: Vec<&str> = Vec::new();
+    for record in &snapshot.files {
+        if files.contains(record.path.as_str()) || record.generated {
+            continue;
+        }
+        let Ok(path) = safe_path(root, &record.path) else {
+            continue;
+        };
+        let Ok(Some((_source, summary))) = read_summary(&record.path, &path) else {
+            continue;
+        };
+        if summary.parse_status != ParseStatus::Ok {
+            continue;
+        }
+        let Some(used) = used_binding_names(&summary, &record.path, &no_selected) else {
+            continue;
+        };
+        let has_unused = summary
+            .imports
+            .iter()
+            .flat_map(|import| &import.bindings)
+            .any(|binding| {
+                binding.kind != BindingKind::Namespace && !used.contains(&binding.local)
+            });
+        if has_unused {
+            discovery.push(record.path.as_str());
+        }
+    }
+    files.extend(discovery);
 
     let mut results = Vec::new();
     for file in files {
@@ -333,6 +366,56 @@ struct FileEdges<'a> {
     binding: &'a [EditSpan],
 }
 
+/// Names referenced by retained code: module-level refs (top-level
+/// statements) plus every retained declaration's own references and local
+/// exports. Bindings outside this set are unused after the batch; abstain
+/// entirely (`None`) when the file has unknown constructs (eval/dynamic
+/// reads) that could reference a binding invisibly.
+fn used_binding_names(
+    summary: &FileSummary,
+    file: &str,
+    selected_in_file: &BTreeSet<&str>,
+) -> Option<BTreeSet<String>> {
+    if !summary.unknown.is_empty() {
+        return None;
+    }
+    let mut used: BTreeSet<String> = BTreeSet::new();
+    let extend_refs = |refs: &shrike_syntax::ModuleRefs, used: &mut BTreeSet<String>| {
+        used.extend(refs.identifiers.iter().cloned());
+        used.extend(refs.module_identifiers.iter().cloned());
+        used.extend(refs.free.iter().cloned());
+        used.extend(refs.module_free.iter().cloned());
+        used.extend(refs.members.iter().map(|member| member.object.clone()));
+        used.extend(refs.jsx.iter().cloned());
+        used.extend(refs.module_jsx.iter().cloned());
+    };
+    extend_refs(&summary.module_refs, &mut used);
+    for declaration in &summary.declarations {
+        let keys: Vec<String> = if declaration.default {
+            vec![format!("{file}#default")]
+        } else {
+            declaration
+                .names
+                .iter()
+                .map(|name| format!("{file}#{name}"))
+                .collect()
+        };
+        let retained = !keys
+            .iter()
+            .all(|key| selected_in_file.contains(key.as_str()));
+        if retained {
+            extend_refs(&declaration.references, &mut used);
+        }
+    }
+    used.extend(
+        summary
+            .local_exports
+            .iter()
+            .map(|export| export.local.clone()),
+    );
+    Some(used)
+}
+
 fn plan_file(
     file: &str,
     source: &str,
@@ -352,50 +435,7 @@ fn plan_file(
         .filter(|key| selected.contains(key))
         .collect();
     let no_imports = binding.is_empty() && targets.is_none_or(|targets| targets.is_empty());
-    // Names referenced by retained code: module-level refs (top-level
-    // statements) plus every retained declaration's own references and local
-    // exports. Bindings outside this set are unused after the batch;
-    // abstain entirely when the file has unknown constructs (eval/dynamic
-    // reads) that could reference a binding invisibly.
-    let used_names: Option<BTreeSet<String>> = if summary.unknown.is_empty() {
-        let mut used: BTreeSet<String> = BTreeSet::new();
-        let extend_refs = |refs: &shrike_syntax::ModuleRefs, used: &mut BTreeSet<String>| {
-            used.extend(refs.identifiers.iter().cloned());
-            used.extend(refs.module_identifiers.iter().cloned());
-            used.extend(refs.free.iter().cloned());
-            used.extend(refs.module_free.iter().cloned());
-            used.extend(refs.members.iter().map(|member| member.object.clone()));
-            used.extend(refs.jsx.iter().cloned());
-            used.extend(refs.module_jsx.iter().cloned());
-        };
-        extend_refs(&summary.module_refs, &mut used);
-        for declaration in &summary.declarations {
-            let keys: Vec<String> = if declaration.default {
-                vec![format!("{file}#default")]
-            } else {
-                declaration
-                    .names
-                    .iter()
-                    .map(|name| format!("{file}#{name}"))
-                    .collect()
-            };
-            let retained = !keys
-                .iter()
-                .all(|key| selected_in_file.contains(key.as_str()));
-            if retained {
-                extend_refs(&declaration.references, &mut used);
-            }
-        }
-        used.extend(
-            summary
-                .local_exports
-                .iter()
-                .map(|export| export.local.clone()),
-        );
-        Some(used)
-    } else {
-        None
-    };
+    let used_names = used_binding_names(summary, file, &selected_in_file);
     let has_unused_bindings = used_names.as_ref().is_some_and(|used| {
         summary
             .imports
@@ -2285,6 +2325,33 @@ mod tests {
         assert!(
             !written.contains("dead = 2"),
             "dead export still removed: {written:?}"
+        );
+    }
+
+    #[test]
+    fn apply_prunes_unused_imports_in_untouched_files_too() {
+        let temp = tempdir().expect("tempdir");
+        let source_a = "import { used, unusedCfg } from './b';\nexport const live = used;\n";
+        let source_b = "export const used = 1;\nexport const dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source_a).expect("write a");
+        fs::write(temp.path().join("b.ts"), source_b).expect("write b");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source_a), file_record("b.ts", source_b)],
+            symbols: vec![
+                symbol("a.ts", "live"),
+                symbol("b.ts", "used"),
+                symbol("b.ts", "dead"),
+            ],
+            ..Snapshot::default()
+        };
+        super::apply_batch(temp.path(), &snapshot, &["b.ts#dead".to_string()], &[]).expect("apply");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.ts")).expect("read a"),
+            "import { used } from './b';\nexport const live = used;\n"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("b.ts")).expect("read b"),
+            "export const used = 1;\n"
         );
     }
 
