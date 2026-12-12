@@ -22,6 +22,7 @@ import type { ShrikeConfig, VerificationTier } from "./config.ts";
 import type { Plan, Snapshot } from "./cli-types.ts";
 import type { AnalysisPair } from "./session.ts";
 import { applySymbols, writePatch } from "./apply.ts";
+import { requestEngine } from "./engine.ts";
 
 export interface BatchLike {
   id: string;
@@ -125,7 +126,28 @@ export async function bisectBatch(
   const result = await bisectFailure(units, async (subset) => {
     restoreAll(workingRoot);
     try {
-      const lines = await applySymbols(workingRoot, snapshot, subset.map((unit) => unit.id));
+      const subsetSymbols = subset.map((unit) => unit.id);
+      if (process.env.SHRIKE_HOST !== "node") {
+        try {
+          const verified = await requestEngine<{ linesRemoved: number; results: CheckResult[] }>("verifyBatch", {
+            root: workingRoot,
+            snapshot,
+            symbols: subsetSymbols,
+            wholeFiles: [],
+            checks: bisectChecks,
+            selectedCheck: null,
+            measure: false,
+          });
+          if (verified.linesRemoved === 0 || !checksEnabled) return true;
+          lastCompared = compareChecks(verified.results, baseline);
+          const blocking = blockingChecks(lastCompared);
+          if (blocking.length > 0) lastReason = blocking.map((check) => check.name).join(", ");
+          return blocking.length === 0;
+        } catch {
+          // Fall through to the TS apply + checks path below.
+        }
+      }
+      const lines = await applySymbols(workingRoot, snapshot, subsetSymbols);
       if (lines === 0 || !checksEnabled) return true;
       const after = await runChecks(bisectChecks, { cwd: workingRoot });
       lastCompared = compareChecks(after, baseline);

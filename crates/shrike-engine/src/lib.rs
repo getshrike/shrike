@@ -13,5 +13,6 @@ mod manifests;
 mod optin;
 mod payloads;
 mod snapshot;
+mod verify;
 
 pub use crate::dispatch::{DispatchResult, dispatch, write_response};

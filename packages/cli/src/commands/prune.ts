@@ -12,7 +12,7 @@ import { commitAll, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDep
 import {
   classifyCheck, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
   runChecks, selectTests, selectedTestCheck,
-  type ComparedCheck, type PlannedSpan,
+  type CheckResult, type ComparedCheck, type PlannedSpan,
 } from "@shrike/verifier";
 import {
   readReceipt, renderPrBody, renderReceiptComment, writeReceipt,
@@ -331,7 +331,7 @@ export async function runCleanup(
       }
       return analyze(workingRoot, config);
     };
-    const applyAndCompare = async (symbols: string[], batch: BatchLike): Promise<{ compared: ComparedCheck[]; blocking: ComparedCheck[]; lines: number; planned: PlannedSpan[]; selectedTests?: string[] }> => {
+    const applyAndCompare = async (symbols: string[], batch: BatchLike): Promise<{ compared: ComparedCheck[]; blocking: ComparedCheck[]; lines: number; planned: PlannedSpan[]; selectedTests?: string[]; coverage?: ReceiptDeletionCoverage }> => {
       const currentSnapshot = await restoreAndAnalyze();
       const batchWholeFiles = batch.files.filter((file) => wholeFiles.has(file));
       let planned: PlannedSpan[] = symbols.flatMap((key) => {
@@ -380,6 +380,77 @@ export async function runCleanup(
           // A missing file was already handled by applySymbols.
         }
         planned.push({ file, startLine: 1, endLine: Math.max(1, lines) });
+      }
+      // Rust host path: apply + checks + coverage in one engine call. The
+      // TS path below remains the fallback (SHRIKE_HOST=node, or an older
+      // engine without the op). Engine writes are staged all-or-nothing, so
+      // falling through after an engine error cannot double-apply.
+      if (process.env.SHRIKE_HOST !== "node") {
+        try {
+          const selected = selectTests(currentSnapshot, symbols);
+          const selection = selectedTestCheck(
+            workingRoot,
+            readPackageScripts(workingRoot).test,
+            selected,
+          );
+          const verified = await requestEngine<{
+            linesRemoved: number;
+            plannedSpans: PlannedSpan[];
+            selected: CheckResult | null;
+            results: CheckResult[];
+            coverage: ReceiptDeletionCoverage | null;
+          }>("verifyBatch", {
+            root: workingRoot,
+            snapshot: currentSnapshot,
+            symbols,
+            wholeFiles: batchWholeFiles,
+            checks,
+            selectedCheck: selection.status === "ran" ? selection.check : null,
+            measure: true,
+          });
+          const vLines = verified.linesRemoved;
+          const vPlanned = verified.plannedSpans?.length ? verified.plannedSpans : planned;
+          if (!checksEnabled || vLines === 0) {
+            return { compared: [], blocking: [], lines: vLines, planned: vPlanned };
+          }
+          if (verified.selected) {
+            const check: ComparedCheck = {
+              ...verified.selected,
+              baselineStatus: "missing",
+              baselineSignature: null,
+              classification: classifyCheck(verified.selected, undefined),
+            };
+            if (check.classification !== "pass") {
+              return {
+                compared: [check],
+                blocking: blockingChecks([check]),
+                lines: vLines,
+                planned: vPlanned,
+                selectedTests: selected,
+              };
+            }
+            const compared = compareChecks(verified.results, baseline);
+            return {
+              compared: [check, ...compared],
+              blocking: blockingChecks(compared),
+              lines: vLines,
+              planned: vPlanned,
+              selectedTests: selected,
+              coverage: verified.coverage ?? undefined,
+            };
+          }
+          const compared = compareChecks(verified.results, baseline);
+          return {
+            compared,
+            blocking: blockingChecks(compared),
+            lines: vLines,
+            planned: vPlanned,
+            selectedTests: selected,
+            coverage: verified.coverage ?? undefined,
+          };
+        } catch {
+          // Fall through to the TS execution path below.
+        }
       }
       const appliedBatch = await applySymbolsDetailed(workingRoot, currentSnapshot, symbols, { wholeFiles: batchWholeFiles });
       const lines = appliedBatch.linesRemoved;
@@ -504,7 +575,7 @@ export async function runCleanup(
         activeCompared = applied.compared;
         activePatch = writePatch(root, workingRoot, batch.id);
         if (applied.lines === 0) continue;
-        const deletion = await measurePatch(activePatch, applied.planned);
+        const deletion = applied.coverage ?? await measurePatch(activePatch, applied.planned);
         if (deletion.verdict !== "complete") {
           restore();
           const receipt = make(
@@ -621,7 +692,7 @@ export async function runCleanup(
             activeCompared = retry.compared;
             const retryPatch = writePatch(root, workingRoot, batch.id);
             activePatch = retryPatch;
-            const retryDeletion = await measurePatch(retryPatch, retry.planned);
+            const retryDeletion = retry.coverage ?? await measurePatch(retryPatch, retry.planned);
             if (retryDeletion.verdict !== "complete") {
               restore();
               const receipt = make({ ...batch, lines: retry.lines }, retry.compared, "rejected", retryPatch, [deletionCoverageRejection(batch.symbols, batch.files, retryDeletion)], undefined, retryDeletion);
@@ -697,7 +768,7 @@ export async function runCleanup(
         const remainderBatch = subsetBatch(snapshot, batch, remainder, `${batch.id}-verified`);
         const remainderPatch = writePatch(root, workingRoot, remainderBatch.id);
         activePatch = remainderPatch;
-        const remainderDeletion = await measurePatch(remainderPatch, remainderRun.planned);
+        const remainderDeletion = remainderRun.coverage ?? await measurePatch(remainderPatch, remainderRun.planned);
         if (remainderDeletion.verdict !== "complete") {
           restore();
           const rejectedRemainder = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, "rejected", remainderPatch, [deletionCoverageRejection(remainderBatch.symbols, remainderBatch.files, remainderDeletion)], undefined, remainderDeletion);
