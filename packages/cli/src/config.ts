@@ -203,7 +203,7 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
   ignoreDependencies: [],
   publicApi: [],
   generated: [],
-  batchPolicy: { maxSymbols: 250, maxFiles: 50, maxLiveGraphPercent: 5, allowOversized: false },
+  batchPolicy: { maxSymbols: 250, maxFiles: 100, maxLiveGraphPercent: 5, allowOversized: false },
   entryAdapters: ["next-app", "next-pages", "react", "packages", "tests", "configs"],
   checks: [],
   pr: {
