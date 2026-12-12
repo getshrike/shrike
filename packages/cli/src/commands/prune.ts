@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
-import { cacheDirectory, loadConfig, engineConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { cacheDirectory, CONFIG_FILES, loadConfig, engineConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { writeScaffoldedConfig } from "./basic.ts";
 import { VERSION } from "../version.ts";
 import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts";
@@ -160,6 +161,13 @@ export async function runCleanup(
   // shape explicitly; --allow-root is the deliberate override.
   if (!booleanFlag(args, "allow-root") && isOwnRepoRoot(root)) {
     throw new UsageError(`refusing to run ${options.command} in the Shrike repository itself (resolved root ${root}); cd to the target project or pass --allow-root`);
+  }
+  // Auto-scaffold on first mutating clean: with no config file present,
+  // write the same scaffold `init` would (discovered checks included) so
+  // agents skip the init → edit → commit detour. Config-only dirtiness is
+  // accepted by the gates below, and dry-runs stay read-only.
+  if (!booleanFlag(args, "dry-run") && !CONFIG_FILES.some((name) => existsSync(join(root, name)))) {
+    writeScaffoldedConfig(root);
   }
   const config = await loadConfig(root);
   const allowDirty = booleanFlag(args, "allow-dirty") || config.verification.allowDirty;
