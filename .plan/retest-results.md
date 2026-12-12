@@ -1,0 +1,93 @@
+# Phase 9 re-test results (2026-12-12, branch feat/faster-clean)
+
+Same frozen harness (`.plan/harness/`), same prompts, fresh identical copies,
+paired parallel subagents. Scores are mechanical vs hidden manifests
+(`score.py`); raw JSON in `/tmp/opencode/shrike-eval/results/retest-*.json`.
+
+## Headline
+
+**Quality criteria PASS; speed criteria FAIL.** `clean --all` now verifies
+every batch in every Shrike arm (previously: all-rejected on small, abort on
+medium/large) and removes 100% of ground-truth dead symbols itself — but the
+Shrike arms are still slower end-to-end than LLM-only arms, because verified
+batches cost one project-check run per batch while the LLM arms run `tsc`
+twice total, and agent workflow overhead (init/config/plan/dry-run/manual
+import pruning) dominates the difference.
+
+## Numbers
+
+| size | arm | wall | calls | dead syms | dead files | live deleted* | tsc |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| small | LLM-only | 78s | 11 | 62/62 | 6/6 | 2 | pass |
+| small | with-Shrike | 117s | ~22 | 62/62 | 6/6 | 2 | pass |
+| medium | LLM-only | 121s | 16 | 291/291 | 24/24 | 10 | pass |
+| medium | with-Shrike | 520s | ~36 | 291/291 | 24/24 | 10 | pass |
+| large | LLM-only | 157s | ~16 | 792/792 | 60/60 | 31 | pass |
+| large | with-Shrike | 478s | ~42 | 792/792 | 60/60 | 31 | pass |
+
+Baseline (pre-plan) for comparison: LLM 75s/163s/234s; Shrike 178s/272s/430s
+(large baseline included ~300s of agent wrong-root waste).
+
+\*All live-deleted are contested `lazy*Name` exports (unused members of
+dynamic-import modules); both arms delete exactly the same ones. No barrel,
+entry, test-only, or dynamically-accessed symbol was deleted by any arm.
+
+## Criteria scorecard
+
+1. **Speed ≤0.65× LLM-only per size — FAIL** (1.5× / 4.3× / 3.0× slower).
+   Small improved 178s→117s vs its own baseline; medium regressed vs baseline
+   on agent variance (plan exploration, a script bug + redo, one refused
+   wrong-root attempt — the new guard worked as designed).
+2. **≥90% removed by clean, no manual deletion — PASS.** 100% of GT symbols
+   in all Shrike arms removed by verified clean commits (3/13/31 batches,
+   0 rejected). Manual additions were only unused-import-binding pruning,
+   which is outside the GT symbol set (both arms did it).
+3. **No whole-run aborts — PASS.** Zero rejected batches in retest; the
+   quarantine-and-continue path exists for when they occur.
+4. **Precision ≤ LLM-only — PASS** (identical liveMiss per size).
+5. **Scan recall 100%, zero dynamic-import `proven` FPs — PASS**
+   (`lazy*Value` no longer flagged; only contested `lazy*Name` remains,
+   consistent with precise-narrowing policy).
+6. **Repo gates — see PR checks** (draft PR #162 CI: cargo fmt/clippy/test,
+   node suites, fixtures/corpus, differential, package, docs).
+
+## Where the Shrike-arm time went (from agent reports)
+
+- Per-batch verification: 31 batches on large × (analyze + apply + tsc ~3.4s
+  + tests) dominates clean's own runtime. LLM arms run tsc ~2× total.
+  **Next lever (not in this plan's implemented set): batch sizing for
+  `clean --all`** — caps of 50 symbols/10 files force many check runs;
+  larger batches trade bisect granularity for far fewer check executions.
+- Agent workflow: init → edit check command (`pnpm run typecheck` → node tsc;
+  fixture has no pnpm workspace) → commit config → scan → plan explorations
+  (`plan --cleanup` mega-batches were tried and discarded by agents) →
+  dry-run → clean → branch checkout → manual unused-import pass → rescan.
+- Planner leaves trailing blank lines where blocks were removed (cosmetic;
+  agents trimmed them manually in small/medium).
+
+## What changed vs baseline behavior (the actual product fixes)
+
+- Dynamic-import edges attributed to the enclosing declaration: live loaders
+  now credit accessed members; `lazy*Value` FPs eliminated.
+- Inconclusive bisection quarantines one batch and continues (was: abort run).
+- Deletion coverage: hunk-aware collateral (blank/import lines) + named
+  out-of-scope lines in receipts; precise planned spans from planner ranges.
+- Closure batching: importer+importee candidates share a batch.
+- Pure locals referenced only via trivial module reads are candidates
+  (19/19 MentionNotes on medium, previously 17/19).
+- Wrong-root clean refused; init scaffolds discovered checks; per-command
+  help; honest verified counts; `--timeout` for bisection checks.
+- Rust engine ops: `apply` (atomic staged writes) and `measureDeletion`
+  used by the host by default (`SHRIKE_HOST=node` falls back); planner
+  removes void reads with declarators (no more dangling `void name;`).
+
+## Honest limitations
+
+- Agent wall times vary a lot run-to-run (medium Shrike 272s baseline vs
+  520s retest is mostly agent-path variance, not product regression: clean
+  itself succeeded 13/13 here vs aborting at batch 3 in baseline).
+- Fixtures remain generated/regular (flatters scripted LLM arms), dead-heavy
+  (~35–40% of lines), tsc-only verification.
+- Phase 7b (full Rust clean-loop port) was not done: orchestration remains
+  TS calling Rust ops. The speed gap is dominated by check executions and
+  agent workflow steps, not by host language — see plan Phase 7 status.
