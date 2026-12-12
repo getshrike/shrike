@@ -312,13 +312,23 @@ export async function runCleanup(
         );
       }
     };
+    let snapshotCache: { head: string; snapshot: Snapshot } | null = null;
     const restoreAndAnalyze = async (): Promise<Snapshot> => {
       restore();
       // Batching plans spans against the tree at plan time. Each committed
       // batch advances HEAD, so a file that contributes symbols to more than
       // one batch (a barrel, or a file whose declarations are split by
       // re-export edges) has moved by the next batch. Re-analyze the restored
-      // tree so every edit uses current byte offsets and line numbers.
+      // tree so every edit uses current byte offsets and line numbers — but
+      // only when HEAD moved: rejected batches restore the same tree, and
+      // re-analyzing it per batch dominated clean time on large repos.
+      if (useWorktree) {
+        const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: workingRoot, encoding: "utf8" }).trim();
+        if (snapshotCache?.head === head) return snapshotCache.snapshot;
+        const snapshot = await analyze(workingRoot, config);
+        snapshotCache = { head, snapshot };
+        return snapshot;
+      }
       return analyze(workingRoot, config);
     };
     const applyAndCompare = async (symbols: string[], batch: BatchLike): Promise<{ compared: ComparedCheck[]; blocking: ComparedCheck[]; lines: number; planned: PlannedSpan[]; selectedTests?: string[] }> => {
