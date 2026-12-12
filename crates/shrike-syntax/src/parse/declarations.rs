@@ -174,9 +174,10 @@ pub(super) fn mark_trivial_module_refs(program: &Program<'_>, summary: &mut File
                 continue;
             }
             declarator.module_only_trivial_refs = declarator.names.iter().all(|name| {
-                collector.refs.get(name).map_or(true, |spans| {
-                    spans.iter().all(|span| trivial.contains(span))
-                })
+                collector
+                    .refs
+                    .get(name)
+                    .is_none_or(|spans| spans.iter().all(|span| trivial.contains(span)))
             });
         }
     }
