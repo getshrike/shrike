@@ -120,6 +120,7 @@ export interface ReceiptDeletionCoverage {
   addedLines: number;
   outOfScopeLines: number;
   verdict: "complete" | "incomplete-deletion" | "guard-and-go" | "out-of-scope-deletion";
+  outOfScopeDetails?: Array<{ file: string; line: number; text: string }>;
 }
 
 export interface ReceiptEvidence {
