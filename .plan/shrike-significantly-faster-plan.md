@@ -309,6 +309,14 @@ CLI tests for dirty-tree messages. Docs: skill + `docs/features.md`.
 
 ## Phase 7 — Rust owns deletion & actions; TS/Node is CLI-only (L, after 3–6)
 
+Status: **7a implemented** (engine `apply` + `measureDeletion` ops, TS host
+uses them by default with `SHRIKE_HOST=node` fallback; planner removes void
+reads with declarators; precise planned spans returned by `apply`). The
+batch-loop orchestration (bisect/commit/receipt decisions) remains in TS for
+now and calls the Rust ops per batch — 7b/7c (full loop port + shadow
+cutover) are deferred follow-ups; behavior parity is enforced by the existing
+TS test suites plus new Rust golden tests for apply/coverage.
+
 Decision (2026-12-12): maximize speed with a Rust deletion path. The engine
 already computes byte-exact edits and parse-verifies them
 (`crates/shrike-engine/src/edits.rs`); the TS host currently only splices
