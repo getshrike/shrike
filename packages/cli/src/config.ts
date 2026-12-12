@@ -281,7 +281,7 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
   },
 };
 
-const CONFIG_FILES = ["shrike.config.ts", "shrike.config.js", "shrike.config.mjs", "shrike.config.json"];
+export const CONFIG_FILES = ["shrike.config.ts", "shrike.config.js", "shrike.config.mjs", "shrike.config.json"];
 
 export function findConfigPath(root: string): string | null {
   for (const name of CONFIG_FILES) {

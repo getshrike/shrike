@@ -1019,6 +1019,29 @@ test("clean --all accepts an uncommitted shrike config", { skip: !hasEngine }, (
   }
 });
 
+test("clean --all auto-scaffolds a missing config", { skip: !hasEngine }, () => {
+  const directory = makeRepo("auto-scaffold");
+  try {
+    write(directory, "app/page.tsx", "export default function Page() { return null; }\n");
+    write(directory, "lib/dead.ts", "export function orphan() { return 1; }\n");
+    write(directory, "package.json", JSON.stringify({
+      name: "auto-scaffold",
+      private: true,
+      type: "module",
+      scripts: { typecheck: "node -e 0" },
+    }));
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    const result = run(directory, ["clean", "--all", "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).outcome, "verified");
+    const config = readFileSync(join(directory, "shrike.config.ts"), "utf8");
+    assert.match(config, /command: "pnpm run typecheck"/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("clean --all rejects a branch base", () => {
   const directory = makeRepo("clean-all-base");
   try {
