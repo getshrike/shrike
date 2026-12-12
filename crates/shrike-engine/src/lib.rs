@@ -3,6 +3,7 @@
 
 mod analyze;
 mod cache;
+mod cleanloop;
 mod cleanup;
 mod coverage;
 mod dispatch;

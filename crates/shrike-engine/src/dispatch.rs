@@ -682,6 +682,11 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
             )?;
             Ok(DispatchResult::Json(serde_json::to_value(outcome)?))
         }
+        "cleanLoop" => {
+            let payload: crate::cleanloop::CleanLoopPayload = parse(&request.payload)?;
+            let outcome = crate::cleanloop::clean_loop(&payload)?;
+            Ok(DispatchResult::Json(serde_json::to_value(outcome)?))
+        }
         "verifyBatch" => {
             let payload: crate::verify::VerifyBatchPayload = parse(&request.payload)?;
             let outcome = crate::verify::verify_batch(&payload)?;
