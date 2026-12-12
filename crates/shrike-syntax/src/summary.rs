@@ -87,6 +87,16 @@ pub struct MemberAccess {
     pub instance: bool,
 }
 
+/// A trivial read of a binding as a whole statement (`name;` or `void name;`).
+/// Deletion planners remove these together with the binding's declaration;
+/// leaving one behind would dangle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoidRefRecord {
+    pub name: String,
+    pub statement_span: Span,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModuleRefs {
@@ -839,6 +849,9 @@ pub struct FileSummary {
     pub re_exports: Vec<ReExportRecord>,
     pub export_alls: Vec<ExportAllRecord>,
     pub module_refs: ModuleRefs,
+    /// Trivial whole-statement reads (`name;` / `void name;`) by binding name.
+    #[serde(default)]
+    pub void_refs: Vec<VoidRefRecord>,
     /// Module specifiers referenced from type positions: TypeScript
     /// `import("pkg")` types and JSDoc `@type {import("pkg").X}` tags. These
     /// are dependency evidence, not runtime graph edges.

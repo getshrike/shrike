@@ -12,7 +12,7 @@
 //! could write over the user's source.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use shrike_core::{ShrikeError, ShrikeResult, Span};
@@ -375,6 +375,21 @@ fn plan_file(
     planner.re_exports(&summary.re_exports)?;
     planner.export_alls(&summary.export_alls)?;
     planner.imports(&summary.imports, targets, binding)?;
+    // Remove trivial void/bare reads of deleted bindings with them: leaving
+    // `void name;` behind after removing its declarator breaks the parse
+    // validation below (and the typecheck after it).
+    let removed_names: BTreeSet<&str> = selected_in_file
+        .iter()
+        .filter_map(|key| key.split_once('#').map(|(_, name)| name))
+        .collect();
+    for void_ref in &summary.void_refs {
+        if removed_names.contains(void_ref.name.as_str()) {
+            planner.edits.push(TextEdit::remove(
+                void_ref.statement_span.start as usize,
+                void_ref.statement_span.end as usize,
+            ));
+        }
+    }
     planner.require_coverage(&selected_in_file)?;
 
     let mut edits = planner.edits;
@@ -1000,6 +1015,173 @@ fn line_count(bytes: &[u8]) -> u32 {
     let newlines = bytes.iter().filter(|byte| **byte == b'\n').count();
     let lines = newlines + usize::from(!bytes.ends_with(b"\n"));
     u32::try_from(lines).unwrap_or(u32::MAX)
+}
+
+/// Per-file outcome of an applied deletion batch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ApplyFileOutcome {
+    pub(crate) file: String,
+    pub(crate) deleted: bool,
+    pub(crate) lines_removed: u32,
+}
+
+/// Outcome of `apply`: every staged write succeeded or none was attempted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ApplyOutcome {
+    pub(crate) files: Vec<ApplyFileOutcome>,
+    pub(crate) lines_removed: u32,
+    /// Exact line spans the edits touched, for deletion-coverage accounting.
+    /// Derived from the planner's byte ranges, so leading comments and
+    /// void-read statements removed with a declaration are in scope.
+    pub(crate) planned_spans: Vec<PlannedSpanOut>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PlannedSpanOut {
+    pub(crate) file: String,
+    pub(crate) start_line: u32,
+    pub(crate) end_line: u32,
+}
+
+fn byte_line(bytes: &[u8], offset: usize) -> u32 {
+    let bounded = offset.min(bytes.len());
+    1 + u32::try_from(bytes[..bounded].iter().filter(|byte| **byte == b'\n').count())
+        .unwrap_or(u32::MAX)
+}
+
+fn resolve_inside(root: &Path, file: &str) -> ShrikeResult<PathBuf> {
+    let normalized = file.replace('\\', "/");
+    let clean = normalized.trim_start_matches("./");
+    let drive = clean.as_bytes().get(1) == Some(&b':');
+    if clean.is_empty() || clean.starts_with('/') || drive {
+        return Err(ShrikeError::Protocol(format!(
+            "invalid file path for apply: {file}"
+        )));
+    }
+    let mut target = root.to_path_buf();
+    for part in clean
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+    {
+        if part == ".." {
+            return Err(ShrikeError::Protocol(format!(
+                "path traversal is not allowed: {file}"
+            )));
+        }
+        target.push(part);
+    }
+    if !target.starts_with(root) {
+        return Err(ShrikeError::Protocol(format!(
+            "path escapes the repository: {file}"
+        )));
+    }
+    Ok(target)
+}
+
+/// Plan and apply a deletion batch inside `root`.
+///
+/// Every file is staged in memory and validated (source byte length against
+/// the plan, edit ranges ascending within bounds, edited length against the
+/// planner's measurement) before the first write, so a bad plan can never
+/// leave the tree half-patched — the same contract the TS applier enforced,
+/// now enforced where the edits are computed.
+pub(crate) fn apply_batch(
+    root: &Path,
+    snapshot: &Snapshot,
+    symbols: &[String],
+    whole_files: &[String],
+) -> ShrikeResult<ApplyOutcome> {
+    let planned = compute(root, snapshot, symbols, whole_files)?;
+    let mut writes: Vec<(PathBuf, Option<String>)> = Vec::new();
+    let mut files = Vec::new();
+    let mut planned_spans: Vec<PlannedSpanOut> = Vec::new();
+    let mut lines_removed = 0u32;
+    for edit in &planned {
+        let path = resolve_inside(root, &edit.file)?;
+        if edit.delete {
+            if !edit.edits.is_empty() || edit.edited_bytes != 0 {
+                return Err(ShrikeError::Protocol(format!(
+                    "invalid edit plan for {}: whole-file deletion with partial edits",
+                    edit.file
+                )));
+            }
+            writes.push((path, None));
+            planned_spans.push(PlannedSpanOut {
+                file: edit.file.clone(),
+                start_line: 1,
+                end_line: edit.lines_removed.max(1),
+            });
+        } else {
+            let bytes = std::fs::read(&path)?;
+            if bytes.len() != edit.source_bytes {
+                return Err(ShrikeError::Protocol(format!(
+                    "source is {} bytes, analysis expected {}: {}",
+                    bytes.len(),
+                    edit.source_bytes,
+                    edit.file
+                )));
+            }
+            let source = String::from_utf8(bytes).map_err(|error| {
+                ShrikeError::Protocol(format!("{} is not valid UTF-8: {error}", edit.file))
+            })?;
+            let mut output = String::with_capacity(edit.edited_bytes);
+            let mut cursor = 0usize;
+            for change in &edit.edits {
+                if change.start_byte < cursor
+                    || change.end_byte < change.start_byte
+                    || change.end_byte > source.len()
+                {
+                    return Err(ShrikeError::Protocol(format!(
+                        "invalid edit range in {}",
+                        edit.file
+                    )));
+                }
+                output.push_str(&source[cursor..change.start_byte]);
+                output.push_str(&change.replacement);
+                cursor = change.end_byte;
+            }
+            output.push_str(&source[cursor..]);
+            if output.len() != edit.edited_bytes {
+                return Err(ShrikeError::Protocol(format!(
+                    "edited length mismatch for {}",
+                    edit.file
+                )));
+            }
+            for change in &edit.edits {
+                let start_line = byte_line(source.as_bytes(), change.start_byte);
+                let end_line = byte_line(
+                    source.as_bytes(),
+                    change.end_byte.saturating_sub(1).max(change.start_byte),
+                );
+                planned_spans.push(PlannedSpanOut {
+                    file: edit.file.clone(),
+                    start_line,
+                    end_line: end_line.max(start_line),
+                });
+            }
+            writes.push((path, Some(output)));
+        }
+        lines_removed += edit.lines_removed;
+        files.push(ApplyFileOutcome {
+            file: edit.file.clone(),
+            deleted: edit.delete,
+            lines_removed: edit.lines_removed,
+        });
+    }
+    for (path, content) in writes {
+        match content {
+            Some(text) => std::fs::write(&path, text)?,
+            None => std::fs::remove_file(&path)?,
+        }
+    }
+    Ok(ApplyOutcome {
+        files,
+        lines_removed,
+        planned_spans,
+    })
 }
 
 #[cfg(test)]
@@ -1932,6 +2114,66 @@ mod tests {
         assert_eq!(
             apply_all(temp.path(), &edits)[0].1,
             "export function live() {}\n"
+        );
+    }
+
+    #[test]
+    fn apply_removes_same_line_void_read_with_its_declarator() {
+        let temp = tempdir().expect("tempdir");
+        let source = "const note = 'mention'; void note;\nexport const live = 1;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "note"), symbol("a.ts", "live")],
+            ..Snapshot::default()
+        };
+        let outcome = super::apply_batch(temp.path(), &snapshot, &["a.ts#note".to_string()], &[])
+            .expect("apply");
+        let written = fs::read_to_string(temp.path().join("a.ts")).expect("read back");
+        assert!(
+            !written.contains("void note"),
+            "the void read must not dangle: {written:?}"
+        );
+        assert!(written.contains("export const live = 1;"), "{written:?}");
+        assert_eq!(outcome.files.len(), 1);
+    }
+
+    #[test]
+    fn apply_writes_spliced_files_and_reports_lines() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const live = 1, dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "live"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        let outcome = super::apply_batch(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[])
+            .expect("apply");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.ts")).expect("read back"),
+            "export const live = 1;\n"
+        );
+        assert_eq!(outcome.files.len(), 1);
+        assert!(!outcome.files[0].deleted);
+    }
+
+    #[test]
+    fn apply_refuses_stale_source_without_writing() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const live = 1, dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "live"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        fs::write(temp.path().join("a.ts"), "export const changed = 3;\n").expect("rewrite");
+        let result = super::apply_batch(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]);
+        assert!(result.is_err(), "stale source must fail closed");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.ts")).expect("read back"),
+            "export const changed = 3;\n"
         );
     }
 }
