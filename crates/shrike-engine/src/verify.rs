@@ -119,7 +119,6 @@ fn kill_group(child: &mut std::process::Child, signal: &str) {
             return;
         }
     }
-    let mut child = child;
     let _ = child.kill();
 }
 
