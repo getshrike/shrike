@@ -22,6 +22,35 @@ export function isDirty(root: string): boolean {
     .some((line) => !line.slice(2).trimStart().startsWith(".shrike/"));
 }
 
+const CONFIG_PATHS = new Set([
+  "shrike.config.ts",
+  "shrike.config.js",
+  "shrike.config.mjs",
+  "shrike.config.cjs",
+  "shrike.config.json",
+  // `init` also appends `.shrike/` to .gitignore; that edit is tool-caused
+  // dirtiness of the same kind.
+  ".gitignore",
+]);
+
+/**
+ * True when the only dirty paths are the Shrike config itself (e.g. a fresh
+ * `init` whose scaffold was edited but not yet committed). Verification reads
+ * checks from the loaded in-memory config, so this dirtiness cannot leak
+ * unverified source edits into a cleanup.
+ */
+export function configOnlyDirty(root: string): boolean {
+  const lines = git(root, ["status", "--porcelain"], true)
+    .split("\n")
+    .filter((line) => line.trim().length > 0);
+  if (lines.length === 0) return false;
+  return lines.every((line) => {
+    const path = line.slice(2).trimStart();
+    const clean = path.split(" -> ").pop() ?? path;
+    return CONFIG_PATHS.has(clean);
+  });
+}
+
 export function headCommit(root: string): string {
   return git(root, ["rev-parse", "HEAD"]);
 }
