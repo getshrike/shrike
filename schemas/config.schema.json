@@ -104,7 +104,7 @@
     },
     "batchPolicy": {
       "$ref": "#/$defs/batchPolicy",
-      "description": "Blast-radius cap. Defaults: maxSymbols 50, maxFiles 10, maxLiveGraphPercent 5, allowOversized false."
+      "description": "Blast-radius cap. Defaults: maxSymbols 250, maxFiles 50, maxLiveGraphPercent 5, allowOversized false."
     },
     "entryAdapters": {
       "type": "array",
@@ -149,8 +149,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "maxSymbols": { "type": "integer", "minimum": 1, "default": 50, "description": "Maximum symbols per batch. Default: 50." },
-        "maxFiles": { "type": "integer", "minimum": 1, "default": 10, "description": "Maximum files per batch. Default: 10." },
+        "maxSymbols": { "type": "integer", "minimum": 1, "default": 250, "description": "Maximum symbols per batch. Default: 250." },
+        "maxFiles": { "type": "integer", "minimum": 1, "default": 50, "description": "Maximum files per batch. Default: 50." },
         "maxLiveGraphPercent": { "type": "number", "minimum": 0, "maximum": 100, "default": 5, "description": "Maximum percent of the live graph a batch may remove. Default: 5." },
         "allowOversized": { "type": "boolean", "default": false, "description": "Allow an oversized SCC with an explicit, recorded override. Default: false." }
       }
@@ -369,8 +369,8 @@
       "entryPolicy": "production",
       "testEntries": false,
       "batchPolicy": {
-        "maxSymbols": 50,
-        "maxFiles": 10,
+        "maxSymbols": 250,
+        "maxFiles": 50,
         "maxLiveGraphPercent": 5,
         "allowOversized": false
       },

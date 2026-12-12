@@ -296,8 +296,8 @@ The plan groups selected declarations by file, then attaches every dead named
 re-export to its target declaration, transitively through barrel chains. This
 keeps a declaration with its same-file users and with every dead specifier that
 names it, without merging every target of a large barrel into one batch. Units
-are sorted and packed into batches under `maxSymbols` (default 50) and
-`maxFiles` (default 10); adding the next unit would exceed either cap flushes
+are sorted and packed into batches under `maxSymbols` (default 250) and
+`maxFiles` (default 50); adding the next unit would exceed either cap flushes
 the current batch and starts a new one. A declaration file is never split
 across batches; a barrel file can contribute specifiers to several batches.
 Batch order is deterministic, and the delta summary uses the same unit packing.
