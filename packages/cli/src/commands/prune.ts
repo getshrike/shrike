@@ -9,7 +9,7 @@ import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts";
 import { formatCount, writeHuman, writeJson, writeStderr } from "../output.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
-import { commitAll, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDependencies, listRemotes, pullRequestBase, remoteRefArgs, restoreAll, type WorktreeEnvironment } from "../git.ts";
+import { commitAll, configOnlyDirty, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDependencies, listRemotes, pullRequestBase, remoteRefArgs, restoreAll, type WorktreeEnvironment } from "../git.ts";
 import {
   classifyCheck, detectPackageManager, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
   runChecks, selectTests, selectedTestCheck,
@@ -163,8 +163,8 @@ export async function runCleanup(
   }
   const config = await loadConfig(root);
   const allowDirty = booleanFlag(args, "allow-dirty") || config.verification.allowDirty;
-  if (isDirty(root) && !allowDirty) {
-    throw new UsageError(`${options.command} requires a clean working tree (commit or stash your changes first, including a new shrike.config.ts, or pass --allow-dirty)`);
+  if (isDirty(root) && !configOnlyDirty(root) && !allowDirty) {
+    throw new UsageError(`${options.command} requires a clean working tree (commit or stash your changes first — an edited shrike.config.ts alone is fine — or pass --allow-dirty)`);
   }
   const tier = parseTier(stringFlag(args, "tier"), config.verification.tier);
   const timeoutFlag = stringFlag(args, "timeout");
@@ -185,7 +185,7 @@ export async function runCleanup(
     && !booleanFlag(args, "in-place")
     && !booleanFlag(args, "session")
     && config.verification.mode === "worktree"
-    && !dirtyNow
+    && (!dirtyNow || configOnlyDirty(root))
     && !config.cleanup.requireRemovalAssertion
     && stringFlag(args, "build") === undefined
     && !config.build.evidence
@@ -332,7 +332,7 @@ export async function runCleanup(
     return ExitCode.FINDINGS;
   }
   const useWorktree = config.verification.mode === "worktree" && !booleanFlag(args, "in-place");
-  if (pair.dirty && useWorktree) {
+  if (pair.dirty && useWorktree && !configOnlyDirty(root)) {
     throw new UsageError("worktree verification requires a clean tree; commit or stash your changes first, or use --in-place with --allow-dirty");
   }
   const acceptBaselineFailures = booleanFlag(args, "accept-baseline-failures");

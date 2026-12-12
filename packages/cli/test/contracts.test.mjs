@@ -995,6 +995,30 @@ test("clean refuses the shrike repository root unless --allow-root", () => {
   }
 });
 
+test("clean --all accepts an uncommitted shrike config", { skip: !hasEngine }, () => {
+  const directory = makeRepo("config-dirty");
+  try {
+    write(directory, "app/page.tsx", "export default function Page() { return null; }\n");
+    write(directory, "lib/dead.ts", "export function orphan() { return 1; }\n");
+    write(directory, "package.json", JSON.stringify({
+      name: "config-dirty",
+      private: true,
+      type: "module",
+      scripts: { typecheck: "node -e 0" },
+    }));
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    const init = run(directory, ["init"]);
+    assert.equal(init.status, 0, init.stderr);
+    // Deliberately do not commit the scaffolded config.
+    const result = run(directory, ["clean", "--all", "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).outcome, "verified");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("clean --all rejects a branch base", () => {
   const directory = makeRepo("clean-all-base");
   try {

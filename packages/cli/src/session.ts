@@ -9,7 +9,7 @@ import { requestEngine } from "./engine.ts";
 import { EngineUnavailableError, ExitCode, UsageError, CliError } from "./errors.ts";
 import { writeStderr } from "./output.ts";
 import {
-  createWorktree, headCommit, isDirty, mergeBase, resolveDefaultBase, type Worktree,
+  configOnlyDirty, createWorktree, headCommit, isDirty, mergeBase, resolveDefaultBase, type Worktree,
 } from "./git.ts";
 import { EMPTY_BUILD_HASH, loadBuildEvidence } from "./build.ts";
 import type { ReceiptBuild } from "@shrike/receipts";
@@ -178,7 +178,7 @@ export async function analyzePair(
   const baseCommit = mergeBase(root, baseRef);
   const head = headCommit(root);
   const dirty = isDirty(root);
-  if (dirty && !(booleanFlag(args, "allow-dirty") || options.allowDirty)) {
+  if (dirty && !configOnlyDirty(root) && !(booleanFlag(args, "allow-dirty") || options.allowDirty)) {
     throw new UsageError("working tree is dirty; commit, stash, or pass --allow-dirty");
   }
   let worktree: Worktree | null = null;
