@@ -326,13 +326,16 @@ worktree, baseline, bisect/commit decisions, receipts — runs in the Rust
 (`SHRIKE_HOST=node` keeps the TS loop; ineligible options like `--pr`,
 build evidence, in-place, and removal assertions stay on it). Planner
 removes void reads with declarators, prunes unused import bindings in
-touched files, and returns precise planned spans. Parity gate passed on
-the small fixture: byte-identical trees and receipts equal modulo fixture
-commit hashes/durations/timestamps across hosts. Default batch caps
-raised to 250 symbols/50 files (Phase 8 lever, pulled forward): large
-clean 48s, 6/6 batches verified. Remaining gap to the original ≤0.65×
-agent-wall target is frozen-prompt workflow overhead, not execution —
-see `.plan/retest-results.md` final rerun section.
+touched and untouched files, and returns precise planned spans. Parity
+gate passed on the small fixture: byte-identical trees and receipts equal
+modulo fixture commit hashes/durations/timestamps across hosts. Default
+batch caps raised to 250 symbols/100 files (Phase 8 lever, pulled
+forward): large clean 35s, 4/4 batches verified. Config-only dirtiness
+no longer forces a commit before clean/plan. Remaining gap to the
+original ≤0.65× agent-wall target is frozen-prompt workflow overhead,
+not execution — see `.plan/retest-results.md` decisive rerun section
+(all-runs medians 1.35–1.87× slower agent-wall; product execution
+9.5s small / 35s large).
 
 Decision (2026-12-12): maximize speed with a Rust deletion path. The engine
 already computes byte-exact edits and parse-verifies them

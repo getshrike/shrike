@@ -144,6 +144,43 @@ for the frozen harness) or product surface that absorbs the manual pass
 entirely (unused-import pruning in untouched files) — recorded as the
 next lever, not claimed as done.
 
+## Decisive rerun after clean-loop port + import pruning (2026-12-12)
+
+Since the rerun above: full clean-loop orchestration ported to the Rust
+`cleanLoop` op (TS wrapper renders + falls back), planner prunes unused
+import bindings in touched and untouched files, config-only dirtiness no
+longer forces a commit, and `maxFiles` default rose to 100 (large clean:
+35.5s, 4 batches, orchestrated). Parity gate: small fixture trees
+byte-identical and receipts equal (modulo fixture commits/durations/
+timestamps) across Rust-loop and TS-loop hosts.
+
+Decisive pair (same frozen prompts/build): small LLM 73s vs Shrike 140s;
+medium LLM 201s vs Shrike 186s (0.93×, zero manual deletions needed);
+large LLM 240s vs Shrike 246s (1.03×). Spot-check of the config-dirtiness
+allowance (small): LLM 202s vs Shrike 182s (0.90×) — the agent still
+committed the config per the frozen prompt's instruction, so the lever
+was not exercised by that run.
+
+All-runs medians (5 runs/size/arm, wall seconds):
+
+| size | LLM median | Shrike median | ratio |
+| --- | --- | --- | --- |
+| small | 95 | 178 | 1.87× |
+| medium | 201 | 272 | 1.35× |
+| large | 234 | 344 | 1.47× |
+
+Quality is identical in every run (100% GT recall both arms; liveMiss only
+the contested `lazy*Name` exports; tsc green). Original ≤0.65× agent-wall
+criterion: **not met** (best single run 0.69× at medium). Revised criterion
+(≤LLM at medium+large, ≤1.5× small): met on the decisive medium run,
+missed on decisive small/large and on medians. Product execution is not
+the gap (scan ≤1.2s; clean 9.5s small / 35s large orchestrated; zero
+rejected batches in every Shrike arm since the fixes) — frozen-prompt
+agent workflow overhead is (20–42 exploratory calls vs 8–25 focused LLM
+script calls, plus run variance from agent script bugs on both sides).
+Remaining levers are prompt-path/skill steering and pruning imports in
+files clean never touches, both recorded above rather than claimed done.
+
 ## Honest limitations
 
 - Agent wall times vary a lot run-to-run (medium Shrike 272s baseline vs
