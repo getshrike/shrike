@@ -444,7 +444,7 @@ fn assert_snapshot_invariants(entry: &Entry, snapshot: &GraphSnapshot) {
             let pure_module_edge = snapshot
                 .symbols
                 .iter()
-                .find(|symbol| &symbol.key == *target)
+                .find(|symbol| symbol.key == *target)
                 .is_some_and(|symbol| {
                     symbol.pure_initializer
                         && !symbol.exported

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct PlannedSpanIn {
     pub(crate) file: String,
@@ -19,18 +19,6 @@ pub(crate) struct PlannedSpanIn {
     pub(crate) end_line: u32,
     pub(crate) partial_start: bool,
     pub(crate) partial_end: bool,
-}
-
-impl Default for PlannedSpanIn {
-    fn default() -> Self {
-        Self {
-            file: String::new(),
-            start_line: 0,
-            end_line: 0,
-            partial_start: false,
-            partial_end: false,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -97,8 +85,7 @@ fn contains_guard(text: &str) -> bool {
 
 fn is_import_line(text: &str) -> bool {
     let trimmed = text.trim_start();
-    if trimmed.starts_with("import") {
-        let rest = &trimmed["import".len()..];
+    if let Some(rest) = trimmed.strip_prefix("import") {
         return rest.is_empty() || rest.starts_with([' ', '\t', '"', '\'', '(', '{', '*']);
     }
     if let Some(rest) = trimmed.strip_prefix("export") {
@@ -209,14 +196,14 @@ pub(crate) fn measure(
     let mut details: Vec<OutOfScopeDetail> = Vec::new();
 
     let mut hunk: Vec<(String, u32)> = Vec::new();
-    let mut flush = |hunk: &mut Vec<(String, u32)>,
-                     file: &str,
-                     removed: &mut u32,
-                     required_removed: &mut u32,
-                     added: &mut u32,
-                     oos: &mut u32,
-                     guarded: &mut bool,
-                     details: &mut Vec<OutOfScopeDetail>| {
+    let flush = |hunk: &mut Vec<(String, u32)>,
+                 file: &str,
+                 removed: &mut u32,
+                 required_removed: &mut u32,
+                 added: &mut u32,
+                 oos: &mut u32,
+                 guarded: &mut bool,
+                 details: &mut Vec<OutOfScopeDetail>| {
         if hunk.is_empty() {
             return;
         }
@@ -245,11 +232,10 @@ pub(crate) fn measure(
                     if in_required(file, line) {
                         *required_removed += 1;
                     }
-                } else if text.trim().is_empty()
-                    && (blank_adjacent(file, line) || has_planned_removal)
+                } else if (text.trim().is_empty()
+                    && (blank_adjacent(file, line) || has_planned_removal))
+                    || (has_planned_removal && is_import_line(text))
                 {
-                    *removed += 1;
-                } else if has_planned_removal && is_import_line(text) {
                     *removed += 1;
                 } else {
                     *oos += 1;
@@ -348,9 +334,9 @@ pub(crate) fn measure(
         "out-of-scope-deletion"
     } else if retained_lines > 0 && guarded {
         "guard-and-go"
-    } else if planned_lines > 0 && removed_lines == 0 {
-        "incomplete-deletion"
-    } else if required_lines > 0 && (required_removed as f64) < 0.95 * (required_lines as f64) {
+    } else if (planned_lines > 0 && removed_lines == 0)
+        || (required_lines > 0 && (required_removed as f64) < 0.95 * (required_lines as f64))
+    {
         "incomplete-deletion"
     } else {
         "complete"
