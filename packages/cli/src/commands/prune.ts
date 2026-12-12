@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
@@ -49,6 +49,20 @@ export interface CleanupOptions {
     config: ShrikeConfig;
     tier: VerificationTier;
   }): Promise<CleanupPreparation>;
+}
+
+/** True when `root` looks like the Shrike monorepo itself. */
+export function isOwnRepoRoot(root: string): boolean {
+  try {
+    const manifest: unknown = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    const name = typeof manifest === "object" && manifest !== null && "name" in manifest
+      ? manifest.name
+      : undefined;
+    return (name === "getshrike" || name === "shrike-monorepo")
+      && existsSync(join(root, "packages", "cli", "package.json"));
+  } catch {
+    return false;
+  }
 }
 
 export async function pruneCommand(root: string, args: ParsedArgs): Promise<number> {
@@ -128,7 +142,7 @@ export async function runCleanup(
   rejectUnknownFlags(args, [
     "json", "base", "help", "allow-dirty", "pr", "in-place", "verify", "receipt",
     "dry-run", "no-checks", "build", "require-build-evidence", "run-build",
-    "build-command", "no-client-boundary-leaks", "tier", "timeout", "session", "routes",
+    "build-command", "no-client-boundary-leaks", "tier", "timeout", "allow-root", "session", "routes",
     "accept-baseline-failures",
     ...(options.extraFlags ?? []),
   ]);
@@ -139,6 +153,12 @@ export async function runCleanup(
   }
   if (booleanFlag(args, "no-checks")) {
     throw new UsageError("--no-checks is not supported: a verified deletion requires at least one project check");
+  }
+  // A wrong-root invocation once ran this tool's own check suite against the
+  // Shrike repository and rewrote its node_modules links. Refuse that root
+  // shape explicitly; --allow-root is the deliberate override.
+  if (!booleanFlag(args, "allow-root") && isOwnRepoRoot(root)) {
+    throw new UsageError(`refusing to run ${options.command} in the Shrike repository itself (resolved root ${root}); cd to the target project or pass --allow-root`);
   }
   const config = await loadConfig(root);
   const allowDirty = booleanFlag(args, "allow-dirty") || config.verification.allowDirty;
