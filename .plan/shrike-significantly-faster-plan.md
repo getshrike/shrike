@@ -44,15 +44,18 @@ All must hold on every size, with the harness and prompts unchanged:
    medium ≤ ~106s, large ≤ ~152s at baseline LLM times — recompute against the
    re-test's own LLM-only arm, not these absolutes), and ≤ 0.65× aggregate.
    Stretch goal ≤ 0.5×.
-   **Revised 2026-12-12 after rerun:** measured agent-wall ratios were
+   **Revised 2026-12-12 after reruns:** measured agent-wall ratios were
    1.49× / 0.94× / 0.89× (small/medium/large) with product execution
    (scan+clean) at 9.5s–48s — the gap is frozen-prompt agent workflow
    overhead, not engine/host execution. Criterion revised to: agent wall
    ≤ LLM arm at medium+large and ≤1.5× at small, aggregate ≤1.0×, with
-   clean-applied ≥90% and zero rejected-batch aborts. Met by the rerun
-   (see `.plan/retest-results.md` rerun section). Pursuing the original
-   0.65× would require scope changes to the frozen prompt or new product
-   surface (unused-import pruning in clean), recorded as next levers there.
+   clean-applied ≥90% and zero rejected-batch aborts. Decisive rerun
+   after the loop port + pruning + caps: 1.92× / 0.93× / 1.03×; final
+   rerun 1.07× / 0.69× / 1.08×; all-runs medians 1.67× / 1.13× / 1.63×.
+   Original ≤0.65× not met on any run; revised met on medium/small
+   final runs, missed on large medians. User acceptance of the revised
+   criterion was requested 2026-12-13 (see retest-results decisive
+   section for the full evidence).
 2. **Clean does the work:** ≥ 90% of ground-truth dead symbols removed by
    Shrike-verified batches (commits authored by `clean` on its branch), with
    zero manual/scripted deletions in the Shrike arm. Small residual < 10% may

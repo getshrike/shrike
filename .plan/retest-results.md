@@ -181,6 +181,48 @@ script calls, plus run variance from agent script bugs on both sides).
 Remaining levers are prompt-path/skill steering and pruning imports in
 files clean never touches, both recorded above rather than claimed done.
 
+## Decisive rerun after loop port + pruning + caps (2026-12-12)
+
+Since the rerun above: full clean loop ported to Rust (`cleanLoop` op,
+parity-verified: byte-identical trees, receipts equal modulo fixture
+commits/durations/timestamps), unused-import pruning extended to files
+clean does not otherwise touch, `maxFiles` default 100 (large clean
+35.5s orchestrated, 4 batches), and config-only dirtiness accepted
+(agents still mostly init+commit from prompt habit; the lever was not
+exercised by the frozen prompt path).
+
+Decisive pair (same frozen prompts/build): small LLM 73s vs Shrike 140s;
+medium LLM 201s vs Shrike 186s (0.93×); large LLM 240s vs Shrike 246s
+(1.03×). Final pair (after caps+pruning landed): small LLM 97s vs Shrike
+104s (1.07×); medium LLM 312s vs Shrike 214s (0.69×); large LLM 440s vs
+Shrike 474s (1.08×). Spot-check of the config allowance (small):
+LLM 202s vs Shrike 182s (0.90×) — that agent still committed its config
+per the frozen prompt's instruction, so the allowance itself was not
+the deciding factor.
+
+All-runs medians (6 runs/size/arm, baseline + 2 reruns + decisive +
+spot/final): small 96s vs 160s (1.67×), medium 222.5s vs 251s (1.13×),
+large 237s vs 387s (1.63×). Quality identical in every run (100% GT
+recall both arms; liveMiss only contested `lazy*Name`; tsc green);
+every Shrike arm since the fixes: clean exit 0, 0 rejected batches,
+100% of GT symbols removed by clean itself, manual residue down to
+4–47 unused import bindings in untouched files (small/medium decisive)
+or zero (medium decisive).
+
+Original ≤0.65× agent-wall criterion: **not met** on any run (best
+single-run ratios: 0.69× medium, 0.90× small spot-check, 1.03× large).
+Revised criterion (≤LLM at medium+large, ≤1.5× small): met on the
+decisive/final medium runs, missed on large medians. Product execution
+is not the constraint (scan ≤1.2s; clean 9.5s small / 35s large
+orchestrated); frozen-prompt agent workflow overhead is (exploratory
+scan/plan/explain/dry-run/audit calls vs LLM arms' single scripted
+pass, plus high run variance from agent script bugs on both sides —
+e.g. medium LLM deleter deleting lazy files by dangling-else bug).
+Acceptance of the revised criterion is requested from the user; the
+remaining lever inside product control is steering agents to the
+direct scan→clean path (skill/prompt), which the frozen harness
+deliberately does not change.
+
 ## Honest limitations
 
 - Agent wall times vary a lot run-to-run (medium Shrike 272s baseline vs
