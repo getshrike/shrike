@@ -949,6 +949,37 @@ test("scan --help and help scan print command help instead of the global help", 
   }
 });
 
+test("init scaffolds discovered checks from package.json scripts", () => {
+  const directory = makeRepo("init-checks");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "init-checks",
+      private: true,
+      type: "module",
+      packageManager: "npm@11.0.0",
+      scripts: { typecheck: "tsc --noEmit", test: "node --test" },
+    }));
+    const result = run(directory, ["init"]);
+    assert.equal(result.status, 0, result.stderr);
+    const config = readFileSync(join(directory, "shrike.config.ts"), "utf8");
+    assert.match(config, /command: "npm run typecheck"/);
+    assert.match(config, /command: "npm run test"/);
+    assert.match(config, /reruns: 1/);
+
+    const bare = makeRepo("init-no-checks");
+    try {
+      write(bare, "package.json", JSON.stringify({ name: "init-no-checks", private: true }));
+      const bareResult = run(bare, ["init"]);
+      assert.equal(bareResult.status, 0, bareResult.stderr);
+      assert.match(readFileSync(join(bare, "shrike.config.ts"), "utf8"), /checks: \[\]/);
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("clean --all rejects a branch base", () => {
   const directory = makeRepo("clean-all-base");
   try {
