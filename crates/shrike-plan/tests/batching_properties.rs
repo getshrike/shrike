@@ -397,3 +397,72 @@ fn file_order_packing_is_not_minimal() {
         "the counterexample no longer shows a non-minimal plan"
     );
 }
+
+/// A dead file importing a dead export of a still-live file is one closure:
+/// deleting the export in an earlier batch would break the importer's
+/// remaining references and fail every intermediate check.
+#[test]
+fn dead_importer_and_importee_share_a_group() {
+    let symbols = vec![
+        symbol("src/dead-file.ts", "deadFn", "function"),
+        symbol("src/live.ts", "helper", "function"),
+        symbol("src/live.ts", "liveFn", "function"),
+        symbol("src/other.ts", "unrelated", "function"),
+    ];
+    let edges = vec![EdgeRecord {
+        source: "src/dead-file.ts#deadFn".to_string(),
+        target: "src/live.ts#helper".to_string(),
+        kind: "import".to_string(),
+        certainty: "certain".to_string(),
+        file: "src/dead-file.ts".to_string(),
+        span: Span::new(0, 1, 1, 1),
+    }];
+    let snapshot = snapshot_with_edges(symbols.clone(), edges);
+    let chosen: BTreeSet<String> = [
+        "src/dead-file.ts#deadFn",
+        "src/live.ts#helper",
+        "src/other.ts#unrelated",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    let groups = deletion_groups(&snapshot, &chosen);
+    assert!(
+        groups
+            .iter()
+            .any(|group| group.contains("src/dead-file.ts#deadFn")
+                && group.contains("src/live.ts#helper")),
+        "importer and importee must group together: {groups:?}"
+    );
+    assert!(
+        groups
+            .iter()
+            .all(|group| !group.contains("src/live.ts#liveFn")),
+        "an unselected live symbol never joins a group: {groups:?}"
+    );
+
+    let chosen_symbols: Vec<&SymbolRecord> = symbols
+        .iter()
+        .filter(|symbol| chosen.contains(&symbol.key))
+        .collect();
+    let mut config = EngineConfig::default();
+    config.batch_policy = BatchPolicy {
+        max_symbols: 2,
+        max_files: 10,
+        ..config.batch_policy
+    };
+    let plan = build_plan(&snapshot, &delta(&chosen_symbols), &config);
+    let batch = plan
+        .batches
+        .iter()
+        .find(|batch| batch.symbols.iter().any(|key| key == "src/dead-file.ts#deadFn"))
+        .expect("dead importer is planned");
+    assert!(
+        batch.symbols.iter().any(|key| key == "src/live.ts#helper"),
+        "importer and importee must share a batch: {batch:?}"
+    );
+    assert!(
+        !batch.symbols.iter().any(|key| key == "src/other.ts#unrelated"),
+        "an unrelated symbol stays in its own batch: {batch:?}"
+    );
+}

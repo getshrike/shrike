@@ -160,11 +160,15 @@ impl GraphSnapshot {
 
 /// Group selected deletion candidates that must be removed together.
 ///
-/// Two rules define a group:
+/// Three rules define a group:
 /// - every selected non-re-export symbol in one file, so a declaration and a
 ///   same-file user never split across batches; and
 /// - a named re-export edge whose source and target are both selected, so a
-///   dead declaration stays with the dead barrel specifier that names it.
+///   dead declaration stays with the dead barrel specifier that names it; and
+/// - any other edge whose source and target are both selected, so an importer
+///   and its importee are removed atomically: a dead file that imports a dead
+///   export of a still-live file must not lose the export in an earlier batch
+///   while the import remains, which would fail every intermediate check.
 ///
 /// Re-export aliases are not grouped by their own file: a barrel can hold
 /// aliases for declarations in many files, and grouping them all by the barrel
@@ -203,7 +207,7 @@ pub fn deletion_groups(
         }
     }
     for edge in &snapshot.edges {
-        if edge.kind != "re-export" || edge.source == edge.target {
+        if edge.source == edge.target {
             continue;
         }
         let (source, target) = (edge.source.as_str(), edge.target.as_str());
