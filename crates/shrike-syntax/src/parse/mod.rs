@@ -162,6 +162,7 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
                     re_exports: Vec::new(),
                     export_alls: Vec::new(),
                     module_refs: ModuleRefs::default(),
+                    void_refs: Vec::new(),
                     type_refs: Vec::new(),
                     type_imports: Vec::new(),
                     ambient_modules: Vec::new(),
@@ -224,6 +225,7 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
             re_exports: Vec::new(),
             export_alls: Vec::new(),
             module_refs: ModuleRefs::default(),
+            void_refs: Vec::new(),
             type_refs: Vec::new(),
             type_imports: Vec::new(),
             ambient_modules: Vec::new(),
@@ -286,6 +288,7 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
         re_exports: Vec::new(),
         export_alls: Vec::new(),
         module_refs: ModuleRefs::default(),
+        void_refs: Vec::new(),
         type_refs: Vec::new(),
         type_imports: Vec::new(),
         ambient_modules: Vec::new(),
@@ -337,6 +340,8 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
     refs::narrow_dynamic_bindings(&mut summary);
     assertion_uses::narrow_assertion_bindings(&program, &mut summary);
     refs::mark_local_exports(&mut summary);
+    declarations::mark_trivial_module_refs(&program, &mut summary);
+    summary.void_refs = declarations::collect_void_refs(&program, source, &line_index);
     refs::finalize_refs(&mut summary);
     summary.component_props = component_props::collect(&program, source, &line_index, &summary);
     summary.component_contracts =

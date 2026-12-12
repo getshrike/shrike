@@ -3,7 +3,9 @@
 
 mod analyze;
 mod cache;
+mod cleanloop;
 mod cleanup;
+mod coverage;
 mod dispatch;
 mod edits;
 mod git;
@@ -12,5 +14,6 @@ mod manifests;
 mod optin;
 mod payloads;
 mod snapshot;
+mod verify;
 
 pub use crate::dispatch::{DispatchResult, dispatch, write_response};

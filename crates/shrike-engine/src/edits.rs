@@ -12,7 +12,7 @@
 //! could write over the user's source.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use shrike_core::{ShrikeError, ShrikeResult, Span};
@@ -201,6 +201,39 @@ pub(crate) fn compute(
     }
     files.extend(whole.iter().copied());
     files.extend(importers);
+    // Files with no selected symbols can still carry unused import bindings
+    // the batch should prune (the `*Config` shape in otherwise-live files).
+    // Discover them by parsing untouched eligible files once here.
+    let no_selected: BTreeSet<&str> = BTreeSet::new();
+    let mut discovery: Vec<&str> = Vec::new();
+    for record in &snapshot.files {
+        if files.contains(record.path.as_str()) || record.generated {
+            continue;
+        }
+        let Ok(path) = safe_path(root, &record.path) else {
+            continue;
+        };
+        let Ok(Some((_source, summary))) = read_summary(&record.path, &path) else {
+            continue;
+        };
+        if summary.parse_status != ParseStatus::Ok {
+            continue;
+        }
+        let Some(used) = used_binding_names(&summary, &record.path, &no_selected) else {
+            continue;
+        };
+        let has_unused = summary
+            .imports
+            .iter()
+            .flat_map(|import| &import.bindings)
+            .any(|binding| {
+                binding.kind != BindingKind::Namespace && !used.contains(&binding.local)
+            });
+        if has_unused {
+            discovery.push(record.path.as_str());
+        }
+    }
+    files.extend(discovery);
 
     let mut results = Vec::new();
     for file in files {
@@ -333,6 +366,56 @@ struct FileEdges<'a> {
     binding: &'a [EditSpan],
 }
 
+/// Names referenced by retained code: module-level refs (top-level
+/// statements) plus every retained declaration's own references and local
+/// exports. Bindings outside this set are unused after the batch; abstain
+/// entirely (`None`) when the file has unknown constructs (eval/dynamic
+/// reads) that could reference a binding invisibly.
+fn used_binding_names(
+    summary: &FileSummary,
+    file: &str,
+    selected_in_file: &BTreeSet<&str>,
+) -> Option<BTreeSet<String>> {
+    if !summary.unknown.is_empty() {
+        return None;
+    }
+    let mut used: BTreeSet<String> = BTreeSet::new();
+    let extend_refs = |refs: &shrike_syntax::ModuleRefs, used: &mut BTreeSet<String>| {
+        used.extend(refs.identifiers.iter().cloned());
+        used.extend(refs.module_identifiers.iter().cloned());
+        used.extend(refs.free.iter().cloned());
+        used.extend(refs.module_free.iter().cloned());
+        used.extend(refs.members.iter().map(|member| member.object.clone()));
+        used.extend(refs.jsx.iter().cloned());
+        used.extend(refs.module_jsx.iter().cloned());
+    };
+    extend_refs(&summary.module_refs, &mut used);
+    for declaration in &summary.declarations {
+        let keys: Vec<String> = if declaration.default {
+            vec![format!("{file}#default")]
+        } else {
+            declaration
+                .names
+                .iter()
+                .map(|name| format!("{file}#{name}"))
+                .collect()
+        };
+        let retained = !keys
+            .iter()
+            .all(|key| selected_in_file.contains(key.as_str()));
+        if retained {
+            extend_refs(&declaration.references, &mut used);
+        }
+    }
+    used.extend(
+        summary
+            .local_exports
+            .iter()
+            .map(|export| export.local.clone()),
+    );
+    Some(used)
+}
+
 fn plan_file(
     file: &str,
     source: &str,
@@ -352,7 +435,15 @@ fn plan_file(
         .filter(|key| selected.contains(key))
         .collect();
     let no_imports = binding.is_empty() && targets.is_none_or(|targets| targets.is_empty());
-    if selected_in_file.is_empty() && no_imports {
+    let used_names = used_binding_names(summary, file, &selected_in_file);
+    let has_unused_bindings = used_names.as_ref().is_some_and(|used| {
+        summary
+            .imports
+            .iter()
+            .flat_map(|import| &import.bindings)
+            .any(|binding| binding.kind != BindingKind::Namespace && !used.contains(&binding.local))
+    });
+    if selected_in_file.is_empty() && no_imports && !has_unused_bindings {
         return Ok(Vec::new());
     }
     if summary.parse_status != ParseStatus::Ok {
@@ -374,7 +465,22 @@ fn plan_file(
     planner.local_exports(&summary.local_exports)?;
     planner.re_exports(&summary.re_exports)?;
     planner.export_alls(&summary.export_alls)?;
-    planner.imports(&summary.imports, targets, binding)?;
+    planner.imports(&summary.imports, targets, binding, used_names.as_ref())?;
+    // Remove trivial void/bare reads of deleted bindings with them: leaving
+    // `void name;` behind after removing its declarator breaks the parse
+    // validation below (and the typecheck after it).
+    let removed_names: BTreeSet<&str> = selected_in_file
+        .iter()
+        .filter_map(|key| key.split_once('#').map(|(_, name)| name))
+        .collect();
+    for void_ref in &summary.void_refs {
+        if removed_names.contains(void_ref.name.as_str()) {
+            planner.edits.push(TextEdit::remove(
+                void_ref.statement_span.start as usize,
+                void_ref.statement_span.end as usize,
+            ));
+        }
+    }
     planner.require_coverage(&selected_in_file)?;
 
     let mut edits = planner.edits;
@@ -586,6 +692,7 @@ impl Planner<'_> {
         imports: &[ImportRecord],
         targets: Option<&BTreeMap<(u32, u32), Vec<&str>>>,
         edges: &[EditSpan],
+        used_names: Option<&BTreeSet<String>>,
     ) -> ShrikeResult<()> {
         for import in imports {
             if import.bindings.is_empty() {
@@ -633,6 +740,26 @@ impl Planner<'_> {
                     })
                 })
                 .collect();
+            // Prune bindings nothing in the file references (the unused
+            // `Config` import shape), but keep at least one binding so the
+            // import statement — and its module-load side effects — survives
+            // when every binding is unused. Namespace bindings are never
+            // pruned here for the same reason.
+            let mut deleted = deleted;
+            if let Some(used) = used_names {
+                let unused: Vec<&ImportBinding> = import
+                    .bindings
+                    .iter()
+                    .filter(|binding| {
+                        binding.kind != BindingKind::Namespace
+                            && !used.contains(&binding.local)
+                            && !deleted.iter().any(|d| d.span == binding.span)
+                    })
+                    .collect();
+                if !unused.is_empty() && deleted.len() + unused.len() < import.bindings.len() {
+                    deleted.extend(unused);
+                }
+            }
             if deleted.is_empty() {
                 continue;
             }
@@ -1000,6 +1127,187 @@ fn line_count(bytes: &[u8]) -> u32 {
     let newlines = bytes.iter().filter(|byte| **byte == b'\n').count();
     let lines = newlines + usize::from(!bytes.ends_with(b"\n"));
     u32::try_from(lines).unwrap_or(u32::MAX)
+}
+
+/// Per-file outcome of an applied deletion batch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ApplyFileOutcome {
+    pub(crate) file: String,
+    pub(crate) deleted: bool,
+    pub(crate) lines_removed: u32,
+}
+
+/// Outcome of `apply`: every staged write succeeded or none was attempted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ApplyOutcome {
+    pub(crate) files: Vec<ApplyFileOutcome>,
+    pub(crate) lines_removed: u32,
+    /// Exact line spans the edits touched, for deletion-coverage accounting.
+    /// Derived from the planner's byte ranges, so leading comments and
+    /// void-read statements removed with a declaration are in scope.
+    pub(crate) planned_spans: Vec<PlannedSpanOut>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PlannedSpanOut {
+    pub(crate) file: String,
+    pub(crate) start_line: u32,
+    pub(crate) end_line: u32,
+}
+
+fn byte_line(bytes: &[u8], offset: usize) -> u32 {
+    let bounded = offset.min(bytes.len());
+    1 + u32::try_from(
+        bytes[..bounded]
+            .iter()
+            .filter(|byte| **byte == b'\n')
+            .count(),
+    )
+    .unwrap_or(u32::MAX)
+}
+
+pub(crate) fn resolve_inside_public(root: &Path, file: &str) -> ShrikeResult<PathBuf> {
+    resolve_inside(root, file)
+}
+
+fn resolve_inside(root: &Path, file: &str) -> ShrikeResult<PathBuf> {
+    let normalized = file.replace('\\', "/");
+    let clean = normalized.trim_start_matches("./");
+    let drive = clean.as_bytes().get(1) == Some(&b':');
+    if clean.is_empty() || clean.starts_with('/') || drive {
+        return Err(ShrikeError::Protocol(format!(
+            "invalid file path for apply: {file}"
+        )));
+    }
+    let mut target = root.to_path_buf();
+    for part in clean
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+    {
+        if part == ".." {
+            return Err(ShrikeError::Protocol(format!(
+                "path traversal is not allowed: {file}"
+            )));
+        }
+        target.push(part);
+    }
+    if !target.starts_with(root) {
+        return Err(ShrikeError::Protocol(format!(
+            "path escapes the repository: {file}"
+        )));
+    }
+    Ok(target)
+}
+
+/// Plan and apply a deletion batch inside `root`.
+///
+/// Every file is staged in memory and validated (source byte length against
+/// the plan, edit ranges ascending within bounds, edited length against the
+/// planner's measurement) before the first write, so a bad plan can never
+/// leave the tree half-patched — the same contract the TS applier enforced,
+/// now enforced where the edits are computed.
+pub(crate) fn apply_batch(
+    root: &Path,
+    snapshot: &Snapshot,
+    symbols: &[String],
+    whole_files: &[String],
+) -> ShrikeResult<ApplyOutcome> {
+    let planned = compute(root, snapshot, symbols, whole_files)?;
+    let mut writes: Vec<(PathBuf, Option<String>)> = Vec::new();
+    let mut files = Vec::new();
+    let mut planned_spans: Vec<PlannedSpanOut> = Vec::new();
+    let mut lines_removed = 0u32;
+    for edit in &planned {
+        let path = resolve_inside(root, &edit.file)?;
+        if edit.delete {
+            if !edit.edits.is_empty() || edit.edited_bytes != 0 {
+                return Err(ShrikeError::Protocol(format!(
+                    "invalid edit plan for {}: whole-file deletion with partial edits",
+                    edit.file
+                )));
+            }
+            // Count lines from the bytes actually removed, not the snapshot
+            // record (which counts a trailing newline as an extra line).
+            let end_line = std::fs::read(&path)
+                .map_or(edit.lines_removed, |bytes| line_count(&bytes))
+                .max(1);
+            planned_spans.push(PlannedSpanOut {
+                file: edit.file.clone(),
+                start_line: 1,
+                end_line,
+            });
+            writes.push((path, None));
+        } else {
+            let bytes = std::fs::read(&path)?;
+            if bytes.len() != edit.source_bytes {
+                return Err(ShrikeError::Protocol(format!(
+                    "source is {} bytes, analysis expected {}: {}",
+                    bytes.len(),
+                    edit.source_bytes,
+                    edit.file
+                )));
+            }
+            let source = String::from_utf8(bytes).map_err(|error| {
+                ShrikeError::Protocol(format!("{} is not valid UTF-8: {error}", edit.file))
+            })?;
+            let mut output = String::with_capacity(edit.edited_bytes);
+            let mut cursor = 0usize;
+            for change in &edit.edits {
+                if change.start_byte < cursor
+                    || change.end_byte < change.start_byte
+                    || change.end_byte > source.len()
+                {
+                    return Err(ShrikeError::Protocol(format!(
+                        "invalid edit range in {}",
+                        edit.file
+                    )));
+                }
+                output.push_str(&source[cursor..change.start_byte]);
+                output.push_str(&change.replacement);
+                cursor = change.end_byte;
+            }
+            output.push_str(&source[cursor..]);
+            if output.len() != edit.edited_bytes {
+                return Err(ShrikeError::Protocol(format!(
+                    "edited length mismatch for {}",
+                    edit.file
+                )));
+            }
+            for change in &edit.edits {
+                let start_line = byte_line(source.as_bytes(), change.start_byte);
+                let end_line = byte_line(
+                    source.as_bytes(),
+                    change.end_byte.saturating_sub(1).max(change.start_byte),
+                );
+                planned_spans.push(PlannedSpanOut {
+                    file: edit.file.clone(),
+                    start_line,
+                    end_line: end_line.max(start_line),
+                });
+            }
+            writes.push((path, Some(output)));
+        }
+        lines_removed += edit.lines_removed;
+        files.push(ApplyFileOutcome {
+            file: edit.file.clone(),
+            deleted: edit.delete,
+            lines_removed: edit.lines_removed,
+        });
+    }
+    for (path, content) in writes {
+        match content {
+            Some(text) => std::fs::write(&path, text)?,
+            None => std::fs::remove_file(&path)?,
+        }
+    }
+    Ok(ApplyOutcome {
+        files,
+        lines_removed,
+        planned_spans,
+    })
 }
 
 #[cfg(test)]
@@ -1380,10 +1688,27 @@ mod tests {
                                                     .map(|binding| binding.local.clone())
                                             })
                                             .collect();
-                                        let mut expected: BTreeSet<String> =
-                                            remaining_named.iter().cloned().collect();
+                                        // The planner also prunes named bindings
+                                        // nothing references (keeping at least one
+                                        // binding overall), so the oracle filters
+                                        // mask-kept names by body references.
+                                        let referenced: BTreeSet<String> = summary
+                                            .module_refs
+                                            .module_identifiers
+                                            .iter()
+                                            .cloned()
+                                            .chain(summary.module_refs.identifiers.iter().cloned())
+                                            .collect();
+                                        let mut expected: BTreeSet<String> = remaining_named
+                                            .iter()
+                                            .filter(|name| referenced.contains(*name))
+                                            .cloned()
+                                            .collect();
                                         if default_present && !remove_default {
                                             expected.insert("impl".to_string());
+                                        } else if expected.is_empty() && !remaining_named.is_empty()
+                                        {
+                                            expected = remaining_named.iter().cloned().collect();
                                         }
                                         if remaining_locals != expected {
                                             failures.push(format!(
@@ -1932,6 +2257,140 @@ mod tests {
         assert_eq!(
             apply_all(temp.path(), &edits)[0].1,
             "export function live() {}\n"
+        );
+    }
+
+    #[test]
+    fn apply_removes_same_line_void_read_with_its_declarator() {
+        let temp = tempdir().expect("tempdir");
+        let source = "const note = 'mention'; void note;\nexport const live = 1;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "note"), symbol("a.ts", "live")],
+            ..Snapshot::default()
+        };
+        let outcome = super::apply_batch(temp.path(), &snapshot, &["a.ts#note".to_string()], &[])
+            .expect("apply");
+        let written = fs::read_to_string(temp.path().join("a.ts")).expect("read back");
+        assert!(
+            !written.contains("void note"),
+            "the void read must not dangle: {written:?}"
+        );
+        assert!(written.contains("export const live = 1;"), "{written:?}");
+        assert_eq!(outcome.files.len(), 1);
+    }
+
+    #[test]
+    fn apply_prunes_unused_import_bindings_but_keeps_the_import() {
+        let temp = tempdir().expect("tempdir");
+        let source = "import { used, unusedCfg } from './b';\n\
+                      export const live = used;\n\
+                      export const dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "live"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        let outcome = super::apply_batch(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[])
+            .expect("apply");
+        let written = fs::read_to_string(temp.path().join("a.ts")).expect("read back");
+        assert_eq!(
+            written, "import { used } from './b';\nexport const live = used;\n",
+            "unused binding pruned, used binding and import kept"
+        );
+        assert_eq!(outcome.files.len(), 1);
+    }
+
+    #[test]
+    fn apply_keeps_unused_bindings_when_file_has_unknown_constructs() {
+        let temp = tempdir().expect("tempdir");
+        let source = "import { used, unusedCfg } from './b';\n\
+                      eval('1');\n\
+                      export const live = used;\n\
+                      export const dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "live"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        super::apply_batch(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]).expect("apply");
+        let written = fs::read_to_string(temp.path().join("a.ts")).expect("read back");
+        assert!(
+            written.contains("unusedCfg"),
+            "abstains on unknown constructs so bindings stay: {written:?}"
+        );
+        assert!(
+            !written.contains("dead = 2"),
+            "dead export still removed: {written:?}"
+        );
+    }
+
+    #[test]
+    fn apply_prunes_unused_imports_in_untouched_files_too() {
+        let temp = tempdir().expect("tempdir");
+        let source_a = "import { used, unusedCfg } from './b';\nexport const live = used;\n";
+        let source_b = "export const used = 1;\nexport const dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source_a).expect("write a");
+        fs::write(temp.path().join("b.ts"), source_b).expect("write b");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source_a), file_record("b.ts", source_b)],
+            symbols: vec![
+                symbol("a.ts", "live"),
+                symbol("b.ts", "used"),
+                symbol("b.ts", "dead"),
+            ],
+            ..Snapshot::default()
+        };
+        super::apply_batch(temp.path(), &snapshot, &["b.ts#dead".to_string()], &[]).expect("apply");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.ts")).expect("read a"),
+            "import { used } from './b';\nexport const live = used;\n"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("b.ts")).expect("read b"),
+            "export const used = 1;\n"
+        );
+    }
+
+    #[test]
+    fn apply_writes_spliced_files_and_reports_lines() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const live = 1, dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "live"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        let outcome = super::apply_batch(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[])
+            .expect("apply");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.ts")).expect("read back"),
+            "export const live = 1;\n"
+        );
+        assert_eq!(outcome.files.len(), 1);
+        assert!(!outcome.files[0].deleted);
+    }
+
+    #[test]
+    fn apply_refuses_stale_source_without_writing() {
+        let temp = tempdir().expect("tempdir");
+        let source = "export const live = 1, dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "live"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        fs::write(temp.path().join("a.ts"), "export const changed = 3;\n").expect("rewrite");
+        let result = super::apply_batch(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]);
+        assert!(result.is_err(), "stale source must fail closed");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.ts")).expect("read back"),
+            "export const changed = 3;\n"
         );
     }
 }

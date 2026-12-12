@@ -1,21 +1,23 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
-import { loadConfig, engineConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { cacheDirectory, CONFIG_FILES, loadConfig, engineConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { writeScaffoldedConfig } from "./basic.ts";
+import { VERSION } from "../version.ts";
 import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts";
 import { formatCount, writeHuman, writeJson, writeStderr } from "../output.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
-import { commitAll, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDependencies, listRemotes, pullRequestBase, remoteRefArgs, restoreAll, type WorktreeEnvironment } from "../git.ts";
+import { commitAll, configOnlyDirty, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDependencies, listRemotes, pullRequestBase, remoteRefArgs, restoreAll, type WorktreeEnvironment } from "../git.ts";
 import {
-  classifyCheck, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
+  classifyCheck, detectPackageManager, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
   runChecks, selectTests, selectedTestCheck,
-  type ComparedCheck, type PlannedSpan,
+  type CheckResult, type ComparedCheck, type PlannedSpan,
 } from "@shrike/verifier";
 import {
-  readReceipt, renderPrBody, renderReceiptComment, writeReceipt,
+  captureEnvironment, readReceipt, renderPrBody, renderReceiptComment, writeReceipt,
   type ReceiptDeletionCoverage, type ReceiptRemovalAssertion, type ReceiptRejection,
 } from "@shrike/receipts";
 import { analyze, analyzePair, toReceiptBuild, type AnalysisPair } from "../session.ts";
@@ -25,7 +27,7 @@ import {
   bisectBatch, blockingChecks, compareChecks, deletionCoverageRejection, makeReceipt, parseTier, rejectionsFor,
   subsetBatch, type BatchLike,
 } from "../receipts.ts";
-import { applySymbols, contentLineCount, writePatch } from "../apply.ts";
+import { applySymbols, applySymbolsDetailed, contentLineCount, writePatch } from "../apply.ts";
 import { createRemovalAssertion } from "../assertion.ts";
 import { renderPlan } from "../render.ts";
 import type { Plan, Snapshot } from "../cli-types.ts";
@@ -49,6 +51,20 @@ export interface CleanupOptions {
     config: ShrikeConfig;
     tier: VerificationTier;
   }): Promise<CleanupPreparation>;
+}
+
+/** True when `root` looks like the Shrike monorepo itself. */
+export function isOwnRepoRoot(root: string): boolean {
+  try {
+    const manifest: unknown = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    const name = typeof manifest === "object" && manifest !== null && "name" in manifest
+      ? manifest.name
+      : undefined;
+    return (name === "getshrike" || name === "shrike-monorepo")
+      && existsSync(join(root, "packages", "cli", "package.json"));
+  } catch {
+    return false;
+  }
 }
 
 export async function pruneCommand(root: string, args: ParsedArgs): Promise<number> {
@@ -128,7 +144,7 @@ export async function runCleanup(
   rejectUnknownFlags(args, [
     "json", "base", "help", "allow-dirty", "pr", "in-place", "verify", "receipt",
     "dry-run", "no-checks", "build", "require-build-evidence", "run-build",
-    "build-command", "no-client-boundary-leaks", "tier", "session", "routes",
+    "build-command", "no-client-boundary-leaks", "tier", "timeout", "allow-root", "session", "routes",
     "accept-baseline-failures",
     ...(options.extraFlags ?? []),
   ]);
@@ -140,12 +156,142 @@ export async function runCleanup(
   if (booleanFlag(args, "no-checks")) {
     throw new UsageError("--no-checks is not supported: a verified deletion requires at least one project check");
   }
+  // A wrong-root invocation once ran this tool's own check suite against the
+  // Shrike repository and rewrote its node_modules links. Refuse that root
+  // shape explicitly; --allow-root is the deliberate override.
+  if (!booleanFlag(args, "allow-root") && isOwnRepoRoot(root)) {
+    throw new UsageError(`refusing to run ${options.command} in the Shrike repository itself (resolved root ${root}); cd to the target project or pass --allow-root`);
+  }
+  // Auto-scaffold on first mutating clean: with no config file present,
+  // write the same scaffold `init` would (discovered checks included) so
+  // agents skip the init → edit → commit detour. Config-only dirtiness is
+  // accepted by the gates below, and dry-runs stay read-only.
+  if (!booleanFlag(args, "dry-run") && !CONFIG_FILES.some((name) => existsSync(join(root, name)))) {
+    writeScaffoldedConfig(root);
+  }
   const config = await loadConfig(root);
   const allowDirty = booleanFlag(args, "allow-dirty") || config.verification.allowDirty;
-  if (isDirty(root) && !allowDirty) {
-    throw new UsageError(`${options.command} requires a clean working tree`);
+  if (isDirty(root) && !configOnlyDirty(root) && !allowDirty) {
+    throw new UsageError(`${options.command} requires a clean working tree (commit or stash your changes first — an edited shrike.config.ts alone is fine — or pass --allow-dirty)`);
   }
   const tier = parseTier(stringFlag(args, "tier"), config.verification.tier);
+  const timeoutFlag = stringFlag(args, "timeout");
+  const batchTimeoutMs = timeoutFlag === undefined ? undefined : Number.parseInt(timeoutFlag, 10);
+  if (timeoutFlag !== undefined && (!Number.isFinite(batchTimeoutMs) || (batchTimeoutMs ?? 0) <= 0)) {
+    throw new UsageError("--timeout expects a positive millisecond value");
+  }
+  // Rust host path: the engine executes the whole clean loop (prepare,
+  // worktree, baseline, batches, bisect, commits, receipts) in one call.
+  // Eligible only for the plain worktree flow; anything richer (build
+  // evidence, removal assertions, --with analyses, session, in-place, --pr)
+  // keeps the TS loop below. Pre-flight engine errors fall through to it —
+  // the op contract is that errors before the first commit are safe to retry.
+  const dirtyNow = isDirty(root);
+  const rustLoopEligible = process.env.SHRIKE_HOST !== "node"
+    && !booleanFlag(args, "dry-run")
+    && !booleanFlag(args, "pr")
+    && !booleanFlag(args, "in-place")
+    && !booleanFlag(args, "session")
+    && config.verification.mode === "worktree"
+    && (!dirtyNow || configOnlyDirty(root))
+    && !config.cleanup.requireRemovalAssertion
+    && stringFlag(args, "build") === undefined
+    && !config.build.evidence
+    && !config.build.requireEvidence
+    && !booleanFlag(args, "run-build")
+    && !booleanFlag(args, "require-build-evidence")
+    && !booleanFlag(args, "build-command")
+    && stringFlag(args, "with") === undefined;
+  if (rustLoopEligible) {
+    const checks = config.checks.length > 0 ? config.checks : detectRepositoryChecks(root, { tier });
+    if (checks.length === 0) {
+      throw new CliError(
+        ExitCode.COULD_NOT_RUN,
+        "no-checks",
+        "no verification checks were found; configure checks or add typecheck/lint/test scripts",
+      );
+    }
+    try {
+      const out = await requestEngine<{
+        plan: Plan;
+        outcome: string;
+        receipts: string[];
+        branch: string | null;
+        worktree: string | null;
+        verifiedSymbols: number;
+        rejectedBatches: number;
+        checks: string[];
+        exitCode: number;
+        error: string | null;
+        recovery: { snapshotPath: string; restoreCommand: string } | null;
+        quarantined: Array<{ kind: string; batchId: string; symbols: string[]; reason: string; checks: string[] }>;
+        humanLines: string[];
+      }>("cleanLoop", {
+        root,
+        config: engineConfig(config),
+        cacheDir: cacheDirectory(root, config),
+        scope: options.scope === "current" ? "current" : "branch",
+        baseRef: stringFlag(args, "base") ?? null,
+        dirty: dirtyNow,
+        checks,
+        timeoutMs: batchTimeoutMs ?? null,
+        acceptBaselineFailures: booleanFlag(args, "accept-baseline-failures"),
+        tier,
+        branchPrefix: config.pr.branchPrefix,
+        baselinePath: config.verification.baselinePath,
+        environment: captureEnvironment({ packageManager: detectPackageManager(root) }),
+        toolVersion: VERSION,
+      });
+      const relativizedReceipts = out.receipts.map((path) => relative(root, path)).sort();
+      if (booleanFlag(args, "json")) {
+        const output: Record<string, unknown> = out.plan.batches.length === 0 && options.scope !== "current"
+          ? { plan: out.plan, outcome: out.outcome }
+          : {
+              plan: out.plan,
+              outcome: out.outcome,
+              receipts: relativizedReceipts,
+              branch: out.branch,
+              worktree: out.worktree ? relative(root, out.worktree) : null,
+              verifiedSymbols: out.verifiedSymbols,
+              rejectedBatches: out.rejectedBatches,
+              checks: out.checks,
+            };
+        if (options.scope === "current" && out.plan.batches.length > 0) output.scope = "current";
+        else if (options.scope === "current") output.scope = "current";
+        if (out.error) output.error = out.error;
+        if (out.recovery) output.recovery = out.recovery;
+        writeJson(output);
+        return out.exitCode;
+      }
+      for (const line of out.humanLines) writeHuman(line);
+      if (out.exitCode === 5) {
+        writeStderr(`Shrike: ${out.error ?? "revert failed"}`);
+        if (out.recovery) writeStderr(`Restore with: ${out.recovery.restoreCommand}`);
+        return out.exitCode;
+      }
+      if (out.exitCode === 4 && out.error) {
+        throw new CliError(ExitCode.COULD_NOT_RUN, "clean-loop", out.error);
+      }
+      writeHuman(`Shrike: ${formatCount(out.verifiedSymbols, "symbol")} verified on ${out.branch}.`);
+      if (out.worktree) writeHuman(`Worktree: ${out.worktree}`);
+      if (relativizedReceipts.length > 0) {
+        writeHuman(`Receipts: ${relativizedReceipts.join(", ")} (${formatCount(relativizedReceipts.length, "batch", "batches")})`);
+      }
+      if (out.rejectedBatches > 0) writeHuman(`Rejected batches: ${out.rejectedBatches}; changes were reverted.`);
+      if (options.command === "clean") {
+        writeHuman("Next:");
+        const first = relativizedReceipts[0];
+        if (first) writeHuman(`  npx getshrike receipt ${first.split("/").at(-1)?.replace(/\.json$/, "") ?? ""}`);
+        writeHuman(`  gh pr create --draft --head ${out.branch}`);
+      } else {
+        writeHuman(`Open a draft PR with: gh pr create --draft --head ${out.branch}`);
+      }
+      return out.exitCode;
+    } catch (error) {
+      if (error instanceof CliError && error.code === "clean-loop") throw error;
+      // Pre-flight engine failure: fall through to the TS loop.
+    }
+  }
   const prepared = await options.prepare({ root, args, config, tier });
   const { pair, plan, snapshot } = prepared;
   const wholeFiles = prepared.wholeFiles ?? new Set<string>();
@@ -194,8 +340,8 @@ export async function runCleanup(
     return ExitCode.FINDINGS;
   }
   const useWorktree = config.verification.mode === "worktree" && !booleanFlag(args, "in-place");
-  if (pair.dirty && useWorktree) {
-    throw new UsageError("worktree verification requires a clean tree; use --in-place with --allow-dirty");
+  if (pair.dirty && useWorktree && !configOnlyDirty(root)) {
+    throw new UsageError("worktree verification requires a clean tree; commit or stash your changes first, or use --in-place with --allow-dirty");
   }
   const acceptBaselineFailures = booleanFlag(args, "accept-baseline-failures");
   const worktree = useWorktree ? createBranchWorktree(root, branch, pair.headCommit) : null;
@@ -237,12 +383,31 @@ export async function runCleanup(
     let outcome: string = "verified";
     let hadRejection = false;
     let rejectedBatches = 0;
+    let verifiedSymbols = 0;
+    if (!booleanFlag(args, "json") && !booleanFlag(args, "quiet")) {
+      writeHuman(`Shrike: root ${root}; checks: ${checks.map((check) => check.name).join(", ")}`);
+    }
     const receipts: string[] = [];
 
     const compare = async (): Promise<ComparedCheck[]> =>
       compareChecks(await runChecks(checks, { cwd: workingRoot }), baseline);
-    const measurePatch = (patchPath: string, planned: PlannedSpan[]) =>
-      measureDeletion(readFileSync(join(root, patchPath), "utf8"), planned);
+    const measurePatch = async (patchPath: string, planned: PlannedSpan[]): Promise<ReceiptDeletionCoverage> => {
+      const patch = readFileSync(join(root, patchPath), "utf8");
+      if (process.env.SHRIKE_HOST !== "node") {
+        try {
+          return await requestEngine<ReceiptDeletionCoverage>("measureDeletion", { patch, planned });
+        } catch {
+          // Older engine without the op: measure in-process below.
+        }
+      }
+      return measureDeletion(patch, planned);
+    };
+    const quarantineHint = (symbols: string[]): string => {
+      const shown = symbols.slice(0, 5).join(", ");
+      const more = symbols.length > 5 ? `, +${symbols.length - 5} more` : "";
+      const first = symbols[0] ?? "";
+      return `  Quarantined: ${shown}${more}. Inspect with \`shrike explain ${first}\`; suppress with // shrike-ignore-next-line unused-export -- <reason> above the declaration.`;
+    };
     const restore = (): void => {
       try {
         restoreAll(workingRoot);
@@ -268,19 +433,29 @@ export async function runCleanup(
         );
       }
     };
+    let snapshotCache: { head: string; snapshot: Snapshot } | null = null;
     const restoreAndAnalyze = async (): Promise<Snapshot> => {
       restore();
       // Batching plans spans against the tree at plan time. Each committed
       // batch advances HEAD, so a file that contributes symbols to more than
       // one batch (a barrel, or a file whose declarations are split by
       // re-export edges) has moved by the next batch. Re-analyze the restored
-      // tree so every edit uses current byte offsets and line numbers.
+      // tree so every edit uses current byte offsets and line numbers — but
+      // only when HEAD moved: rejected batches restore the same tree, and
+      // re-analyzing it per batch dominated clean time on large repos.
+      if (useWorktree) {
+        const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: workingRoot, encoding: "utf8" }).trim();
+        if (snapshotCache?.head === head) return snapshotCache.snapshot;
+        const snapshot = await analyze(workingRoot, config);
+        snapshotCache = { head, snapshot };
+        return snapshot;
+      }
       return analyze(workingRoot, config);
     };
-    const applyAndCompare = async (symbols: string[], batch: BatchLike): Promise<{ compared: ComparedCheck[]; blocking: ComparedCheck[]; lines: number; planned: PlannedSpan[]; selectedTests?: string[] }> => {
+    const applyAndCompare = async (symbols: string[], batch: BatchLike): Promise<{ compared: ComparedCheck[]; blocking: ComparedCheck[]; lines: number; planned: PlannedSpan[]; selectedTests?: string[]; coverage?: ReceiptDeletionCoverage }> => {
       const currentSnapshot = await restoreAndAnalyze();
       const batchWholeFiles = batch.files.filter((file) => wholeFiles.has(file));
-      const planned: PlannedSpan[] = symbols.flatMap((key) => {
+      let planned: PlannedSpan[] = symbols.flatMap((key) => {
         const symbol = currentSnapshot.symbols.find((candidate) => candidate.key === key);
         if (!symbol) return [];
         const startLine = Math.max(1, symbol.span.line);
@@ -327,7 +502,83 @@ export async function runCleanup(
         }
         planned.push({ file, startLine: 1, endLine: Math.max(1, lines) });
       }
-      const lines = await applySymbols(workingRoot, currentSnapshot, symbols, { wholeFiles: batchWholeFiles });
+      // Rust host path: apply + checks + coverage in one engine call. The
+      // TS path below remains the fallback (SHRIKE_HOST=node, or an older
+      // engine without the op). Engine writes are staged all-or-nothing, so
+      // falling through after an engine error cannot double-apply.
+      if (process.env.SHRIKE_HOST !== "node") {
+        try {
+          const selected = selectTests(currentSnapshot, symbols);
+          const selection = selectedTestCheck(
+            workingRoot,
+            readPackageScripts(workingRoot).test,
+            selected,
+          );
+          const verified = await requestEngine<{
+            linesRemoved: number;
+            plannedSpans: PlannedSpan[];
+            selected: CheckResult | null;
+            results: CheckResult[];
+            coverage: ReceiptDeletionCoverage | null;
+          }>("verifyBatch", {
+            root: workingRoot,
+            snapshot: currentSnapshot,
+            symbols,
+            wholeFiles: batchWholeFiles,
+            checks,
+            selectedCheck: selection.status === "ran" ? selection.check : null,
+            measure: true,
+          });
+          const vLines = verified.linesRemoved;
+          const vPlanned = verified.plannedSpans?.length ? verified.plannedSpans : planned;
+          if (!checksEnabled || vLines === 0) {
+            return { compared: [], blocking: [], lines: vLines, planned: vPlanned };
+          }
+          if (verified.selected) {
+            const check: ComparedCheck = {
+              ...verified.selected,
+              baselineStatus: "missing",
+              baselineSignature: null,
+              classification: classifyCheck(verified.selected, undefined),
+            };
+            if (check.classification !== "pass") {
+              return {
+                compared: [check],
+                blocking: blockingChecks([check]),
+                lines: vLines,
+                planned: vPlanned,
+                selectedTests: selected,
+              };
+            }
+            const compared = compareChecks(verified.results, baseline);
+            return {
+              compared: [check, ...compared],
+              blocking: blockingChecks(compared),
+              lines: vLines,
+              planned: vPlanned,
+              selectedTests: selected,
+              coverage: verified.coverage ?? undefined,
+            };
+          }
+          const compared = compareChecks(verified.results, baseline);
+          return {
+            compared,
+            blocking: blockingChecks(compared),
+            lines: vLines,
+            planned: vPlanned,
+            selectedTests: selected,
+            coverage: verified.coverage ?? undefined,
+          };
+        } catch {
+          // Fall through to the TS execution path below.
+        }
+      }
+      const appliedBatch = await applySymbolsDetailed(workingRoot, currentSnapshot, symbols, { wholeFiles: batchWholeFiles });
+      const lines = appliedBatch.linesRemoved;
+      // Prefer the planner's exact edit spans (leading comments and void
+      // reads removed with a declaration are in scope); the symbol-span
+      // computation above remains the fallback for older engines.
+      if (appliedBatch.plannedSpans.length > 0) planned = appliedBatch.plannedSpans;
       if (!checksEnabled || lines === 0) {
         return { compared: [], blocking: [], lines, planned };
       }
@@ -445,7 +696,7 @@ export async function runCleanup(
         activeCompared = applied.compared;
         activePatch = writePatch(root, workingRoot, batch.id);
         if (applied.lines === 0) continue;
-        const deletion = measurePatch(activePatch, applied.planned);
+        const deletion = applied.coverage ?? await measurePatch(activePatch, applied.planned);
         if (deletion.verdict !== "complete") {
           restore();
           const receipt = make(
@@ -510,6 +761,7 @@ export async function runCleanup(
             continue;
           }
           commitAll(workingRoot, `shrike: remove ${batch.symbols.length} dead symbols (${batch.id})`);
+          verifiedSymbols += batch.symbols.length;
           const committedOutcome = unverified.length > 0 ? unverifiedOutcome(unverified) : "verified";
           if (committedOutcome !== "verified") outcome = committedOutcome;
           const receipt = make({ ...batch, lines: applied.lines }, assertion ? [...applied.compared, assertion.check] : applied.compared, committedOutcome, activePatch, unverified.length > 0 ? unverifiedRejections(batch, unverified) : [], undefined, deletion, assertion?.reference);
@@ -526,14 +778,22 @@ export async function runCleanup(
 
         // The batch regressed. Bisect by independent units before giving up.
         const bisectSnapshot = await restoreAndAnalyze();
-        const bisection = await bisectBatch(workingRoot, bisectSnapshot, batch, checks, baseline, checksEnabled);
+        const bisection = await bisectBatch(workingRoot, bisectSnapshot, batch, checks, baseline, checksEnabled, batchTimeoutMs);
         if (bisection.status === "inconclusive") {
+          // One unbisectable batch must not abandon the run: quarantine it
+          // with an error receipt and continue with the remaining batches.
+          // The final exit code still reports the failure (hadRejection).
+          restore();
           const receipt = make({ ...batch, lines: applied.lines }, bisection.compared.length > 0 ? bisection.compared : applied.compared, "error", activePatch, rejectionsFor(batch.symbols, batch.files, applied.blocking, bisection.reason));
           receipts.push(writeReceipt(root, receipt));
+          hadRejection = true;
+          rejectedBatches += 1;
           outcome = "error";
-          if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory });
-          else writeHuman(`Shrike: batch ${batch.id} could not be bisected (${bisection.reason}); changes reverted.`);
-          return ExitCode.COULD_NOT_RUN;
+          if (!booleanFlag(args, "json")) {
+            writeHuman(`Shrike: batch ${batch.id} could not be bisected (${bisection.reason}); skipped, continuing with remaining batches.`);
+            writeHuman(quarantineHint(batch.symbols));
+          }
+          continue;
         }
         if (bisection.status === "pass") {
           // The full batch passed on a rerun: the original failure was flaky.
@@ -553,7 +813,7 @@ export async function runCleanup(
             activeCompared = retry.compared;
             const retryPatch = writePatch(root, workingRoot, batch.id);
             activePatch = retryPatch;
-            const retryDeletion = measurePatch(retryPatch, retry.planned);
+            const retryDeletion = retry.coverage ?? await measurePatch(retryPatch, retry.planned);
             if (retryDeletion.verdict !== "complete") {
               restore();
               const receipt = make({ ...batch, lines: retry.lines }, retry.compared, "rejected", retryPatch, [deletionCoverageRejection(batch.symbols, batch.files, retryDeletion)], undefined, retryDeletion);
@@ -564,6 +824,7 @@ export async function runCleanup(
               continue;
             }
             commitAll(workingRoot, `shrike: remove ${batch.symbols.length} dead symbols (${batch.id})`);
+            verifiedSymbols += batch.symbols.length;
             const retryOutcome = retryUnverified.length > 0 ? unverifiedOutcome(retryUnverified) : "flaky";
             if (retryOutcome === "known-failure" || retryOutcome === "skipped") outcome = retryOutcome;
             const receipt = make({ ...batch, lines: retry.lines }, retry.compared, retryOutcome, retryPatch, retryUnverified.length > 0 ? unverifiedRejections(batch, retryUnverified) : [], undefined, retryDeletion);
@@ -579,7 +840,10 @@ export async function runCleanup(
           hadRejection = true;
           rejectedBatches += 1;
           outcome = bisection.status === "interaction-failure" ? "interaction-failure" : "rejected";
-          if (!booleanFlag(args, "json")) writeHuman(`Shrike: batch ${batch.id} rejected (${bisection.reason}); changes reverted.`);
+          if (!booleanFlag(args, "json")) {
+            writeHuman(`Shrike: batch ${batch.id} rejected (${bisection.reason}); changes reverted.`);
+            writeHuman(quarantineHint(batch.symbols));
+          }
           continue;
         }
 
@@ -596,7 +860,10 @@ export async function runCleanup(
         hadRejection = true;
         rejectedBatches += 1;
         outcome = "rejected";
-        if (!booleanFlag(args, "json")) writeHuman(`Shrike: rejected ${formatCount(culprit.length, "symbol")} from ${batch.id} (${culpritRun.blocking.map((check) => check.name).join(", ")}).`);
+        if (!booleanFlag(args, "json")) {
+          writeHuman(`Shrike: rejected ${formatCount(culprit.length, "symbol")} from ${batch.id} (${culpritRun.blocking.map((check) => check.name).join(", ")}).`);
+          writeHuman(quarantineHint(culprit));
+        }
 
         const remainder = batch.symbols.filter((symbol) => !culprit.includes(symbol));
         if (remainder.length === 0) continue;
@@ -622,7 +889,7 @@ export async function runCleanup(
         const remainderBatch = subsetBatch(snapshot, batch, remainder, `${batch.id}-verified`);
         const remainderPatch = writePatch(root, workingRoot, remainderBatch.id);
         activePatch = remainderPatch;
-        const remainderDeletion = measurePatch(remainderPatch, remainderRun.planned);
+        const remainderDeletion = remainderRun.coverage ?? await measurePatch(remainderPatch, remainderRun.planned);
         if (remainderDeletion.verdict !== "complete") {
           restore();
           const rejectedRemainder = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, "rejected", remainderPatch, [deletionCoverageRejection(remainderBatch.symbols, remainderBatch.files, remainderDeletion)], undefined, remainderDeletion);
@@ -633,6 +900,7 @@ export async function runCleanup(
           continue;
         }
         commitAll(workingRoot, `shrike: remove ${remainder.length} dead symbols (${batch.id})`);
+        verifiedSymbols += remainder.length;
         const remainderOutcome = remainderUnverified.length > 0 ? unverifiedOutcome(remainderUnverified) : "verified";
         if (remainderOutcome !== "verified") outcome = remainderOutcome;
         const verifiedReceipt = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, remainderOutcome, remainderPatch, remainderUnverified.length > 0 ? unverifiedRejections(remainderBatch, remainderUnverified) : [], undefined, remainderDeletion);
@@ -668,13 +936,13 @@ export async function runCleanup(
     if (booleanFlag(args, "pr")) {
       pullRequest = openPullRequest(root, branch, plan, receipts, config);
       if (!pullRequest) {
-        if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory });
+        if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory, verifiedSymbols, rejectedBatches, checks: checks.map((check) => check.name) });
         return ExitCode.COULD_NOT_RUN;
       }
     }
-    if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory });
+    if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory, verifiedSymbols, rejectedBatches, checks: checks.map((check) => check.name) });
     else if (options.command === "clean") {
-      writeHuman(`Shrike: ${formatCount(plan.totals.symbols, "symbol")} removed on ${branch}.`);
+      writeHuman(`Shrike: ${formatCount(verifiedSymbols, "symbol")} verified on ${branch}.`);
       if (worktreeDirectory) writeHuman(`Worktree: ${worktreeDirectory}`);
       if (receipts.length > 0) {
         writeHuman(`Receipts: ${relativeReceipts(receipts).join(", ")} (${formatCount(receipts.length, "batch", "batches")})`);
@@ -688,7 +956,7 @@ export async function runCleanup(
       if (pullRequest) writeHuman(`  Pull request: ${pullRequest}`);
       else writeHuman(`  gh pr create --draft --head ${branch}`);
     } else {
-      writeHuman(`Shrike: ${formatCount(plan.totals.symbols, "symbol")} removed on ${branch}.`);
+      writeHuman(`Shrike: ${formatCount(verifiedSymbols, "symbol")} verified on ${branch}.`);
       if (worktreeDirectory) writeHuman(`Worktree: ${worktreeDirectory}`);
       if (pullRequest) writeHuman(pullRequest);
       else if (!booleanFlag(args, "pr")) writeHuman(`Open a draft PR with: gh pr create --draft --head ${branch}`);

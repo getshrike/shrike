@@ -143,6 +143,18 @@ pub(crate) struct EditsPayload {
     pub(crate) whole_files: Vec<String>,
 }
 
+/// Deletion-coverage measurement over a unified diff (Rust host path).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MeasureDeletionPayload {
+    #[serde(default)]
+    pub(crate) patch: String,
+    #[serde(default)]
+    pub(crate) planned: Vec<crate::coverage::PlannedSpanIn>,
+    #[serde(default)]
+    pub(crate) file_scope: Option<Vec<String>>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProofPayload {

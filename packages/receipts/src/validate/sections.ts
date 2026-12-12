@@ -275,12 +275,24 @@ export function validateDeletionCoverage(value: unknown, problems: string[]): vo
   exactKeys(
     value,
     ["plannedLines", "removedLines", "retainedLines", "addedLines", "outOfScopeLines", "verdict"],
-    [],
+    ["outOfScopeDetails"],
     "deletionCoverage",
     problems,
   );
   for (const key of ["plannedLines", "removedLines", "retainedLines", "addedLines", "outOfScopeLines"]) {
     if (!isInteger(value[key])) problems.push(`deletionCoverage.${key} must be a non-negative integer`);
+  }
+  if ("outOfScopeDetails" in value) {
+    const details = value.outOfScopeDetails;
+    if (!Array.isArray(details)) {
+      problems.push("deletionCoverage.outOfScopeDetails must be an array");
+    } else {
+      for (const [index, item] of details.entries()) {
+        if (!isRecord(item) || !isString(item.file) || !isInteger(item.line) || typeof item.text !== "string") {
+          problems.push(`deletionCoverage.outOfScopeDetails[${index}] must have file, line, and text`);
+        }
+      }
+    }
   }
   if (!new Set(["complete", "incomplete-deletion", "guard-and-go", "out-of-scope-deletion"]).has(String(value.verdict))) {
     problems.push("deletionCoverage.verdict is not a known verdict");

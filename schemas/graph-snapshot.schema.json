@@ -487,6 +487,16 @@
           "type": "integer",
           "minimum": 0,
           "description": "Declaration span line count."
+        },
+        "pureInitializer": {
+          "type": "boolean",
+          "default": false,
+          "description": "Non-exported variable whose initializer cannot run user code when evaluated."
+        },
+        "moduleOnlyTrivialRefs": {
+          "type": "boolean",
+          "default": false,
+          "description": "Every reference is a trivial top-level read (name; or void name;), never a nested capture."
         }
       }
     },

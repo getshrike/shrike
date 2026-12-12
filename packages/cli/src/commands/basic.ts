@@ -11,6 +11,7 @@ import { formatCount, writeHuman, writeJson } from "../output.ts";
 import { RecoveryError, restoreRecoverySnapshot } from "../recovery.ts";
 import { SafePathError } from "../safe-path.ts";
 import { VERSION, PROTOCOL_VERSION } from "../version.ts";
+import { detectRepositoryChecks } from "@shrike/verifier";
 import { loadBuildEvidence } from "../build.ts";
 import { readReceipt, listReceipts, receiptsDir, summarizeReceipts } from "@shrike/receipts";
 import { analyze, analyzePair, baseSourceTexts, guardPayload } from "../session.ts";
@@ -26,25 +27,45 @@ export function versionCommand(args: ParsedArgs): number {
   return ExitCode.OK;
 }
 
-export function initCommand(root: string, args: ParsedArgs): number {
-  rejectUnknownFlags(args, ["json", "help", "force"]);
-  const force = booleanFlag(args, "force");
-  const path = join(root, "shrike.config.ts");
-  if (existsSync(path) && !force) throw new UsageError("shrike.config.ts already exists; pass --force to replace it");
-  const config = `import type { ShrikeConfig } from "getshrike/config";
+export function scaffoldConfigText(root: string): string {
+  const detected = detectRepositoryChecks(root, { tier: "standard" });
+  const checksBlock = detected.length === 0
+    ? "  checks: [],"
+    : `  checks: [\n${detected.map((check) => `    { name: ${JSON.stringify(check.name)}, command: ${JSON.stringify(check.command)}${check.timeoutMs ? `, timeoutMs: ${check.timeoutMs}` : ""}${check.reruns ? `, reruns: ${check.reruns}` : ""} },`).join("\n")}\n  ],`;
+  return `import type { ShrikeConfig } from "getshrike/config";
 
 /** Shrike configuration. See schemas/config.schema.json. */
 const config: Partial<ShrikeConfig> = {
   entryPolicy: "local",
   testEntries: true,
   includeGenerated: false,
-  batchPolicy: { maxSymbols: 50, maxFiles: 10, maxLiveGraphPercent: 5, allowOversized: false },
-  checks: [],
+  batchPolicy: { maxSymbols: 250, maxFiles: 100, maxLiveGraphPercent: 5, allowOversized: false },
+${checksBlock}
 };
 
 export default config;
 `;
-  writeFileSync(path, config);
+}
+
+/** Write the scaffolded config + gitignore entry if no config exists yet. */
+export function writeScaffoldedConfig(root: string): boolean {
+  const path = join(root, "shrike.config.ts");
+  if (existsSync(path)) return false;
+  writeFileSync(path, scaffoldConfigText(root));
+  const ignorePath = join(root, ".gitignore");
+  const existing = existsSync(ignorePath) ? readFileSync(ignorePath, "utf8") : "";
+  if (!existing.split("\n").includes(".shrike/")) {
+    writeFileSync(ignorePath, `${existing.endsWith("\n") || existing.length === 0 ? existing : `${existing}\n`}.shrike/\n`);
+  }
+  return true;
+}
+
+export function initCommand(root: string, args: ParsedArgs): number {
+  rejectUnknownFlags(args, ["json", "help", "force"]);
+  const force = booleanFlag(args, "force");
+  const path = join(root, "shrike.config.ts");
+  if (existsSync(path) && !force) throw new UsageError("shrike.config.ts already exists; pass --force to replace it");
+  writeFileSync(path, scaffoldConfigText(root));
   const ignorePath = join(root, ".gitignore");
   const existing = existsSync(ignorePath) ? readFileSync(ignorePath, "utf8") : "";
   if (!existing.split("\n").includes(".shrike/")) {

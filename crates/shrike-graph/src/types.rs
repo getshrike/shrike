@@ -39,6 +39,17 @@ pub struct SymbolRecord {
     pub generated: bool,
     pub type_only: bool,
     pub lines: u32,
+    /// Non-exported variable whose initializer cannot run user code. Only
+    /// module-level references keep it live; see the candidate rule.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pure_initializer: bool,
+    /// Every reference is a trivial top-level read (see DeclaratorRecord).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub module_only_trivial_refs: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,11 +171,15 @@ impl GraphSnapshot {
 
 /// Group selected deletion candidates that must be removed together.
 ///
-/// Two rules define a group:
+/// Three rules define a group:
 /// - every selected non-re-export symbol in one file, so a declaration and a
 ///   same-file user never split across batches; and
 /// - a named re-export edge whose source and target are both selected, so a
-///   dead declaration stays with the dead barrel specifier that names it.
+///   dead declaration stays with the dead barrel specifier that names it; and
+/// - any other edge whose source and target are both selected, so an importer
+///   and its importee are removed atomically: a dead file that imports a dead
+///   export of a still-live file must not lose the export in an earlier batch
+///   while the import remains, which would fail every intermediate check.
 ///
 /// Re-export aliases are not grouped by their own file: a barrel can hold
 /// aliases for declarations in many files, and grouping them all by the barrel
@@ -203,7 +218,7 @@ pub fn deletion_groups(
         }
     }
     for edge in &snapshot.edges {
-        if edge.kind != "re-export" || edge.source == edge.target {
+        if edge.source == edge.target {
             continue;
         }
         let (source, target) = (edge.source.as_str(), edge.target.as_str());

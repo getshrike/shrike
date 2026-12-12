@@ -131,6 +131,14 @@ npx getshrike clean --all
 `clean --all` rejects `--base`. Never combine them, and never substitute
 `clean --all` for branch cleanup.
 
+Agent notes: a rejected batch is quarantined with the culprit symbols and a
+suppression hint, and later batches still run — read the receipt/`Next:` lines
+instead of re-running `clean` unchanged. For a one-shot cleanup in a scratch
+or evaluation tree, `--in-place` avoids the cleanup-branch integration step;
+check `git status` before switching branches, since switching discards
+uncommitted manual deletions. Pass `--timeout <ms>` when bisection checks are
+slow so a single batch cannot eat the whole budget.
+
 ## Explain, prove, and verify
 
 - `why <path#Name>` is the human explanation; `why --json` is the engine proof

@@ -13,8 +13,9 @@ use crate::analyze::{Analysis, Analyzed, analyze_command, analyze_scan};
 use crate::inputs::SOURCE_EXTENSIONS;
 use crate::payloads::{
     AnalyzePayload, ArchPayload, BuildPayload, CleanupPayload, DeltaPayload, DupesPayload,
-    EditsPayload, FlagsPayload, GuardPayload, HealthPayload, ManifestsPayload, PlanPayload,
-    ProofPayload, SecurityPayload, SnapshotHandle, SourcesPayload, StylePayload,
+    EditsPayload, FlagsPayload, GuardPayload, HealthPayload, ManifestsPayload,
+    MeasureDeletionPayload, PlanPayload, ProofPayload, SecurityPayload, SnapshotHandle,
+    SourcesPayload, StylePayload,
 };
 
 /// A command result that can be serialized straight into the response.
@@ -670,6 +671,34 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
                 &payload.whole_files,
             )?;
             Ok(DispatchResult::Json(json!({ "files": files })))
+        }
+        "apply" => {
+            let payload: EditsPayload = parse(&request.payload)?;
+            let outcome = crate::edits::apply_batch(
+                Path::new(&payload.root),
+                &payload.snapshot,
+                &payload.symbols,
+                &payload.whole_files,
+            )?;
+            Ok(DispatchResult::Json(serde_json::to_value(outcome)?))
+        }
+        "cleanLoop" => {
+            let payload: crate::cleanloop::CleanLoopPayload = parse(&request.payload)?;
+            let outcome = crate::cleanloop::clean_loop(&payload)?;
+            Ok(DispatchResult::Json(serde_json::to_value(outcome)?))
+        }
+        "verifyBatch" => {
+            let payload: crate::verify::VerifyBatchPayload = parse(&request.payload)?;
+            let outcome = crate::verify::verify_batch(&payload)?;
+            Ok(DispatchResult::Json(serde_json::to_value(outcome)?))
+        }
+        "measureDeletion" => {
+            let payload: MeasureDeletionPayload = parse(&request.payload)?;
+            let scope: Option<std::collections::BTreeSet<String>> =
+                payload.file_scope.map(|files| files.into_iter().collect());
+            let coverage =
+                crate::coverage::measure(&payload.patch, &payload.planned, scope.as_ref());
+            Ok(DispatchResult::Json(serde_json::to_value(coverage)?))
         }
         "proof" => {
             let payload: ProofPayload = parse(&request.payload)?;

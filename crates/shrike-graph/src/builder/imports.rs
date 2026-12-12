@@ -232,7 +232,35 @@ impl<'a> Builder<'a> {
                 external.push(import.source.clone());
             }
         }
+        // Attribute dynamic edges to the declaration that contains the
+        // `import()` call, not the module symbol: reachability expands from
+        // live symbols, and a file's `__module__` symbol is live only for
+        // entry modules — sourcing from it made every dynamically imported
+        // export look dead even when a live loader function used it.
+        let file_symbols: Vec<&crate::types::SymbolRecord> = if summary.dynamic.is_empty() {
+            Vec::new()
+        } else {
+            self.symbols
+                .iter()
+                .filter(|symbol| symbol.file == summary.path)
+                .collect()
+        };
+        let enclosing_key = |span: &Span| -> String {
+            file_symbols
+                .iter()
+                .filter(|symbol| {
+                    !symbol.key.ends_with("#__module__")
+                        && symbol.span.start <= span.start
+                        && span.end <= symbol.span.end
+                })
+                .min_by_key(|symbol| symbol.span.end.saturating_sub(symbol.span.start))
+                .map_or_else(
+                    || module_symbol_key(&summary.path),
+                    |symbol| symbol.key.clone(),
+                )
+        };
         for dynamic in &summary.dynamic {
+            let source_key = enclosing_key(&dynamic.span);
             match &dynamic.specifier {
                 DynamicSpecifier::Literal(specifier) => {
                     specifiers.push(specifier.clone());
@@ -245,14 +273,20 @@ impl<'a> Builder<'a> {
                         // historical no-edge behavior without widening.
                         if let Some(target) = self.served_asset_target(&summary.path, specifier) {
                             edges.push(edge(
-                                &module_symbol_key(&summary.path),
+                                &source_key,
                                 &module_symbol_key(&target),
                                 dynamic_edge_kind(dynamic),
                                 "certain",
                                 &summary.path,
                                 dynamic.span,
                             ));
-                            self.link_dynamic_exports(&summary.path, &target, dynamic, &mut edges);
+                            self.link_dynamic_exports(
+                                &summary.path,
+                                &source_key,
+                                &target,
+                                dynamic,
+                                &mut edges,
+                            );
                         }
                         continue;
                     }
@@ -267,14 +301,20 @@ impl<'a> Builder<'a> {
                     if !targets.is_empty() {
                         for target in &targets {
                             edges.push(edge(
-                                &module_symbol_key(&summary.path),
+                                &source_key,
                                 &module_symbol_key(target),
                                 dynamic_edge_kind(dynamic),
                                 "certain",
                                 &summary.path,
                                 dynamic.span,
                             ));
-                            self.link_dynamic_exports(&summary.path, target, dynamic, &mut edges);
+                            self.link_dynamic_exports(
+                                &summary.path,
+                                &source_key,
+                                target,
+                                dynamic,
+                                &mut edges,
+                            );
                         }
                     } else if !resolution.external {
                         diagnostics.push(
@@ -302,7 +342,7 @@ impl<'a> Builder<'a> {
                         if file.path.starts_with(&base) {
                             matched += 1;
                             edges.push(edge(
-                                &module_symbol_key(&summary.path),
+                                &source_key,
                                 &module_symbol_key(&file.path),
                                 dynamic_edge_kind(dynamic),
                                 "probable",
@@ -316,6 +356,7 @@ impl<'a> Builder<'a> {
                             // widens to every export inside the helper.
                             self.link_dynamic_exports(
                                 &summary.path,
+                                &source_key,
                                 &file.path,
                                 dynamic,
                                 &mut edges,
@@ -402,7 +443,7 @@ impl<'a> Builder<'a> {
                             let matched = matched_files.len();
                             for file in matched_files {
                                 edges.push(edge(
-                                    &module_symbol_key(&summary.path),
+                                    &source_key,
                                     &module_symbol_key(&file),
                                     "dynamic",
                                     "probable",
@@ -411,6 +452,7 @@ impl<'a> Builder<'a> {
                                 ));
                                 self.link_dynamic_exports(
                                     &summary.path,
+                                    &source_key,
                                     &file,
                                     dynamic,
                                     &mut edges,
@@ -558,6 +600,7 @@ impl<'a> Builder<'a> {
     fn link_dynamic_exports(
         &self,
         source: &str,
+        source_key: &str,
         target: &str,
         dynamic: &DynamicRecord,
         edges: &mut Vec<EdgeRecord>,
@@ -593,7 +636,7 @@ impl<'a> Builder<'a> {
         if let Some(keys) = precise {
             for key in keys {
                 edges.push(edge(
-                    &module_symbol_key(source),
+                    source_key,
                     &key,
                     "dynamic",
                     "probable",
@@ -606,7 +649,7 @@ impl<'a> Builder<'a> {
         if let Some(exports) = self.exports.get(target) {
             for key in exports.values() {
                 edges.push(edge(
-                    &module_symbol_key(source),
+                    source_key,
                     key,
                     "dynamic",
                     "probable",
@@ -853,6 +896,49 @@ mod tests {
         assert!(!is_non_source_specifier("./module.ts"));
     }
 
+    /// A pure-initializer local referenced only by a module-level `void`
+    /// statement is a candidate even though its (live) module reaches it;
+    /// a binding whose initializer calls a function stays live.
+    #[test]
+    fn pure_module_only_local_is_candidate_but_side_effectful_is_not() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { used } from '../src/mod';\n\
+                 export default function Page() { return used(); }\n",
+            ),
+            (
+                "src/mod.ts",
+                "export function used() { return 1; }\n\
+                 const note = 'mention'; void note;\n\
+                 const eff = makeThing(); void eff;\n\
+                 const cached = 'v1';\n\
+                 globalThis.addEventListener('install', () => { void cached; });\n\
+                 function makeThing() { return 2; }\n",
+            ),
+        ]);
+        assert!(
+            is_candidate(&snapshot, "src/mod.ts#note"),
+            "a pure local used only at module level is a candidate: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            !is_candidate(&snapshot, "src/mod.ts#eff"),
+            "a side-effectful initializer binding stays live: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            !is_candidate(&snapshot, "src/mod.ts#cached"),
+            "a pure binding captured by a callback stays live: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            !snapshot.live.iter().any(|key| key == "src/mod.ts#note"),
+            "the pure local leaves the live set: {:?}",
+            snapshot.live
+        );
+    }
+
     /// A service worker registered by URL string (`register("/sw.js")`)
     /// loads `public/sw.js` at runtime: it has no import edge, but the
     /// literal URL is an exact reference to the served file. A sibling
@@ -898,7 +984,7 @@ mod tests {
             snapshot
                 .edges
                 .iter()
-                .any(|edge| edge.source == "app/page.tsx#__module__"
+                .any(|edge| edge.source == "app/page.tsx#default"
                     && edge.target == "public/sw.js#__module__"
                     && edge.kind == "worker"),
             "the registration is a worker edge: {:?}",
@@ -1473,6 +1559,71 @@ mod tests {
         assert!(
             is_candidate(&snapshot, "src/mod-a.ts#dead"),
             "an un-named export of a matched module stays a candidate: {:?}",
+            snapshot.candidates
+        );
+    }
+
+    /// A literal dynamic import inside a live function credits the members
+    /// it accesses: the edges are sourced from the enclosing declaration, so
+    /// reachability from an entry through the loader witnesses them.
+    #[test]
+    fn literal_dynamic_import_from_live_loader_credits_named_member() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { load } from '../src/loader';\n\
+                 export default function Page() { return load(); }\n",
+            ),
+            (
+                "src/loader.ts",
+                "export async function load() {\n\
+                 \x20 const m = await import('./lazy.js');\n\
+                 \x20 return m.used();\n\
+                 }\n",
+            ),
+            (
+                "src/lazy.ts",
+                "export function used() { return 1; }\nexport function dead() { return 2; }\n",
+            ),
+        ]);
+        assert!(
+            is_live(&snapshot, "src/lazy.ts#used"),
+            "the dynamically accessed export is witnessed: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/lazy.ts#dead"),
+            "an export the precise import never names stays a candidate: {:?}",
+            snapshot.candidates
+        );
+    }
+
+    /// The same import inside a dead loader credits nothing (two-sided): a
+    /// dynamic edge only witnesses when its enclosing declaration is live.
+    #[test]
+    fn literal_dynamic_import_from_dead_loader_credits_nothing() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "export default function Page() { return null; }\n",
+            ),
+            (
+                "src/loader.ts",
+                "export async function load() {\n\
+                 \x20 const m = await import('./lazy.js');\n\
+                 \x20 return m.used();\n\
+                 }\n",
+            ),
+            ("src/lazy.ts", "export function used() { return 1; }\n"),
+        ]);
+        assert!(
+            is_candidate(&snapshot, "src/lazy.ts#used"),
+            "a member reached only from a dead loader stays a candidate: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            is_candidate(&snapshot, "src/loader.ts#load"),
+            "the dead loader itself stays a candidate: {:?}",
             snapshot.candidates
         );
     }

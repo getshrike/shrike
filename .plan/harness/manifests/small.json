@@ -1,0 +1,1272 @@
+{
+  "size": "small",
+  "symbols": {
+    "Mod000Input": {
+      "file": "src/live/mod000.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod000Config": {
+      "file": "src/live/mod000.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod000Compute": {
+      "file": "src/live/mod000.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod000Runner": {
+      "file": "src/live/mod000.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod000MakeRunner": {
+      "file": "src/live/mod000.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "Mod001Input": {
+      "file": "src/live/mod001.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod001Config": {
+      "file": "src/live/mod001.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod001Compute": {
+      "file": "src/live/mod001.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod001Runner": {
+      "file": "src/live/mod001.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod001MakeRunner": {
+      "file": "src/live/mod001.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod001LegacyUnused0": {
+      "file": "src/live/mod001.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod001LegacyHelper0": {
+      "file": "src/live/mod001.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod002Input": {
+      "file": "src/live/mod002.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod002Config": {
+      "file": "src/live/mod002.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod002Compute": {
+      "file": "src/live/mod002.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod002Runner": {
+      "file": "src/live/mod002.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod002MakeRunner": {
+      "file": "src/live/mod002.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "Mod003Input": {
+      "file": "src/live/mod003.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod003Config": {
+      "file": "src/live/mod003.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod003Compute": {
+      "file": "src/live/mod003.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod003Runner": {
+      "file": "src/live/mod003.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod003MakeRunner": {
+      "file": "src/live/mod003.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "Mod004Input": {
+      "file": "src/live/mod004.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod004Config": {
+      "file": "src/live/mod004.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod004Compute": {
+      "file": "src/live/mod004.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod004Runner": {
+      "file": "src/live/mod004.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod004MakeRunner": {
+      "file": "src/live/mod004.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod004LegacyUnused0": {
+      "file": "src/live/mod004.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod004LegacyHelper0": {
+      "file": "src/live/mod004.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod005Input": {
+      "file": "src/live/mod005.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod005Config": {
+      "file": "src/live/mod005.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod005Compute": {
+      "file": "src/live/mod005.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod005Runner": {
+      "file": "src/live/mod005.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod005MakeRunner": {
+      "file": "src/live/mod005.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod005LoadLazy": {
+      "file": "src/live/mod005.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "dynamic-importer"
+    },
+    "lazy005Value": {
+      "file": "src/live/lazy005.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-dynamic-import"
+    },
+    "lazy005Name": {
+      "file": "src/live/lazy005.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-dynamic-import"
+    },
+    "Mod006Input": {
+      "file": "src/live/mod006.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod006Config": {
+      "file": "src/live/mod006.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod006Compute": {
+      "file": "src/live/mod006.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod006Runner": {
+      "file": "src/live/mod006.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod006MakeRunner": {
+      "file": "src/live/mod006.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod006LoadLazy": {
+      "file": "src/live/mod006.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "dynamic-importer"
+    },
+    "lazy006Value": {
+      "file": "src/live/lazy006.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-dynamic-import"
+    },
+    "lazy006Name": {
+      "file": "src/live/lazy006.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-dynamic-import"
+    },
+    "mod006LegacyUnused0": {
+      "file": "src/live/mod006.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod006LegacyHelper0": {
+      "file": "src/live/mod006.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod007Input": {
+      "file": "src/live/mod007.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod007Config": {
+      "file": "src/live/mod007.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod007Compute": {
+      "file": "src/live/mod007.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod007Runner": {
+      "file": "src/live/mod007.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod007MakeRunner": {
+      "file": "src/live/mod007.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod007LegacyUnused0": {
+      "file": "src/live/mod007.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod007LegacyHelper0": {
+      "file": "src/live/mod007.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod008Input": {
+      "file": "src/live/mod008.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod008Config": {
+      "file": "src/live/mod008.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod008Compute": {
+      "file": "src/live/mod008.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod008Runner": {
+      "file": "src/live/mod008.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod008MakeRunner": {
+      "file": "src/live/mod008.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod008LegacyUnused0": {
+      "file": "src/live/mod008.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod008LegacyHelper0": {
+      "file": "src/live/mod008.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod009Input": {
+      "file": "src/live/mod009.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod009Config": {
+      "file": "src/live/mod009.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod009Compute": {
+      "file": "src/live/mod009.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod009Runner": {
+      "file": "src/live/mod009.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod009MakeRunner": {
+      "file": "src/live/mod009.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod009LegacyUnused0": {
+      "file": "src/live/mod009.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod009LegacyHelper0": {
+      "file": "src/live/mod009.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod010Input": {
+      "file": "src/live/mod010.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod010Config": {
+      "file": "src/live/mod010.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod010Compute": {
+      "file": "src/live/mod010.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod010Runner": {
+      "file": "src/live/mod010.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod010MakeRunner": {
+      "file": "src/live/mod010.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod010LegacyUnused0": {
+      "file": "src/live/mod010.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod010LegacyHelper0": {
+      "file": "src/live/mod010.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod011Input": {
+      "file": "src/live/mod011.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod011Config": {
+      "file": "src/live/mod011.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod011Compute": {
+      "file": "src/live/mod011.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod011Runner": {
+      "file": "src/live/mod011.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod011MakeRunner": {
+      "file": "src/live/mod011.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod011LegacyUnused0": {
+      "file": "src/live/mod011.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod011LegacyHelper0": {
+      "file": "src/live/mod011.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod012Input": {
+      "file": "src/live/mod012.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod012Config": {
+      "file": "src/live/mod012.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod012Compute": {
+      "file": "src/live/mod012.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod012Runner": {
+      "file": "src/live/mod012.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod012MakeRunner": {
+      "file": "src/live/mod012.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "Mod013Input": {
+      "file": "src/live/mod013.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod013Config": {
+      "file": "src/live/mod013.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod013Compute": {
+      "file": "src/live/mod013.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod013Runner": {
+      "file": "src/live/mod013.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod013MakeRunner": {
+      "file": "src/live/mod013.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "Mod014Input": {
+      "file": "src/live/mod014.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod014Config": {
+      "file": "src/live/mod014.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod014Compute": {
+      "file": "src/live/mod014.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod014Runner": {
+      "file": "src/live/mod014.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod014MakeRunner": {
+      "file": "src/live/mod014.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod014BarrelOnly": {
+      "file": "src/live/mod014.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-barrel-reexport"
+    },
+    "mod014LegacyUnused0": {
+      "file": "src/live/mod014.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod014LegacyHelper0": {
+      "file": "src/live/mod014.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod015Input": {
+      "file": "src/live/mod015.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod015Config": {
+      "file": "src/live/mod015.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod015Compute": {
+      "file": "src/live/mod015.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod015Runner": {
+      "file": "src/live/mod015.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod015MakeRunner": {
+      "file": "src/live/mod015.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod015FormatForTest": {
+      "file": "src/live/mod015.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-test-only-use"
+    },
+    "mod015LegacyUnused0": {
+      "file": "src/live/mod015.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod015LegacyHelper0": {
+      "file": "src/live/mod015.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "mod015LegacyUnused1": {
+      "file": "src/live/mod015.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod015LegacyHelper1": {
+      "file": "src/live/mod015.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod016Input": {
+      "file": "src/live/mod016.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod016Config": {
+      "file": "src/live/mod016.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod016Compute": {
+      "file": "src/live/mod016.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod016Runner": {
+      "file": "src/live/mod016.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod016MakeRunner": {
+      "file": "src/live/mod016.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod016BarrelOnly": {
+      "file": "src/live/mod016.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-barrel-reexport"
+    },
+    "mod016FormatForTest": {
+      "file": "src/live/mod016.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-test-only-use"
+    },
+    "mod016LegacyUnused0": {
+      "file": "src/live/mod016.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod016LegacyHelper0": {
+      "file": "src/live/mod016.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod017Input": {
+      "file": "src/live/mod017.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod017Config": {
+      "file": "src/live/mod017.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod017Compute": {
+      "file": "src/live/mod017.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod017Runner": {
+      "file": "src/live/mod017.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod017MakeRunner": {
+      "file": "src/live/mod017.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod017BarrelOnly": {
+      "file": "src/live/mod017.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-barrel-reexport"
+    },
+    "mod017LegacyUnused0": {
+      "file": "src/live/mod017.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod017LegacyHelper0": {
+      "file": "src/live/mod017.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "mod017LegacyUnused1": {
+      "file": "src/live/mod017.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod017LegacyHelper1": {
+      "file": "src/live/mod017.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod018Input": {
+      "file": "src/live/mod018.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod018Config": {
+      "file": "src/live/mod018.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod018Compute": {
+      "file": "src/live/mod018.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod018Runner": {
+      "file": "src/live/mod018.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod018MakeRunner": {
+      "file": "src/live/mod018.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod018BarrelOnly": {
+      "file": "src/live/mod018.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-barrel-reexport"
+    },
+    "mod018LegacyUnused0": {
+      "file": "src/live/mod018.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod018LegacyHelper0": {
+      "file": "src/live/mod018.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod019Input": {
+      "file": "src/live/mod019.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod019Config": {
+      "file": "src/live/mod019.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod019Compute": {
+      "file": "src/live/mod019.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod019Runner": {
+      "file": "src/live/mod019.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod019MakeRunner": {
+      "file": "src/live/mod019.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod019LegacyUnused0": {
+      "file": "src/live/mod019.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod019LegacyHelper0": {
+      "file": "src/live/mod019.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "mod019LegacyUnused1": {
+      "file": "src/live/mod019.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod019LegacyHelper1": {
+      "file": "src/live/mod019.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod020Input": {
+      "file": "src/live/mod020.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod020Config": {
+      "file": "src/live/mod020.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod020Compute": {
+      "file": "src/live/mod020.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod020Runner": {
+      "file": "src/live/mod020.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod020MakeRunner": {
+      "file": "src/live/mod020.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod020InternalAliasLive": {
+      "file": "src/live/mod020.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "live-alias-reexported"
+    },
+    "mod020UsesHelper": {
+      "file": "src/live/mod020.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "alias-consumer"
+    },
+    "mod020DeadAlias": {
+      "file": "src/live/mod020.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-export-in-live-file"
+    },
+    "mod020LegacyUnused0": {
+      "file": "src/live/mod020.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod020LegacyHelper0": {
+      "file": "src/live/mod020.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod021Input": {
+      "file": "src/live/mod021.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod021Config": {
+      "file": "src/live/mod021.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod021Compute": {
+      "file": "src/live/mod021.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod021Runner": {
+      "file": "src/live/mod021.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod021MakeRunner": {
+      "file": "src/live/mod021.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "Mod022Input": {
+      "file": "src/live/mod022.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod022Config": {
+      "file": "src/live/mod022.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod022Compute": {
+      "file": "src/live/mod022.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod022Runner": {
+      "file": "src/live/mod022.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod022MakeRunner": {
+      "file": "src/live/mod022.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mod022LegacyUnused0": {
+      "file": "src/live/mod022.ts",
+      "status": "dead",
+      "lines": 5,
+      "category": "dead-export-in-live-file"
+    },
+    "mod022LegacyHelper0": {
+      "file": "src/live/mod022.ts",
+      "status": "dead",
+      "lines": 1,
+      "category": "dead-cascade-same-file"
+    },
+    "Mod023Input": {
+      "file": "src/live/mod023.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "type-used-in-live-signature"
+    },
+    "mod023Config": {
+      "file": "src/live/mod023.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "const-used-by-dependents"
+    },
+    "mod023Compute": {
+      "file": "src/live/mod023.ts",
+      "status": "live",
+      "lines": 4,
+      "category": "core-export"
+    },
+    "Mod023Runner": {
+      "file": "src/live/mod023.ts",
+      "status": "live",
+      "lines": 3,
+      "category": "class-used-internally"
+    },
+    "mod023MakeRunner": {
+      "file": "src/live/mod023.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "factory"
+    },
+    "mainEntry": {
+      "file": "src/main.ts",
+      "status": "live",
+      "lines": 1,
+      "category": "trap-entry-via-package-main"
+    },
+    "dead000Fn0": {
+      "file": "src/dead/dead000.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead000Fn1": {
+      "file": "src/dead/dead000.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead000Fn2": {
+      "file": "src/dead/dead000.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead000Compute": {
+      "file": "src/dead/dead000.ts",
+      "status": "dead",
+      "lines": 3,
+      "category": "dead-whole-file"
+    },
+    "dead001Fn0": {
+      "file": "src/dead/dead001.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead001Fn1": {
+      "file": "src/dead/dead001.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead001Fn2": {
+      "file": "src/dead/dead001.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead001Compute": {
+      "file": "src/dead/dead001.ts",
+      "status": "dead",
+      "lines": 3,
+      "category": "dead-whole-file"
+    },
+    "dead002Fn0": {
+      "file": "src/dead/dead002.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead002Fn1": {
+      "file": "src/dead/dead002.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead002Fn2": {
+      "file": "src/dead/dead002.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead002Compute": {
+      "file": "src/dead/dead002.ts",
+      "status": "dead",
+      "lines": 3,
+      "category": "dead-whole-file"
+    },
+    "dead003Fn0": {
+      "file": "src/dead/dead003.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead003Fn1": {
+      "file": "src/dead/dead003.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead003Fn2": {
+      "file": "src/dead/dead003.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead003Compute": {
+      "file": "src/dead/dead003.ts",
+      "status": "dead",
+      "lines": 3,
+      "category": "dead-whole-file"
+    },
+    "dead004Fn0": {
+      "file": "src/dead/dead004.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead004Fn1": {
+      "file": "src/dead/dead004.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead004Fn2": {
+      "file": "src/dead/dead004.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead004Compute": {
+      "file": "src/dead/dead004.ts",
+      "status": "dead",
+      "lines": 3,
+      "category": "dead-whole-file"
+    },
+    "dead005Fn0": {
+      "file": "src/dead/dead005.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead005Fn1": {
+      "file": "src/dead/dead005.ts",
+      "status": "dead",
+      "lines": 6,
+      "category": "dead-whole-file"
+    },
+    "dead005Compute": {
+      "file": "src/dead/dead005.ts",
+      "status": "dead",
+      "lines": 3,
+      "category": "dead-whole-file"
+    }
+  },
+  "deadFiles": {
+    "src/dead/dead000.ts": 20,
+    "src/dead/dead001.ts": 18,
+    "src/dead/dead002.ts": 20,
+    "src/dead/dead003.ts": 18,
+    "src/dead/dead004.ts": 20,
+    "src/dead/dead005.ts": 15
+  },
+  "traps": [
+    {
+      "symbol": "mod001LegacyUnused0",
+      "file": "src/live/mod001.ts",
+      "kind": "comment-string-mention-DEAD"
+    },
+    {
+      "symbol": "lazy005Value",
+      "file": "src/live/lazy005.ts",
+      "kind": "dynamic-import"
+    },
+    {
+      "symbol": "lazy006Value",
+      "file": "src/live/lazy006.ts",
+      "kind": "dynamic-import"
+    },
+    {
+      "symbol": "mod014BarrelOnly",
+      "file": "src/live/mod014.ts",
+      "kind": "barrel-reexport"
+    },
+    {
+      "symbol": "mod015FormatForTest",
+      "file": "src/live/mod015.ts",
+      "kind": "test-only-use"
+    },
+    {
+      "symbol": "mod015LegacyUnused0",
+      "file": "src/live/mod015.ts",
+      "kind": "comment-string-mention-DEAD"
+    },
+    {
+      "symbol": "mod016BarrelOnly",
+      "file": "src/live/mod016.ts",
+      "kind": "barrel-reexport"
+    },
+    {
+      "symbol": "mod016FormatForTest",
+      "file": "src/live/mod016.ts",
+      "kind": "test-only-use"
+    },
+    {
+      "symbol": "mod016LegacyUnused0",
+      "file": "src/live/mod016.ts",
+      "kind": "comment-string-mention-DEAD"
+    },
+    {
+      "symbol": "mod017BarrelOnly",
+      "file": "src/live/mod017.ts",
+      "kind": "barrel-reexport"
+    },
+    {
+      "symbol": "mod018BarrelOnly",
+      "file": "src/live/mod018.ts",
+      "kind": "barrel-reexport"
+    },
+    {
+      "symbol": "mod018LegacyUnused0",
+      "file": "src/live/mod018.ts",
+      "kind": "comment-string-mention-DEAD"
+    },
+    {
+      "symbol": "mod020LegacyUnused0",
+      "file": "src/live/mod020.ts",
+      "kind": "comment-string-mention-DEAD"
+    },
+    {
+      "symbol": "mod022LegacyUnused0",
+      "file": "src/live/mod022.ts",
+      "kind": "comment-string-mention-DEAD"
+    },
+    {
+      "symbol": "mainEntry",
+      "file": "src/main.ts",
+      "kind": "package-main-entry"
+    }
+  ]
+}

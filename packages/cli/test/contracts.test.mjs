@@ -931,6 +931,117 @@ test("clean --help prints the cleanup help instead of the global help", () => {
   }
 });
 
+test("scan --help and help scan print command help instead of the global help", () => {
+  const directory = makeRepo("scan-help");
+  try {
+    for (const argv of [["scan", "--help"], ["help", "scan"]]) {
+      const result = run(directory, argv);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /shrike scan — Current-state dead-code evidence/);
+      assert.match(result.stdout, /Usage: shrike scan \[options\]/);
+      assert.doesNotMatch(result.stdout, /Usage: shrike <command> \[options\]/);
+    }
+    const unknown = run(directory, ["help", "bogus-command"]);
+    assert.equal(unknown.status, 2, unknown.stderr);
+    assert.match(`${unknown.stderr}${unknown.stdout}`, /unknown command: bogus-command/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("init scaffolds discovered checks from package.json scripts", () => {
+  const directory = makeRepo("init-checks");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "init-checks",
+      private: true,
+      type: "module",
+      packageManager: "npm@11.0.0",
+      scripts: { typecheck: "tsc --noEmit", test: "node --test" },
+    }));
+    const result = run(directory, ["init"]);
+    assert.equal(result.status, 0, result.stderr);
+    const config = readFileSync(join(directory, "shrike.config.ts"), "utf8");
+    assert.match(config, /command: "npm run typecheck"/);
+    assert.match(config, /command: "npm run test"/);
+    assert.match(config, /reruns: 1/);
+
+    const bare = makeRepo("init-no-checks");
+    try {
+      write(bare, "package.json", JSON.stringify({ name: "init-no-checks", private: true }));
+      const bareResult = run(bare, ["init"]);
+      assert.equal(bareResult.status, 0, bareResult.stderr);
+      assert.match(readFileSync(join(bare, "shrike.config.ts"), "utf8"), /checks: \[\]/);
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("clean refuses the shrike repository root unless --allow-root", () => {
+  const directory = makeRepo("own-root");
+  try {
+    write(directory, "package.json", '{"name":"shrike-monorepo","private":true}\n');
+    write(directory, "packages/cli/package.json", '{"name":"getshrike","private":true}\n');
+    const refused = run(directory, ["clean", "--all", "--json"]);
+    assert.equal(refused.status, 2, refused.stderr);
+    assert.match(`${refused.stderr}${refused.stdout}`, /refusing to run clean in the Shrike repository itself/);
+    const allowed = run(directory, ["clean", "--all", "--allow-root", "--json"]);
+    assert.doesNotMatch(`${allowed.stderr}${allowed.stdout}`, /refusing to run clean in the Shrike repository itself/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("clean --all accepts an uncommitted shrike config", { skip: !hasEngine }, () => {
+  const directory = makeRepo("config-dirty");
+  try {
+    write(directory, "app/page.tsx", "export default function Page() { return null; }\n");
+    write(directory, "lib/dead.ts", "export function orphan() { return 1; }\n");
+    write(directory, "package.json", JSON.stringify({
+      name: "config-dirty",
+      private: true,
+      type: "module",
+      scripts: { typecheck: "node -e 0" },
+    }));
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    const init = run(directory, ["init"]);
+    assert.equal(init.status, 0, init.stderr);
+    // Deliberately do not commit the scaffolded config.
+    const result = run(directory, ["clean", "--all", "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).outcome, "verified");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("clean --all auto-scaffolds a missing config", { skip: !hasEngine }, () => {
+  const directory = makeRepo("auto-scaffold");
+  try {
+    write(directory, "app/page.tsx", "export default function Page() { return null; }\n");
+    write(directory, "lib/dead.ts", "export function orphan() { return 1; }\n");
+    write(directory, "package.json", JSON.stringify({
+      name: "auto-scaffold",
+      private: true,
+      type: "module",
+      scripts: { typecheck: "node -e 0" },
+    }));
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    const result = run(directory, ["clean", "--all", "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).outcome, "verified");
+    const config = readFileSync(join(directory, "shrike.config.ts"), "utf8");
+    assert.match(config, /command: "pnpm run typecheck"/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("clean --all rejects a branch base", () => {
   const directory = makeRepo("clean-all-base");
   try {

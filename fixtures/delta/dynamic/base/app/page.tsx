@@ -1,2 +1,4 @@
-const load = () => import("../lib/feature");
-export default function Page() { void load; return null; }
+export default async function Page() {
+  const m = await import("../lib/feature");
+  return m.feature();
+}

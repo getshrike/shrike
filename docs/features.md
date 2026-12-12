@@ -143,7 +143,7 @@ pattern that matches no package is a usage error.
 | `shrike similar [--model <id>]` | Semantic similarity candidates from AST-normalized shingles with MinHash/LSH proposal (optional) | no |
 | `shrike mutation [--changed|--all]` | AST-span mutation testing with a baseline and timeout (opt-in) | cache |
 | `shrike clean [--base <ref>] [--with coverage|runtime|type-aware]` | Alias of `prune`; verified branch cleanup; optional analyses can block a candidate | yes (worktree) |
-| `shrike clean --all [--with coverage|runtime|type-aware] [--tests]` | Explicit current-state cleanup with optional evidence gating | yes (worktree) |
+| `shrike clean --all [--timeout <ms>] [--with coverage|runtime|type-aware] [--tests]` | Explicit current-state cleanup with optional evidence gating; a rejected batch is quarantined and later batches still run | yes (worktree) |
 | `shrike clean --session [--tests]` | Verified cleanup of files changed since the session base; `--tests` also removes test-only files | yes (worktree) |
 | `shrike clean --deps` | Remove unused prod/dev dependencies, regenerate the lockfile, verify | yes (worktree) |
 | `shrike clean --move-deps` | Move one-sided dependencies between `dependencies` and `devDependencies`, regenerate the lockfile, verify | yes (worktree) |

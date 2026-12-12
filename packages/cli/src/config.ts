@@ -203,7 +203,7 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
   ignoreDependencies: [],
   publicApi: [],
   generated: [],
-  batchPolicy: { maxSymbols: 50, maxFiles: 10, maxLiveGraphPercent: 5, allowOversized: false },
+  batchPolicy: { maxSymbols: 250, maxFiles: 100, maxLiveGraphPercent: 5, allowOversized: false },
   entryAdapters: ["next-app", "next-pages", "react", "packages", "tests", "configs"],
   checks: [],
   pr: {
@@ -281,7 +281,7 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
   },
 };
 
-const CONFIG_FILES = ["shrike.config.ts", "shrike.config.js", "shrike.config.mjs", "shrike.config.json"];
+export const CONFIG_FILES = ["shrike.config.ts", "shrike.config.js", "shrike.config.mjs", "shrike.config.json"];
 
 export function findConfigPath(root: string): string | null {
   for (const name of CONFIG_FILES) {

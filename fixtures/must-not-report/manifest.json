@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 331,
+  "count": 332,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6735,6 +6735,25 @@
       ],
       "mustReport": [
         "src/services.ts#PlainService"
+      ]
+    },
+    {
+      "id": "dynamic-import-20",
+      "category": "dynamic-import",
+      "files": [
+        "app",
+        "package.json",
+        "src",
+        "tsconfig.json"
+      ],
+      "protected": [
+        {
+          "symbol": "src/lazy.ts#used",
+          "reason": "literal dynamic import from a live loader credits the accessed member"
+        }
+      ],
+      "mustReport": [
+        "src/lazy.ts#dead"
       ]
     }
   ]
