@@ -256,6 +256,10 @@ fn combined_output(raw: &RawResult) -> String {
 
 // ---- output normalization (port of verifier normalize.ts) ----
 
+pub(crate) fn strip_ansi_pub(input: &str) -> String {
+    strip_ansi(input)
+}
+
 fn strip_ansi(input: &str) -> String {
     let chars: Vec<char> = input.chars().collect();
     let mut out = String::with_capacity(input.len());
@@ -625,7 +629,7 @@ pub(crate) fn normalize_output(input: &str, cwd: &str, root: &str) -> String {
     lines.join("\n")
 }
 
-fn hash_text(input: &str) -> String {
+pub(crate) fn hash_text(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
     let digest = hasher.finalize();
@@ -687,7 +691,7 @@ fn run_check(spec: &CheckSpecIn, cwd: &Path, root: &Path) -> CheckResultOut {
     }
 }
 
-fn run_check_with_reruns(spec: &CheckSpecIn, cwd: &Path, root: &Path) -> CheckResultOut {
+pub(crate) fn run_check_with_reruns(spec: &CheckSpecIn, cwd: &Path, root: &Path) -> CheckResultOut {
     let first = run_check(spec, cwd, root);
     if first.status == "pass" || first.status == "skipped" {
         return first;

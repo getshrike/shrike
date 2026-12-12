@@ -3,19 +3,20 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
-import { loadConfig, engineConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { cacheDirectory, loadConfig, engineConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { VERSION } from "../version.ts";
 import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts";
 import { formatCount, writeHuman, writeJson, writeStderr } from "../output.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
 import { commitAll, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDependencies, listRemotes, pullRequestBase, remoteRefArgs, restoreAll, type WorktreeEnvironment } from "../git.ts";
 import {
-  classifyCheck, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
+  classifyCheck, detectPackageManager, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
   runChecks, selectTests, selectedTestCheck,
   type CheckResult, type ComparedCheck, type PlannedSpan,
 } from "@shrike/verifier";
 import {
-  readReceipt, renderPrBody, renderReceiptComment, writeReceipt,
+  captureEnvironment, readReceipt, renderPrBody, renderReceiptComment, writeReceipt,
   type ReceiptDeletionCoverage, type ReceiptRemovalAssertion, type ReceiptRejection,
 } from "@shrike/receipts";
 import { analyze, analyzePair, toReceiptBuild, type AnalysisPair } from "../session.ts";
@@ -170,6 +171,118 @@ export async function runCleanup(
   const batchTimeoutMs = timeoutFlag === undefined ? undefined : Number.parseInt(timeoutFlag, 10);
   if (timeoutFlag !== undefined && (!Number.isFinite(batchTimeoutMs) || (batchTimeoutMs ?? 0) <= 0)) {
     throw new UsageError("--timeout expects a positive millisecond value");
+  }
+  // Rust host path: the engine executes the whole clean loop (prepare,
+  // worktree, baseline, batches, bisect, commits, receipts) in one call.
+  // Eligible only for the plain worktree flow; anything richer (build
+  // evidence, removal assertions, --with analyses, session, in-place, --pr)
+  // keeps the TS loop below. Pre-flight engine errors fall through to it —
+  // the op contract is that errors before the first commit are safe to retry.
+  const dirtyNow = isDirty(root);
+  const rustLoopEligible = process.env.SHRIKE_HOST !== "node"
+    && !booleanFlag(args, "dry-run")
+    && !booleanFlag(args, "pr")
+    && !booleanFlag(args, "in-place")
+    && !booleanFlag(args, "session")
+    && config.verification.mode === "worktree"
+    && !dirtyNow
+    && !config.cleanup.requireRemovalAssertion
+    && stringFlag(args, "build") === undefined
+    && !config.build.evidence
+    && !config.build.requireEvidence
+    && !booleanFlag(args, "run-build")
+    && !booleanFlag(args, "require-build-evidence")
+    && !booleanFlag(args, "build-command")
+    && stringFlag(args, "with") === undefined;
+  if (rustLoopEligible) {
+    const checks = config.checks.length > 0 ? config.checks : detectRepositoryChecks(root, { tier });
+    if (checks.length === 0) {
+      throw new CliError(
+        ExitCode.COULD_NOT_RUN,
+        "no-checks",
+        "no verification checks were found; configure checks or add typecheck/lint/test scripts",
+      );
+    }
+    try {
+      const out = await requestEngine<{
+        plan: Plan;
+        outcome: string;
+        receipts: string[];
+        branch: string | null;
+        worktree: string | null;
+        verifiedSymbols: number;
+        rejectedBatches: number;
+        checks: string[];
+        exitCode: number;
+        error: string | null;
+        recovery: { snapshotPath: string; restoreCommand: string } | null;
+        quarantined: Array<{ kind: string; batchId: string; symbols: string[]; reason: string; checks: string[] }>;
+        humanLines: string[];
+      }>("cleanLoop", {
+        root,
+        config: engineConfig(config),
+        cacheDir: cacheDirectory(root, config),
+        scope: options.scope === "current" ? "current" : "branch",
+        baseRef: stringFlag(args, "base") ?? null,
+        dirty: dirtyNow,
+        checks,
+        timeoutMs: batchTimeoutMs ?? null,
+        acceptBaselineFailures: booleanFlag(args, "accept-baseline-failures"),
+        tier,
+        branchPrefix: config.pr.branchPrefix,
+        baselinePath: config.verification.baselinePath,
+        environment: captureEnvironment({ packageManager: detectPackageManager(root) }),
+        toolVersion: VERSION,
+      });
+      const relativizedReceipts = out.receipts.map((path) => relative(root, path)).sort();
+      if (booleanFlag(args, "json")) {
+        const output: Record<string, unknown> = out.plan.batches.length === 0 && options.scope !== "current"
+          ? { plan: out.plan, outcome: out.outcome }
+          : {
+              plan: out.plan,
+              outcome: out.outcome,
+              receipts: relativizedReceipts,
+              branch: out.branch,
+              worktree: out.worktree ? relative(root, out.worktree) : null,
+              verifiedSymbols: out.verifiedSymbols,
+              rejectedBatches: out.rejectedBatches,
+              checks: out.checks,
+            };
+        if (options.scope === "current" && out.plan.batches.length > 0) output.scope = "current";
+        else if (options.scope === "current") output.scope = "current";
+        if (out.error) output.error = out.error;
+        if (out.recovery) output.recovery = out.recovery;
+        writeJson(output);
+        return out.exitCode;
+      }
+      for (const line of out.humanLines) writeHuman(line);
+      if (out.exitCode === 5) {
+        writeStderr(`Shrike: ${out.error ?? "revert failed"}`);
+        if (out.recovery) writeStderr(`Restore with: ${out.recovery.restoreCommand}`);
+        return out.exitCode;
+      }
+      if (out.exitCode === 4 && out.error) {
+        throw new CliError(ExitCode.COULD_NOT_RUN, "clean-loop", out.error);
+      }
+      writeHuman(`Shrike: ${formatCount(out.verifiedSymbols, "symbol")} verified on ${out.branch}.`);
+      if (out.worktree) writeHuman(`Worktree: ${out.worktree}`);
+      if (relativizedReceipts.length > 0) {
+        writeHuman(`Receipts: ${relativizedReceipts.join(", ")} (${formatCount(relativizedReceipts.length, "batch", "batches")})`);
+      }
+      if (out.rejectedBatches > 0) writeHuman(`Rejected batches: ${out.rejectedBatches}; changes were reverted.`);
+      if (options.command === "clean") {
+        writeHuman("Next:");
+        const first = relativizedReceipts[0];
+        if (first) writeHuman(`  npx getshrike receipt ${first.split("/").at(-1)?.replace(/\.json$/, "") ?? ""}`);
+        writeHuman(`  gh pr create --draft --head ${out.branch}`);
+      } else {
+        writeHuman(`Open a draft PR with: gh pr create --draft --head ${out.branch}`);
+      }
+      return out.exitCode;
+    } catch (error) {
+      if (error instanceof CliError && error.code === "clean-loop") throw error;
+      // Pre-flight engine failure: fall through to the TS loop.
+    }
   }
   const prepared = await options.prepare({ root, args, config, tier });
   const { pair, plan, snapshot } = prepared;
