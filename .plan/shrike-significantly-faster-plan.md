@@ -153,11 +153,18 @@ for identical patterns).
 - [ ] Step 2 (fix at the pinpointed layer(s) only):
       - Accessed members of a literal dynamic import are live (edge kind
         `dynamic`, certainty per existing conventions).
-      - Unaccessed exports of a dynamic-reached module: policy = **blocked**
-        candidate with a `dynamic-module` gap (visible in scan/explain, never
-        in a clean batch, never `proven`). This encodes "dynamic modules are
-        live, members may be dead" without risking runtime-only access —
-        and matches both strict and lenient readings of the fixture traps.
+      - Unaccessed exports of a dynamic-reached module: policy = **precise
+        credit** (amended during pinpointing). The drop point was edge
+        attribution: `link_dynamic_exports` sourced every dynamic edge from
+        the importer's `__module__` symbol, which is live only for entry
+        modules, so reachability never traversed them. Fix attributes edges
+        to the enclosing declaration (smallest containing span). With
+        precise narrowing, unaccessed exports correctly stay candidates —
+        consistent with the existing template-prefix corpus design
+        (`template_prefix_destructured_import_keeps_the_named_export_live`);
+        unknown shapes still widen to all exports. Implemented in Phase 2
+        commit; `lazy*Name`-class exports therefore remain candidates
+        (contested in the harness scoring, tsc-safe to remove).
       - If the importing symbol is itself dead, its dynamic edges credit
         nothing (existing reachability semantics; add a test).
 - [ ] Tests: Rust unit tests beside the pinpointed layer (existing patterns in
