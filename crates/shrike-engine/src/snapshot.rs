@@ -104,6 +104,8 @@ struct CachedSymbolRecordRef<'a> {
     generated: bool,
     type_only: bool,
     lines: u32,
+    pure_initializer: bool,
+    module_only_trivial_refs: bool,
 }
 
 impl<'a> From<&'a SymbolRecord> for CachedSymbolRecordRef<'a> {
@@ -121,6 +123,8 @@ impl<'a> From<&'a SymbolRecord> for CachedSymbolRecordRef<'a> {
             generated: symbol.generated,
             type_only: symbol.type_only,
             lines: symbol.lines,
+            pure_initializer: symbol.pure_initializer,
+            module_only_trivial_refs: symbol.module_only_trivial_refs,
         }
     }
 }
@@ -468,6 +472,8 @@ mod tests {
                 generated: false,
                 type_only: false,
                 lines: 1,
+                pure_initializer: false,
+                module_only_trivial_refs: false,
             }],
             modules: vec![ModuleRecord {
                 path: "src/a.ts".to_string(),

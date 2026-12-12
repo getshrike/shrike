@@ -39,6 +39,17 @@ pub struct SymbolRecord {
     pub generated: bool,
     pub type_only: bool,
     pub lines: u32,
+    /// Non-exported variable whose initializer cannot run user code. Only
+    /// module-level references keep it live; see the candidate rule.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pure_initializer: bool,
+    /// Every reference is a trivial top-level read (see DeclaratorRecord).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub module_only_trivial_refs: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

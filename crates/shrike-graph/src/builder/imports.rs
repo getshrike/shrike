@@ -896,6 +896,49 @@ mod tests {
         assert!(!is_non_source_specifier("./module.ts"));
     }
 
+    /// A pure-initializer local referenced only by a module-level `void`
+    /// statement is a candidate even though its (live) module reaches it;
+    /// a binding whose initializer calls a function stays live.
+    #[test]
+    fn pure_module_only_local_is_candidate_but_side_effectful_is_not() {
+        let snapshot = snapshot(&[
+            (
+                "app/page.tsx",
+                "import { used } from '../src/mod';\n\
+                 export default function Page() { return used(); }\n",
+            ),
+            (
+                "src/mod.ts",
+                "export function used() { return 1; }\n\
+                 const note = 'mention'; void note;\n\
+                 const eff = makeThing(); void eff;\n\
+                 const cached = 'v1';\n\
+                 globalThis.addEventListener('install', () => { void cached; });\n\
+                 function makeThing() { return 2; }\n",
+            ),
+        ]);
+        assert!(
+            is_candidate(&snapshot, "src/mod.ts#note"),
+            "a pure local used only at module level is a candidate: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            !is_candidate(&snapshot, "src/mod.ts#eff"),
+            "a side-effectful initializer binding stays live: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            !is_candidate(&snapshot, "src/mod.ts#cached"),
+            "a pure binding captured by a callback stays live: {:?}",
+            snapshot.candidates
+        );
+        assert!(
+            !snapshot.live.iter().any(|key| key == "src/mod.ts#note"),
+            "the pure local leaves the live set: {:?}",
+            snapshot.live
+        );
+    }
+
     /// A service worker registered by URL string (`register("/sw.js")`)
     /// loads `public/sw.js` at runtime: it has no import edge, but the
     /// literal URL is an exact reference to the served file. A sibling

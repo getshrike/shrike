@@ -140,6 +140,16 @@ pub struct DeclaratorRecord {
     /// Exact declarator span (`a = 1`), excluding the statement's `export`
     /// keyword and any sibling declarators.
     pub span: Span,
+    /// Whether the initializer cannot run user code when evaluated (literal,
+    /// pure composite, or a closure creation). A module-level `void name;`
+    /// is then the only consumer, so the binding is removable with it.
+    #[serde(default)]
+    pub pure_initializer: bool,
+    /// Every reference to this declarator's names in the file is a trivial
+    /// top-level read (`name;` or `void name;`), never a capture inside a
+    /// nested function. Computed by `mark_trivial_module_refs`.
+    #[serde(default)]
+    pub module_only_trivial_refs: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

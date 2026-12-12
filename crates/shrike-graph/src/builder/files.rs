@@ -1918,6 +1918,8 @@ impl<'a> SymbolBuilder<'a> {
             generated: self.generated,
             type_only,
             lines: 1,
+            pure_initializer: false,
+            module_only_trivial_refs: false,
         };
         self.index.insert(key.clone(), self.symbols.len());
         self.symbols.push(record);
@@ -1945,6 +1947,15 @@ impl<'a> SymbolBuilder<'a> {
             .map(|declarator| declarator.span);
         if let (Some(span), Some(index)) = (declarator_span, self.index.get(&key)) {
             self.symbols[*index].declarator_span = Some(span);
+        }
+        if let Some(declarator) = declaration
+            .declarators
+            .iter()
+            .find(|declarator| declarator.names.iter().any(|candidate| candidate == name))
+            && let Some(index) = self.index.get(&key)
+        {
+            self.symbols[*index].pure_initializer = declarator.pure_initializer;
+            self.symbols[*index].module_only_trivial_refs = declarator.module_only_trivial_refs;
         }
         key
     }

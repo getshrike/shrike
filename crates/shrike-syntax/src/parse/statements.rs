@@ -15,7 +15,8 @@ use crate::summary::{
 use super::collector::RefCollector;
 use super::declarations::{
     class_record, collect_expression_or_declaration_refs, declaration_record, function_record,
-    refs_for_enum, refs_for_interface, refs_for_module, refs_for_type_alias, refs_for_variable,
+    is_pure_initializer, refs_for_enum, refs_for_interface, refs_for_module, refs_for_type_alias,
+    refs_for_variable,
 };
 use super::refs::{binding_names, export_name, merge_refs, span_of};
 
@@ -235,6 +236,8 @@ pub(super) fn extract_statement(
                 .map(|declarator| DeclaratorRecord {
                     names: binding_names(&declarator.id),
                     span: span_of(line_index, source, declarator.span),
+                    pure_initializer: is_pure_initializer(declarator.init.as_ref()),
+                    module_only_trivial_refs: false,
                 })
                 .collect::<Vec<_>>();
             let (refs, dynamic, unknown) = refs_for_variable(variable, scoping);
