@@ -43,7 +43,7 @@ const config: Partial<ShrikeConfig> = {
   entryPolicy: "local",
   testEntries: true,
   includeGenerated: false,
-  batchPolicy: { maxSymbols: 250, maxFiles: 50, maxLiveGraphPercent: 5, allowOversized: false },
+  batchPolicy: { maxSymbols: 250, maxFiles: 100, maxLiveGraphPercent: 5, allowOversized: false },
 ${checksBlock}
 };
 

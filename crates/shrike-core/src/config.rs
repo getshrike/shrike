@@ -33,7 +33,7 @@ impl Default for BatchPolicy {
     fn default() -> Self {
         Self {
             max_symbols: 250,
-            max_files: 50,
+            max_files: 100,
             max_live_graph_percent: 5.0,
             allow_oversized: false,
         }
@@ -221,7 +221,7 @@ mod tests {
     fn defaults_are_stable() {
         let config = EngineConfig::default();
         assert_eq!(config.batch_policy.max_symbols, 250);
-        assert_eq!(config.batch_policy.max_files, 50);
+        assert_eq!(config.batch_policy.max_files, 100);
         assert!(config.test_entries);
         assert!(!config.include_generated);
         assert_eq!(config.client_boundary_policy, ClientBoundaryPolicy::Graph);
