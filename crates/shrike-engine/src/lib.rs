@@ -4,6 +4,7 @@
 mod analyze;
 mod cache;
 mod cleanup;
+mod coverage;
 mod dispatch;
 mod edits;
 mod git;

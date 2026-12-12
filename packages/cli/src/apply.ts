@@ -133,6 +133,21 @@ export function removeSpans(
   return { lines, files };
 }
 
+export interface PlannedSpanOut {
+  file: string;
+  startLine: number;
+  endLine: number;
+}
+
+function lineAtByte(bytes: Buffer, offset: number): number {
+  let line = 1;
+  const end = Math.min(offset, bytes.length);
+  for (let index = 0; index < end; index += 1) {
+    if (bytes[index] === 10) line += 1;
+  }
+  return line;
+}
+
 function invalid(file: string, message: string): CliError {
   return new CliError(
     ExitCode.COULD_NOT_RUN,
@@ -219,7 +234,46 @@ export async function applySymbols(
   symbols: string[],
   options: ApplyOptions = {},
 ): Promise<number> {
+  return (await applySymbolsDetailed(root, snapshot, symbols, options)).linesRemoved;
+}
+
+/**
+ * Like {@link applySymbols}, but also returns the exact line spans the edits
+ * touched, so deletion-coverage accounting matches the planner's byte ranges
+ * (leading comments and void reads removed with a declaration included).
+ */
+export async function applySymbolsDetailed(
+  root: string,
+  snapshot: Snapshot,
+  symbols: string[],
+  options: ApplyOptions = {},
+): Promise<{ linesRemoved: number; plannedSpans: PlannedSpanOut[] }> {
   const wholeFiles = [...new Set(options.wholeFiles ?? [])].sort(compareText);
+  // Rust host path: the engine plans, validates, and writes the batch itself
+  // (all-or-nothing staging in the engine). SHRIKE_HOST=node opts back into
+  // the splice applier below; any engine without the "apply" op (older
+  // installed binary) falls back to splicing the edit plan it returns.
+  if (process.env.SHRIKE_HOST !== "node") {
+    try {
+      const applied = await requestEngine<{ files: unknown[]; linesRemoved: number; plannedSpans?: PlannedSpanOut[] }>("apply", {
+        root,
+        snapshot,
+        symbols: [...new Set(symbols)].sort(compareText),
+        wholeFiles,
+      });
+      if (Array.isArray(applied?.files) && Number.isInteger(applied.linesRemoved)) {
+        const plannedSpans = Array.isArray(applied.plannedSpans)
+          ? applied.plannedSpans.filter((span) => span
+            && typeof span.file === "string"
+            && Number.isInteger(span.startLine)
+            && Number.isInteger(span.endLine))
+          : [];
+        return { linesRemoved: applied.linesRemoved, plannedSpans };
+      }
+    } catch {
+      // Fall through to the splice applier with the engine's edit plan.
+    }
+  }
   const result = await requestEngine<EditsResult>("edits", {
     root,
     snapshot,
@@ -234,6 +288,7 @@ export async function applySymbols(
     );
   }
   const writes: PendingWrite[] = [];
+  const plannedSpans: PlannedSpanOut[] = [];
   const seen = new Set<string>();
   let removed = 0;
   for (const file of [...result.files].sort((left, right) => compareText(left.file, right.file))) {
@@ -266,7 +321,20 @@ export async function applySymbols(
         throw invalid(file.file, "a whole-file deletion must not carry partial edits");
       }
       writes.push({ path, file: file.file, data: null });
+      plannedSpans.push({
+        file: file.file,
+        startLine: 1,
+        endLine: Math.max(1, contentLineCount(original.toString("utf8"))),
+      });
     } else {
+      for (const edit of file.edits) {
+        const startLine = lineAtByte(original, edit.startByte);
+        plannedSpans.push({
+          file: file.file,
+          startLine,
+          endLine: Math.max(startLine, lineAtByte(original, Math.max(edit.startByte, edit.endByte - 1))),
+        });
+      }
       writes.push({ path, file: file.file, data: applyFileEdits(file, original) });
     }
     removed += file.linesRemoved;
@@ -275,7 +343,7 @@ export async function applySymbols(
     if (write.data === null) rmSync(write.path);
     else writeFileSync(write.path, write.data);
   }
-  return removed;
+  return { linesRemoved: removed, plannedSpans };
 }
 
 export function contentLineCount(content: string): number {

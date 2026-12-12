@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_ast::ast::{
-    ArrayExpressionElement, Class, Declaration, ExportDefaultDeclarationKind, Expression, Function,
-    IdentifierReference, ObjectPropertyKind, Program, PropertyKind, Statement,
-    TSModuleDeclarationName,
+    ArrayExpressionElement, Class, Declaration, ExportDefaultDeclarationKind, Expression,
+    ExpressionStatement, Function, IdentifierReference, ObjectPropertyKind, Program, PropertyKind,
+    Statement, TSModuleDeclarationName,
 };
 use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
@@ -12,7 +12,7 @@ use shrike_core::{LineIndex, Span};
 
 use crate::summary::{
     DeclarationKind, DeclarationRecord, DeclaratorRecord, DynamicRecord, FileSummary, ModuleRefs,
-    UnknownRecord,
+    UnknownRecord, VoidRefRecord,
 };
 
 use super::collector::RefCollector;
@@ -180,6 +180,49 @@ pub(super) fn mark_trivial_module_refs(program: &Program<'_>, summary: &mut File
             });
         }
     }
+}
+
+/// Collect whole-statement trivial reads (`name;` / `void name;`) anywhere in
+/// the file. Deletion planners remove these together with the binding.
+pub(super) fn collect_void_refs(
+    program: &Program<'_>,
+    source: &str,
+    line_index: &LineIndex,
+) -> Vec<VoidRefRecord> {
+    struct Collector<'a> {
+        source: &'a str,
+        line_index: &'a LineIndex,
+        refs: Vec<VoidRefRecord>,
+    }
+
+    impl<'a> Visit<'a> for Collector<'a> {
+        fn visit_expression_statement(&mut self, statement: &ExpressionStatement<'a>) {
+            fn trivial_name<'e>(expr: &'e Expression<'_>) -> Option<&'e str> {
+                match expr {
+                    Expression::Identifier(id) => Some(id.name.as_str()),
+                    Expression::ParenthesizedExpression(inner) => trivial_name(&inner.expression),
+                    Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::Void => {
+                        trivial_name(&unary.argument)
+                    }
+                    _ => None,
+                }
+            }
+            if let Some(name) = trivial_name(&statement.expression) {
+                self.refs.push(VoidRefRecord {
+                    name: name.to_string(),
+                    statement_span: span_of(self.line_index, self.source, statement.span),
+                });
+            }
+        }
+    }
+
+    let mut collector = Collector {
+        source,
+        line_index,
+        refs: Vec::new(),
+    };
+    collector.visit_program(program);
+    collector.refs
 }
 
 /// Byte ranges of top-level function statements that carry an implementation
