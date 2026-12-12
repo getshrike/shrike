@@ -352,7 +352,58 @@ fn plan_file(
         .filter(|key| selected.contains(key))
         .collect();
     let no_imports = binding.is_empty() && targets.is_none_or(|targets| targets.is_empty());
-    if selected_in_file.is_empty() && no_imports {
+    // Names referenced by retained code: module-level refs (top-level
+    // statements) plus every retained declaration's own references and local
+    // exports. Bindings outside this set are unused after the batch;
+    // abstain entirely when the file has unknown constructs (eval/dynamic
+    // reads) that could reference a binding invisibly.
+    let used_names: Option<BTreeSet<String>> = if summary.unknown.is_empty() {
+        let mut used: BTreeSet<String> = BTreeSet::new();
+        let extend_refs = |refs: &shrike_syntax::ModuleRefs, used: &mut BTreeSet<String>| {
+            used.extend(refs.identifiers.iter().cloned());
+            used.extend(refs.module_identifiers.iter().cloned());
+            used.extend(refs.free.iter().cloned());
+            used.extend(refs.module_free.iter().cloned());
+            used.extend(refs.members.iter().map(|member| member.object.clone()));
+            used.extend(refs.jsx.iter().cloned());
+            used.extend(refs.module_jsx.iter().cloned());
+        };
+        extend_refs(&summary.module_refs, &mut used);
+        for declaration in &summary.declarations {
+            let keys: Vec<String> = if declaration.default {
+                vec![format!("{file}#default")]
+            } else {
+                declaration
+                    .names
+                    .iter()
+                    .map(|name| format!("{file}#{name}"))
+                    .collect()
+            };
+            let retained = !keys
+                .iter()
+                .all(|key| selected_in_file.contains(key.as_str()));
+            if retained {
+                extend_refs(&declaration.references, &mut used);
+            }
+        }
+        used.extend(
+            summary
+                .local_exports
+                .iter()
+                .map(|export| export.local.clone()),
+        );
+        Some(used)
+    } else {
+        None
+    };
+    let has_unused_bindings = used_names.as_ref().is_some_and(|used| {
+        summary
+            .imports
+            .iter()
+            .flat_map(|import| &import.bindings)
+            .any(|binding| binding.kind != BindingKind::Namespace && !used.contains(&binding.local))
+    });
+    if selected_in_file.is_empty() && no_imports && !has_unused_bindings {
         return Ok(Vec::new());
     }
     if summary.parse_status != ParseStatus::Ok {
@@ -374,7 +425,7 @@ fn plan_file(
     planner.local_exports(&summary.local_exports)?;
     planner.re_exports(&summary.re_exports)?;
     planner.export_alls(&summary.export_alls)?;
-    planner.imports(&summary.imports, targets, binding)?;
+    planner.imports(&summary.imports, targets, binding, used_names.as_ref())?;
     // Remove trivial void/bare reads of deleted bindings with them: leaving
     // `void name;` behind after removing its declarator breaks the parse
     // validation below (and the typecheck after it).
@@ -601,6 +652,7 @@ impl Planner<'_> {
         imports: &[ImportRecord],
         targets: Option<&BTreeMap<(u32, u32), Vec<&str>>>,
         edges: &[EditSpan],
+        used_names: Option<&BTreeSet<String>>,
     ) -> ShrikeResult<()> {
         for import in imports {
             if import.bindings.is_empty() {
@@ -648,6 +700,26 @@ impl Planner<'_> {
                     })
                 })
                 .collect();
+            // Prune bindings nothing in the file references (the unused
+            // `Config` import shape), but keep at least one binding so the
+            // import statement — and its module-load side effects — survives
+            // when every binding is unused. Namespace bindings are never
+            // pruned here for the same reason.
+            let mut deleted = deleted;
+            if let Some(used) = used_names {
+                let unused: Vec<&ImportBinding> = import
+                    .bindings
+                    .iter()
+                    .filter(|binding| {
+                        binding.kind != BindingKind::Namespace
+                            && !used.contains(&binding.local)
+                            && !deleted.iter().any(|d| d.span == binding.span)
+                    })
+                    .collect();
+                if !unused.is_empty() && deleted.len() + unused.len() < import.bindings.len() {
+                    deleted.extend(unused);
+                }
+            }
             if deleted.is_empty() {
                 continue;
             }
@@ -1576,10 +1648,27 @@ mod tests {
                                                     .map(|binding| binding.local.clone())
                                             })
                                             .collect();
-                                        let mut expected: BTreeSet<String> =
-                                            remaining_named.iter().cloned().collect();
+                                        // The planner also prunes named bindings
+                                        // nothing references (keeping at least one
+                                        // binding overall), so the oracle filters
+                                        // mask-kept names by body references.
+                                        let referenced: BTreeSet<String> = summary
+                                            .module_refs
+                                            .module_identifiers
+                                            .iter()
+                                            .cloned()
+                                            .chain(summary.module_refs.identifiers.iter().cloned())
+                                            .collect();
+                                        let mut expected: BTreeSet<String> = remaining_named
+                                            .iter()
+                                            .filter(|name| referenced.contains(*name))
+                                            .cloned()
+                                            .collect();
                                         if default_present && !remove_default {
                                             expected.insert("impl".to_string());
+                                        } else if expected.is_empty() && !remaining_named.is_empty()
+                                        {
+                                            expected = remaining_named.iter().cloned().collect();
                                         }
                                         if remaining_locals != expected {
                                             failures.push(format!(
@@ -2150,6 +2239,53 @@ mod tests {
         );
         assert!(written.contains("export const live = 1;"), "{written:?}");
         assert_eq!(outcome.files.len(), 1);
+    }
+
+    #[test]
+    fn apply_prunes_unused_import_bindings_but_keeps_the_import() {
+        let temp = tempdir().expect("tempdir");
+        let source = "import { used, unusedCfg } from './b';\n\
+                      export const live = used;\n\
+                      export const dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "live"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        let outcome = super::apply_batch(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[])
+            .expect("apply");
+        let written = fs::read_to_string(temp.path().join("a.ts")).expect("read back");
+        assert_eq!(
+            written, "import { used } from './b';\nexport const live = used;\n",
+            "unused binding pruned, used binding and import kept"
+        );
+        assert_eq!(outcome.files.len(), 1);
+    }
+
+    #[test]
+    fn apply_keeps_unused_bindings_when_file_has_unknown_constructs() {
+        let temp = tempdir().expect("tempdir");
+        let source = "import { used, unusedCfg } from './b';\n\
+                      eval('1');\n\
+                      export const live = used;\n\
+                      export const dead = 2;\n";
+        fs::write(temp.path().join("a.ts"), source).expect("write");
+        let snapshot = Snapshot {
+            files: vec![file_record("a.ts", source)],
+            symbols: vec![symbol("a.ts", "live"), symbol("a.ts", "dead")],
+            ..Snapshot::default()
+        };
+        super::apply_batch(temp.path(), &snapshot, &["a.ts#dead".to_string()], &[]).expect("apply");
+        let written = fs::read_to_string(temp.path().join("a.ts")).expect("read back");
+        assert!(
+            written.contains("unusedCfg"),
+            "abstains on unknown constructs so bindings stay: {written:?}"
+        );
+        assert!(
+            !written.contains("dead = 2"),
+            "dead export still removed: {written:?}"
+        );
     }
 
     #[test]
