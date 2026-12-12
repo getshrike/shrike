@@ -980,6 +980,21 @@ test("init scaffolds discovered checks from package.json scripts", () => {
   }
 });
 
+test("clean refuses the shrike repository root unless --allow-root", () => {
+  const directory = makeRepo("own-root");
+  try {
+    write(directory, "package.json", '{"name":"shrike-monorepo","private":true}\n');
+    write(directory, "packages/cli/package.json", '{"name":"getshrike","private":true}\n');
+    const refused = run(directory, ["clean", "--all", "--json"]);
+    assert.equal(refused.status, 2, refused.stderr);
+    assert.match(`${refused.stderr}${refused.stdout}`, /refusing to run clean in the Shrike repository itself/);
+    const allowed = run(directory, ["clean", "--all", "--allow-root", "--json"]);
+    assert.doesNotMatch(`${allowed.stderr}${allowed.stdout}`, /refusing to run clean in the Shrike repository itself/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("clean --all rejects a branch base", () => {
   const directory = makeRepo("clean-all-base");
   try {
