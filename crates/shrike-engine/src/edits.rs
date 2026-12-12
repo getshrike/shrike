@@ -1048,8 +1048,13 @@ pub(crate) struct PlannedSpanOut {
 
 fn byte_line(bytes: &[u8], offset: usize) -> u32 {
     let bounded = offset.min(bytes.len());
-    1 + u32::try_from(bytes[..bounded].iter().filter(|byte| **byte == b'\n').count())
-        .unwrap_or(u32::MAX)
+    1 + u32::try_from(
+        bytes[..bounded]
+            .iter()
+            .filter(|byte| **byte == b'\n')
+            .count(),
+    )
+    .unwrap_or(u32::MAX)
 }
 
 fn resolve_inside(root: &Path, file: &str) -> ShrikeResult<PathBuf> {
@@ -1108,12 +1113,17 @@ pub(crate) fn apply_batch(
                     edit.file
                 )));
             }
-            writes.push((path, None));
+            // Count lines from the bytes actually removed, not the snapshot
+            // record (which counts a trailing newline as an extra line).
+            let end_line = std::fs::read(&path)
+                .map_or(edit.lines_removed, |bytes| line_count(&bytes))
+                .max(1);
             planned_spans.push(PlannedSpanOut {
                 file: edit.file.clone(),
                 start_line: 1,
-                end_line: edit.lines_removed.max(1),
+                end_line,
             });
+            writes.push((path, None));
         } else {
             let bytes = std::fs::read(&path)?;
             if bytes.len() != edit.source_bytes {
