@@ -81,8 +81,8 @@ export function printCleanupHelp(): void {
 
 Usage:
   shrike clean [--base <ref>] [--build <path>] [--dry-run] [--json]
-               [--in-place] [--allow-dirty] [--pr] [--tier <tier>]
-  shrike clean --all [--dry-run] [--json] [--in-place] [--allow-dirty]
+               [--in-place] [--allow-dirty] [--pr] [--tier <tier>] [--timeout <ms>]
+  shrike clean --all [--dry-run] [--json] [--in-place] [--allow-dirty] [--timeout <ms>]
   shrike clean --deps [--dry-run] [--json] [--tier fast|standard|full]
                     [--build <path>] [--pr] [--tier <tier>]
   shrike clean --move-deps [--dry-run] [--json] [--tier fast|standard|full]
