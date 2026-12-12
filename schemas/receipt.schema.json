@@ -570,6 +570,32 @@
             "guard-and-go",
             "out-of-scope-deletion"
           ]
+        },
+        "outOfScopeDetails": {
+          "type": "array",
+          "description": "The offending removed lines when the verdict is out-of-scope-deletion (capped).",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "line",
+              "text"
+            ],
+            "properties": {
+              "file": {
+                "type": "string",
+                "minLength": 1
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },

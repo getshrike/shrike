@@ -145,3 +145,33 @@ test("file scope rejects a non-plan line outside the named files", () => {
   assert.equal(coverage.removedLines, 0);
   assert.equal(coverage.verdict, "out-of-scope-deletion");
 });
+
+test("import rewrite inside a planned-removal hunk is collateral", () => {
+  const coverage = measureDeletion(
+    patch('@@ -1,5 +1,2 @@\n-import { used, deadCfg } from "./x";\n+import { used } from "./x";\n const y = 1;\n-export function dead() {\n-  return 2;\n-}\n'),
+    [{ file: "src/a.ts", startLine: 3, endLine: 5 }],
+  );
+  assert.equal(coverage.outOfScopeLines, 0);
+  assert.equal(coverage.verdict, "complete");
+});
+
+test("import removal alone stays out-of-scope and names the line", () => {
+  const coverage = measureDeletion(
+    patch('@@ -1,3 +1,2 @@\n-import { dead } from "./x";\n const y = 1;\n const z = 2;\n'),
+    [{ file: "src/a.ts", startLine: 3, endLine: 3 }],
+  );
+  assert.equal(coverage.outOfScopeLines, 1);
+  assert.equal(coverage.verdict, "out-of-scope-deletion");
+  assert.deepEqual(coverage.outOfScopeDetails, [
+    { file: "src/a.ts", line: 1, text: 'import { dead } from "./x";' },
+  ]);
+});
+
+test("blank line inside a planned-removal hunk is collateral even when not adjacent", () => {
+  const coverage = measureDeletion(
+    patch("@@ -1,5 +1,3 @@\n a\n-\n c\n-d\n e\n"),
+    [{ file: "src/a.ts", startLine: 4, endLine: 4 }],
+  );
+  assert.equal(coverage.outOfScopeLines, 0);
+  assert.equal(coverage.verdict, "complete");
+});
