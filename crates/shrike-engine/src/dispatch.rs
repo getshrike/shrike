@@ -682,6 +682,11 @@ pub fn dispatch(request: &Request) -> ShrikeResult<DispatchResult> {
             )?;
             Ok(DispatchResult::Json(serde_json::to_value(outcome)?))
         }
+        "verifyBatch" => {
+            let payload: crate::verify::VerifyBatchPayload = parse(&request.payload)?;
+            let outcome = crate::verify::verify_batch(&payload)?;
+            Ok(DispatchResult::Json(serde_json::to_value(outcome)?))
+        }
         "measureDeletion" => {
             let payload: MeasureDeletionPayload = parse(&request.payload)?;
             let scope: Option<std::collections::BTreeSet<String>> =
