@@ -34,6 +34,8 @@ fn verdicts_distinguish_client_server_absent_and_unknown() {
         generated: false,
         type_only: false,
         lines: 1,
+        pure_initializer: false,
+        module_only_trivial_refs: false,
     });
     snapshot.candidates = vec![
         "lib/format.ts#formatInvoice".into(),

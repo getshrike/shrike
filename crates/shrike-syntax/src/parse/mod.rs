@@ -337,6 +337,7 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
     refs::narrow_dynamic_bindings(&mut summary);
     assertion_uses::narrow_assertion_bindings(&program, &mut summary);
     refs::mark_local_exports(&mut summary);
+    declarations::mark_trivial_module_refs(&program, &mut summary);
     refs::finalize_refs(&mut summary);
     summary.component_props = component_props::collect(&program, source, &line_index, &summary);
     summary.component_contracts =

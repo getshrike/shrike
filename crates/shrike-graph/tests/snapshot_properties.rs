@@ -89,6 +89,8 @@ fn symbol(rng: &mut Rng) -> SymbolRecord {
         generated: rng.below(2) == 0,
         type_only: rng.below(2) == 0,
         lines: u32::try_from(rng.below(200)).unwrap_or(0),
+        pure_initializer: false,
+        module_only_trivial_refs: false,
     }
 }
 

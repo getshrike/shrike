@@ -6,6 +6,41 @@ fn summary(source: &str, path: &str) -> FileSummary {
 }
 
 #[test]
+fn pure_declarator_trivial_refs_distinguish_void_reads_from_captures() {
+    let parsed = summary(
+        "const note = 'x'; void note;\n\
+         const cached = 'v1';\n\
+         globalThis.addEventListener('install', () => { void cached; });\n\
+         const eff = make(); void eff;\n",
+        "src/a.ts",
+    );
+    let flags: Vec<(&str, bool, bool)> = parsed
+        .declarations
+        .iter()
+        .flat_map(|declaration| &declaration.declarators)
+        .map(|declarator| {
+            (
+                declarator.names.first().map_or("", String::as_str),
+                declarator.pure_initializer,
+                declarator.module_only_trivial_refs,
+            )
+        })
+        .collect();
+    assert!(
+        flags.contains(&("note", true, true)),
+        "void-only pure local is trivial: {flags:?}"
+    );
+    assert!(
+        flags.contains(&("cached", true, false)),
+        "callback-captured pure local is not trivial: {flags:?}"
+    );
+    assert!(
+        flags.contains(&("eff", false, false)),
+        "side-effectful initializer is not pure: {flags:?}"
+    );
+}
+
+#[test]
 fn extracts_imports_and_exports() {
     let source = r#"
 import React, { useState as state } from "react";

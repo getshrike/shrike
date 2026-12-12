@@ -437,6 +437,23 @@ fn assert_snapshot_invariants(entry: &Entry, snapshot: &GraphSnapshot) {
     // BFS and the recorded edge stream disagree.
     for (source, target) in &edges {
         if live.contains(source) {
+            // Pure-initializer locals referenced only at module level are
+            // deliberately not credited by reachability (see the BFS skip in
+            // builder/analysis.rs), so their module edge is the one lawful
+            // live -> non-live edge.
+            let pure_module_edge = snapshot
+                .symbols
+                .iter()
+                .find(|symbol| &symbol.key == *target)
+                .is_some_and(|symbol| {
+                    symbol.pure_initializer
+                        && !symbol.exported
+                        && symbol.kind == "variable"
+                        && *source == shrike_core::module_symbol_key(&symbol.file).as_str()
+                });
+            if pure_module_edge {
+                continue;
+            }
             assert!(
                 live.contains(target),
                 "{}: live {source} has an edge to non-live {target}",

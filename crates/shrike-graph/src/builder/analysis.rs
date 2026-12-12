@@ -142,6 +142,26 @@ impl<'a> Builder<'a> {
         while let Some(source) = queue.pop_front() {
             if let Some(edges) = outgoing.get(source) {
                 for edge in edges {
+                    // A pure-initializer local referenced only at module level
+                    // (the `void name;` shape) is not made live by its own
+                    // module symbol: evaluating the initializer cannot run
+                    // user code, so the binding and its module-level
+                    // references are removable together. Side-effectful
+                    // initializers keep the edge and stay live.
+                    let pure_module_edge =
+                        self.symbol_index
+                            .get(edge.target.as_str())
+                            .is_some_and(|&index| {
+                                let target = &self.symbols[index];
+                                target.pure_initializer
+                                    && target.module_only_trivial_refs
+                                    && !target.exported
+                                    && target.kind == "variable"
+                                    && edge.source == shrike_core::module_symbol_key(&target.file)
+                            });
+                    if pure_module_edge {
+                        continue;
+                    }
                     if live.insert(edge.target.as_str()) {
                         parent.insert(edge.target.as_str(), edge.source.as_str());
                         queue.push_back(edge.target.as_str());
@@ -179,6 +199,14 @@ impl<'a> Builder<'a> {
             .map(|symbol| {
                 let incoming_edges = incoming.get(symbol.key.as_str()).map_or(0, Vec::len);
                 let outgoing_edges = outgoing.get(symbol.key.as_str()).map_or(0, Vec::len);
+                let own_module_key = shrike_core::module_symbol_key(&symbol.file);
+                let pure_module_only = symbol.pure_initializer
+                    && symbol.module_only_trivial_refs
+                    && !symbol.exported
+                    && symbol.kind == "variable"
+                    && incoming.get(symbol.key.as_str()).is_some_and(|edges| {
+                        !edges.is_empty() && edges.iter().all(|edge| edge.source == own_module_key)
+                    });
                 ProofRecord {
                     symbol: symbol.key.clone(),
                     reason: if symbol.public_api {
@@ -187,6 +215,8 @@ impl<'a> Builder<'a> {
                         "blocked by generated file".to_string()
                     } else if symbol.entry {
                         "entry".to_string()
+                    } else if pure_module_only {
+                        "referenced only at module level with a pure initializer".to_string()
                     } else if incoming_edges == 0 && outgoing_edges == 0 {
                         "no witness; isolated symbol".to_string()
                     } else {

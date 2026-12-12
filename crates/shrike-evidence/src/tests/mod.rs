@@ -60,6 +60,8 @@ fn snapshot() -> GraphSnapshot {
             generated: false,
             type_only: false,
             lines: 1,
+            pure_initializer: false,
+            module_only_trivial_refs: false,
         }],
         modules: Vec::new(),
         entries: Vec::new(),
@@ -99,6 +101,8 @@ fn candidate_snapshot() -> GraphSnapshot {
         generated: false,
         type_only: false,
         lines: 1,
+        pure_initializer: false,
+        module_only_trivial_refs: false,
     });
     snapshot.live = vec!["app/page.tsx#default".into()];
     snapshot.candidates = vec!["lib/format.ts#formatInvoice".into()];
