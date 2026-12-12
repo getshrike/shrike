@@ -931,6 +931,24 @@ test("clean --help prints the cleanup help instead of the global help", () => {
   }
 });
 
+test("scan --help and help scan print command help instead of the global help", () => {
+  const directory = makeRepo("scan-help");
+  try {
+    for (const argv of [["scan", "--help"], ["help", "scan"]]) {
+      const result = run(directory, argv);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /shrike scan — Current-state dead-code evidence/);
+      assert.match(result.stdout, /Usage: shrike scan \[options\]/);
+      assert.doesNotMatch(result.stdout, /Usage: shrike <command> \[options\]/);
+    }
+    const unknown = run(directory, ["help", "bogus-command"]);
+    assert.equal(unknown.status, 2, unknown.stderr);
+    assert.match(`${unknown.stderr}${unknown.stdout}`, /unknown command: bogus-command/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("clean --all rejects a branch base", () => {
   const directory = makeRepo("clean-all-base");
   try {
