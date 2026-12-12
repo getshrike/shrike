@@ -110,6 +110,40 @@ target is pursued: unused-import-binding pruning inside clean (removes the
 manual pass both arms pay), batch caps tuned per scope, and skill guidance
 steering agents to scan→clean directly.
 
+## Final rerun after Rust clean loop + import pruning (2026-12-12)
+
+Since the rerun above: the full clean loop moved into the engine
+(`cleanLoop` op: prepare/worktree/baseline/batches/bisect/commits/receipts,
+TS wrapper renders + falls back), unused-import-binding pruning joined
+deletion planning, and defaults were already at 250/50 caps. Parity gate:
+small fixture produces byte-identical trees and receipts equal modulo
+fixture commit hashes/durations/timestamps across Rust-loop and TS-loop
+hosts.
+
+| size | LLM-only (final) | with-Shrike (final) | ratio | median LLM (4 runs) | median Shrike (4 runs) |
+| --- | --- | --- | --- | --- | --- |
+| small | 371s, 62/62, liveMiss 0 | 525s, 62/62, liveMiss 2 | 1.41× | 86.5s | 160s |
+| medium | 614s, 291/291, liveMiss 10 | 421s, 291/291, liveMiss 10 | 0.69× | 203.5s | 346.5s |
+| large | 227s, 792/792, liveMiss 31 | 344s, 792/792, liveMiss 31 | 1.52× | 230.5s | 387s |
+
+Every Shrike arm again: clean exit 0, 0 rejected batches, 100% of GT symbols
+removed by clean; manual residue shrank to import bindings in files clean
+did not touch (4–47 per arm) plus blank-line trimming. LLM arms hit their
+own script bugs this round (analyzer crash + deleter deleting lazy files,
+caught and restored) — variance dominates single runs in both arms.
+
+Criteria assessment: original ≤0.65× — **not met** on any run at any size.
+Revised (≤LLM at medium+large, ≤1.5× small): met on small (1.41×) and
+medium (0.69×) this run, missed on large (1.52×); medians miss at all sizes
+(1.7–1.85×). Product execution (scan ≤1.2s; clean 9.5s small / 48s large
+orchestrated) is not the gap — frozen-prompt agent workflow overhead is
+(20–40 calls: init/config edits, scan/plan/explain/dry-run exploration,
+branch checkout, manual import/blank audits vs 11–25 focused LLM calls).
+Closing the remaining gap needs either prompt-path changes (out of scope
+for the frozen harness) or product surface that absorbs the manual pass
+entirely (unused-import pruning in untouched files) — recorded as the
+next lever, not claimed as done.
+
 ## Honest limitations
 
 - Agent wall times vary a lot run-to-run (medium Shrike 272s baseline vs

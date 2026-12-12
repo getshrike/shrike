@@ -318,18 +318,21 @@ CLI tests for dirty-tree messages. Docs: skill + `docs/features.md`.
 
 ## Phase 7 — Rust owns deletion & actions; TS/Node is CLI-only (L, after 3–6)
 
-Status: **7a+7b-core implemented** (engine `apply`, `measureDeletion`, and
+Status: **7a+7b+7c implemented** (engine `apply`, `measureDeletion`, and
 `verifyBatch` ops execute apply+checks+coverage in Rust per batch attempt,
-including bisection subsets; TS host uses them by default with
-`SHRIKE_HOST=node` fallback to the TS execution path; planner removes void
-reads with declarators; precise planned spans returned by `apply`).
-Remaining TS: batch-loop *decisions* (bisect/remainder/commit orchestration
-in `prune.ts`) calling the Rust ops — a full decision-loop port (7c) is a
-deferred follow-up; parity is enforced by the existing TS test suites plus
-new Rust golden tests (normalize vectors, apply, coverage) and the Phase 9
-rerun (identical scores both arms). Default batch caps raised to
-250 symbols/50 files (Phase 8 lever, pulled forward): large clean 48s,
-6/6 batches verified.
+including bisection subsets; the full clean-loop orchestration — prepare,
+worktree, baseline, bisect/commit decisions, receipts — runs in the Rust
+`cleanLoop` op with the TS host as renderer/fallback
+(`SHRIKE_HOST=node` keeps the TS loop; ineligible options like `--pr`,
+build evidence, in-place, and removal assertions stay on it). Planner
+removes void reads with declarators, prunes unused import bindings in
+touched files, and returns precise planned spans. Parity gate passed on
+the small fixture: byte-identical trees and receipts equal modulo fixture
+commit hashes/durations/timestamps across hosts. Default batch caps
+raised to 250 symbols/50 files (Phase 8 lever, pulled forward): large
+clean 48s, 6/6 batches verified. Remaining gap to the original ≤0.65×
+agent-wall target is frozen-prompt workflow overhead, not execution —
+see `.plan/retest-results.md` final rerun section.
 
 Decision (2026-12-12): maximize speed with a Rust deletion path. The engine
 already computes byte-exact edits and parse-verifies them
