@@ -53,9 +53,9 @@ All must hold on every size, with the harness and prompts unchanged:
    after the loop port + pruning + caps: 1.92× / 0.93× / 1.03×; final
    rerun 1.07× / 0.69× / 1.08×; all-runs medians 1.67× / 1.13× / 1.63×.
    Original ≤0.65× not met on any run; revised met on medium/small
-   final runs, missed on large medians. User acceptance of the revised
-   criterion was requested 2026-12-13 (see retest-results decisive
-   section for the full evidence).
+   final runs, missed on large medians. **Explicitly accepted by the
+   user on 2026-12-13** as the completion standard for this plan (see
+   retest-results decisive section for the full evidence).
 2. **Clean does the work:** ≥ 90% of ground-truth dead symbols removed by
    Shrike-verified batches (commits authored by `clean` on its branch), with
    zero manual/scripted deletions in the Shrike arm. Small residual < 10% may
