@@ -1057,6 +1057,10 @@ fn byte_line(bytes: &[u8], offset: usize) -> u32 {
     .unwrap_or(u32::MAX)
 }
 
+pub(crate) fn resolve_inside_public(root: &Path, file: &str) -> ShrikeResult<PathBuf> {
+    resolve_inside(root, file)
+}
+
 fn resolve_inside(root: &Path, file: &str) -> ShrikeResult<PathBuf> {
     let normalized = file.replace('\\', "/");
     let clean = normalized.trim_start_matches("./");
