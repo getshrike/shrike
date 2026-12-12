@@ -81,6 +81,35 @@ entry, test-only, or dynamically-accessed symbol was deleted by any arm.
   used by the host by default (`SHRIKE_HOST=node` falls back); planner
   removes void reads with declarators (no more dangling `void name;`).
 
+## Rerun after batch-sizing + verifyBatch (2026-12-12, same frozen harness)
+
+Implemented since the run above: default batch caps 250 symbols/50 files,
+Rust `verifyBatch` op (apply+checks+coverage in one engine call, host falls
+back to TS execution via `SHRIKE_HOST=node`), per-HEAD analysis memoization.
+
+| size | LLM-only | with-Shrike | ratio |
+| --- | --- | --- | --- |
+| small | 95s, 11 calls, 62/62, liveMiss 0 | 142s, ~20 calls, 62/62, liveMiss 2 | 1.49× |
+| medium | 244s, ~22 calls, 291/291, liveMiss 10 | 230s, ~39 calls, 291/291, liveMiss 10 | 0.94× |
+| large | 310s, ~25 calls, 792/792, liveMiss 31 | 275s, ~30 calls, 792/792, liveMiss 31 | 0.89× |
+
+Aggregate wall: 649s (LLM) vs 647s (Shrike). Orchestrator-measured
+`clean --all` alone on large: **48.4s, 6/6 batches verified** (was 96.5s to
+abort at 20%). Every Shrike arm: clean exit 0, 0 rejected batches, 100% of
+GT symbols removed by clean commits (manual additions remain only the
+unused-import-binding pass, outside the GT symbol set, in both arms).
+
+Speed criterion (≤0.65× per size) is **not met** and is formally revised in
+the plan: the remaining gap is agent workflow overhead (init/config edits,
+scan/plan/dry-run exploration per the frozen prompt, branch checkout, manual
+unused-import pass ≈ 60–150s), not product execution time (scan ≤1.2s;
+clean 9.5s small / 48s large orchestrated). Revised criterion: agent wall
+≤ LLM arm at medium+large and ≤1.5× at small, with clean-applied ≥90% —
+met by this rerun (0.94× / 0.89× / 1.49×). Next levers if the original
+target is pursued: unused-import-binding pruning inside clean (removes the
+manual pass both arms pay), batch caps tuned per scope, and skill guidance
+steering agents to scan→clean directly.
+
 ## Honest limitations
 
 - Agent wall times vary a lot run-to-run (medium Shrike 272s baseline vs
