@@ -143,7 +143,7 @@ export async function runCleanup(
   const config = await loadConfig(root);
   const allowDirty = booleanFlag(args, "allow-dirty") || config.verification.allowDirty;
   if (isDirty(root) && !allowDirty) {
-    throw new UsageError(`${options.command} requires a clean working tree`);
+    throw new UsageError(`${options.command} requires a clean working tree (commit or stash your changes first, including a new shrike.config.ts, or pass --allow-dirty)`);
   }
   const tier = parseTier(stringFlag(args, "tier"), config.verification.tier);
   const prepared = await options.prepare({ root, args, config, tier });
@@ -195,7 +195,7 @@ export async function runCleanup(
   }
   const useWorktree = config.verification.mode === "worktree" && !booleanFlag(args, "in-place");
   if (pair.dirty && useWorktree) {
-    throw new UsageError("worktree verification requires a clean tree; use --in-place with --allow-dirty");
+    throw new UsageError("worktree verification requires a clean tree; commit or stash your changes first, or use --in-place with --allow-dirty");
   }
   const acceptBaselineFailures = booleanFlag(args, "accept-baseline-failures");
   const worktree = useWorktree ? createBranchWorktree(root, branch, pair.headCommit) : null;
@@ -237,6 +237,10 @@ export async function runCleanup(
     let outcome: string = "verified";
     let hadRejection = false;
     let rejectedBatches = 0;
+    let verifiedSymbols = 0;
+    if (!booleanFlag(args, "json") && !booleanFlag(args, "quiet")) {
+      writeHuman(`Shrike: root ${root}; checks: ${checks.map((check) => check.name).join(", ")}`);
+    }
     const receipts: string[] = [];
 
     const compare = async (): Promise<ComparedCheck[]> =>
@@ -510,6 +514,7 @@ export async function runCleanup(
             continue;
           }
           commitAll(workingRoot, `shrike: remove ${batch.symbols.length} dead symbols (${batch.id})`);
+          verifiedSymbols += batch.symbols.length;
           const committedOutcome = unverified.length > 0 ? unverifiedOutcome(unverified) : "verified";
           if (committedOutcome !== "verified") outcome = committedOutcome;
           const receipt = make({ ...batch, lines: applied.lines }, assertion ? [...applied.compared, assertion.check] : applied.compared, committedOutcome, activePatch, unverified.length > 0 ? unverifiedRejections(batch, unverified) : [], undefined, deletion, assertion?.reference);
@@ -531,7 +536,7 @@ export async function runCleanup(
           const receipt = make({ ...batch, lines: applied.lines }, bisection.compared.length > 0 ? bisection.compared : applied.compared, "error", activePatch, rejectionsFor(batch.symbols, batch.files, applied.blocking, bisection.reason));
           receipts.push(writeReceipt(root, receipt));
           outcome = "error";
-          if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory });
+          if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory, verifiedSymbols, rejectedBatches, checks: checks.map((check) => check.name) });
           else writeHuman(`Shrike: batch ${batch.id} could not be bisected (${bisection.reason}); changes reverted.`);
           return ExitCode.COULD_NOT_RUN;
         }
@@ -564,6 +569,7 @@ export async function runCleanup(
               continue;
             }
             commitAll(workingRoot, `shrike: remove ${batch.symbols.length} dead symbols (${batch.id})`);
+            verifiedSymbols += batch.symbols.length;
             const retryOutcome = retryUnverified.length > 0 ? unverifiedOutcome(retryUnverified) : "flaky";
             if (retryOutcome === "known-failure" || retryOutcome === "skipped") outcome = retryOutcome;
             const receipt = make({ ...batch, lines: retry.lines }, retry.compared, retryOutcome, retryPatch, retryUnverified.length > 0 ? unverifiedRejections(batch, retryUnverified) : [], undefined, retryDeletion);
@@ -633,6 +639,7 @@ export async function runCleanup(
           continue;
         }
         commitAll(workingRoot, `shrike: remove ${remainder.length} dead symbols (${batch.id})`);
+        verifiedSymbols += remainder.length;
         const remainderOutcome = remainderUnverified.length > 0 ? unverifiedOutcome(remainderUnverified) : "verified";
         if (remainderOutcome !== "verified") outcome = remainderOutcome;
         const verifiedReceipt = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, remainderOutcome, remainderPatch, remainderUnverified.length > 0 ? unverifiedRejections(remainderBatch, remainderUnverified) : [], undefined, remainderDeletion);
@@ -668,13 +675,13 @@ export async function runCleanup(
     if (booleanFlag(args, "pr")) {
       pullRequest = openPullRequest(root, branch, plan, receipts, config);
       if (!pullRequest) {
-        if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory });
+        if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory, verifiedSymbols, rejectedBatches, checks: checks.map((check) => check.name) });
         return ExitCode.COULD_NOT_RUN;
       }
     }
-    if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory });
+    if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory, verifiedSymbols, rejectedBatches, checks: checks.map((check) => check.name) });
     else if (options.command === "clean") {
-      writeHuman(`Shrike: ${formatCount(plan.totals.symbols, "symbol")} removed on ${branch}.`);
+      writeHuman(`Shrike: ${formatCount(verifiedSymbols, "symbol")} verified on ${branch}.`);
       if (worktreeDirectory) writeHuman(`Worktree: ${worktreeDirectory}`);
       if (receipts.length > 0) {
         writeHuman(`Receipts: ${relativeReceipts(receipts).join(", ")} (${formatCount(receipts.length, "batch", "batches")})`);
@@ -688,7 +695,7 @@ export async function runCleanup(
       if (pullRequest) writeHuman(`  Pull request: ${pullRequest}`);
       else writeHuman(`  gh pr create --draft --head ${branch}`);
     } else {
-      writeHuman(`Shrike: ${formatCount(plan.totals.symbols, "symbol")} removed on ${branch}.`);
+      writeHuman(`Shrike: ${formatCount(verifiedSymbols, "symbol")} verified on ${branch}.`);
       if (worktreeDirectory) writeHuman(`Worktree: ${worktreeDirectory}`);
       if (pullRequest) writeHuman(pullRequest);
       else if (!booleanFlag(args, "pr")) writeHuman(`Open a draft PR with: gh pr create --draft --head ${branch}`);
