@@ -292,6 +292,7 @@ async function scanOnce(
           ? [',"memberDiagnostics":' + JSON.stringify(fast.memberDiagnostics)]
           : []),
         ...(fast.candidateCount > 0 ? [',"next":"shrike clean --all"'] : []),
+        ...(fast.candidateCount > 0 ? [',"note":"clean verifies every batch; skip plan/dry-run audits unless a batch is quarantined"'] : []),
         "}\n",
       ]);
       logTiming("output", outputStarted);
@@ -324,7 +325,7 @@ async function scanOnce(
         dependencies: fast.dependencies,
         diagnosticsSummary: fast.diagnosticsSummary,
         ...(fast.memberDiagnostics.length > 0 ? { memberDiagnostics: fast.memberDiagnostics } : {}),
-        ...(fast.candidateCount > 0 ? { next: "shrike clean --all" } : {}),
+        ...(fast.candidateCount > 0 ? { next: "shrike clean --all", note: "clean verifies every batch; skip plan/dry-run audits unless a batch is quarantined" } : {}),
       })}\n`]);
       logTiming("output", outputStarted);
     } else {
@@ -381,7 +382,7 @@ async function scanOnce(
       ...publicResult,
       dependencies,
       diagnosticsSummary,
-      ...(result.candidates.length > 0 ? { next: "shrike clean --all" } : {}),
+      ...(result.candidates.length > 0 ? { next: "shrike clean --all", note: "clean verifies every batch; skip plan/dry-run audits unless a batch is quarantined" } : {}),
       ...(members.length > 0 ? { memberDiagnostics: members } : {}),
       ...(workspaces.length > 0
         ? { workspace: workspaces.map((workspace) => workspace.directory) }
@@ -461,7 +462,7 @@ function renderScan(
   renderMembers(members);
   renderDiagnostics(diagnosticsSummary);
   renderDependencies(dependencies);
-  if (result.candidates.length > 0) writeHuman("Next: shrike clean --all");
+  if (result.candidates.length > 0) writeHuman("Next: shrike clean --all (clean verifies each batch; skip further audits unless a batch is quarantined)");
 }
 
 function renderMembers(members: MemberDiagnostic[]): void {

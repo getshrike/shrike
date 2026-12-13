@@ -999,6 +999,7 @@ test("init scaffolds a direct local tsc command and prints the next step", () =>
     const json = run(directory, ["init", "--force", "--json"]);
     assert.equal(json.status, 0, json.stderr);
     assert.equal(JSON.parse(json.stdout).next, "shrike clean --all --in-place");
+    assert.match(JSON.parse(json.stdout).note, /Skip scan\/plan\/dry-run\/explain audits/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -1615,6 +1616,7 @@ test("lean scan JSON omits the internal dependency projection and duplicated gra
     assert.deepEqual(leanResult.snapshot.candidates, []);
     assert.deepEqual(leanResult.snapshot.unusedFiles, ["src/orphan.ts"]);
     assert.equal(leanResult.next, "shrike clean --all");
+    assert.match(leanResult.note, /skip plan\/dry-run audits/);
     assert.ok(leanResult.candidates.some((candidate) => candidate.symbol === "src/util.ts#dead"));
 
     const full = run(directory, ["scan", "--with-graph", "--json"]);
