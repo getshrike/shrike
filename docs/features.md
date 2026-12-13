@@ -99,7 +99,9 @@ never` exits `0` even when it reports findings.
 and their files, unused files, internal-only exports, diagnostics, hashes, the
 file count, and the dependency report. Edges, witnesses, proofs, SCCs, the live
 set, and non-candidate symbols are opt-in with `--with-graph`; `--cleanup`
-implies the full graph because cleanup planning walks it.
+implies the full graph because cleanup planning walks it. The engine→host
+`dependencyInput` projection is internal plumbing and is never emitted in CLI
+JSON, so agent pipelines ingest the candidate list once.
 
 `scan` prints unused class, enum, and namespace members as their own section
 with `file:line` and member name, and emits the same detail in JSON as
@@ -174,6 +176,12 @@ pattern that matches no package is a usage error.
 | `shrike mcp serve` | Read-only MCP server over stdio | no |
 | `shrike cache clean|verify` | Cache maintenance | cache |
 | `shrike version` | Version and protocol information | no |
+
+`init` scaffolds discovered checks; a plain `tsc --noEmit` typecheck script
+with a local TypeScript install scaffolds as the direct
+`node node_modules/typescript/bin/tsc --noEmit` command. A mutating `clean`
+auto-scaffolds a missing config and accepts an uncommitted (config-only)
+change, so no init → edit → commit detour is needed before the first clean.
 
 `--with dead-tests` (or `--tests` on `clean --all` / `clean --session`) adds
 test, story, and fixture files whose imports resolve only to cleanup candidates,

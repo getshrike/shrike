@@ -49,10 +49,12 @@ export async function explainCommand(root: string, args: ParsedArgs): Promise<nu
     );
   }
   let projection: CleanupProjection;
+  let snapshotForLookup: Awaited<ReturnType<typeof analyze>>;
   if (stringFlag(args, "base") !== undefined) {
     const pair = await analyzePair(root, args, { extraFlags: ["with", "all"] });
     try {
       const guard = await requestEngine<GuardReport>("guard", guardPayload(pair, root));
+      snapshotForLookup = pair.head;
       ({ projection } = await projectCleanupForRoot(
         root,
         pair.head,
@@ -66,6 +68,7 @@ export async function explainCommand(root: string, args: ParsedArgs): Promise<nu
     }
   } else {
     const snapshot = await analyze(root, config);
+    snapshotForLookup = snapshot;
     ({ projection } = await projectCleanupForRoot(
       root,
       snapshot,
@@ -93,8 +96,32 @@ export async function explainCommand(root: string, args: ParsedArgs): Promise<nu
     return ExitCode.OK;
   }
 
-  const candidate = findCandidate(projection, query as string);
+  const subject = query as string;
+  const candidate = findCandidate(projection, subject);
   if (!candidate) {
+    // A live (or internal-only) symbol is a successful explanation, not a
+    // usage error: agents spot-checking traps get the witness path directly
+    // instead of falling back to manual greps.
+    const symbol = snapshotForLookup.symbols.find((entry) => entry.key === subject);
+    if (symbol) {
+      const live = snapshotForLookup.live?.includes(subject) ?? false;
+      const internalOnly = snapshotForLookup.internalOnly?.includes(subject) ?? false;
+      const witness = snapshotForLookup.witnesses?.find((entry) => entry.symbol === subject)?.path ?? [];
+      if (booleanFlag(args, "json")) {
+        writeJson({ symbol: subject, candidate: false, live, internalOnly, witness });
+        return ExitCode.OK;
+      }
+      writeHuman(`${subject}`);
+      if (live) {
+        writeHuman("  status: live (not a cleanup candidate)");
+        if (witness.length > 0) writeHuman(`  witness: ${witness.join(" -> ")}`);
+      } else if (internalOnly) {
+        writeHuman("  status: internal-only (not a cleanup candidate)");
+      } else {
+        writeHuman("  status: not a cleanup candidate");
+      }
+      return ExitCode.OK;
+    }
     throw new UsageError(
       `no cleanup candidate matches ${query}; run \`shrike explain --all\` to list candidates`,
     );

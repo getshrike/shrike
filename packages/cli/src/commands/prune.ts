@@ -3,13 +3,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
-import { cacheDirectory, loadConfig, engineConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { cacheDirectory, CONFIG_FILES, loadConfig, engineConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { writeScaffoldedConfig } from "./basic.ts";
 import { VERSION } from "../version.ts";
 import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts";
 import { formatCount, writeHuman, writeJson, writeStderr } from "../output.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
-import { commitAll, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDependencies, listRemotes, pullRequestBase, remoteRefArgs, restoreAll, type WorktreeEnvironment } from "../git.ts";
+import { commitAll, configOnlyDirty, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDependencies, listRemotes, pullRequestBase, remoteRefArgs, restoreAll, type WorktreeEnvironment } from "../git.ts";
 import {
   classifyCheck, detectPackageManager, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
   runChecks, selectTests, selectedTestCheck,
@@ -161,10 +162,23 @@ export async function runCleanup(
   if (!booleanFlag(args, "allow-root") && isOwnRepoRoot(root)) {
     throw new UsageError(`refusing to run ${options.command} in the Shrike repository itself (resolved root ${root}); cd to the target project or pass --allow-root`);
   }
+  // Auto-scaffold on first mutating clean: with no config file present,
+  // write the same scaffold `init` would (discovered checks included) so
+  // agents skip the init → edit → commit detour. Config-only dirtiness is
+  // accepted by the gates below, and dry-runs stay read-only. Never
+  // scaffold when no checks are discoverable: the run refuses below, and
+  // a refused run must leave the working tree untouched.
+  if (
+    !booleanFlag(args, "dry-run")
+    && !CONFIG_FILES.some((name) => existsSync(join(root, name)))
+    && detectRepositoryChecks(root, { tier: "standard" }).length > 0
+  ) {
+    writeScaffoldedConfig(root);
+  }
   const config = await loadConfig(root);
   const allowDirty = booleanFlag(args, "allow-dirty") || config.verification.allowDirty;
-  if (isDirty(root) && !allowDirty) {
-    throw new UsageError(`${options.command} requires a clean working tree (commit or stash your changes first, including a new shrike.config.ts, or pass --allow-dirty)`);
+  if (isDirty(root) && !configOnlyDirty(root) && !allowDirty) {
+    throw new UsageError(`${options.command} requires a clean working tree (commit or stash your changes first — an edited shrike.config.ts alone is fine — or pass --allow-dirty)`);
   }
   const tier = parseTier(stringFlag(args, "tier"), config.verification.tier);
   const timeoutFlag = stringFlag(args, "timeout");
@@ -185,7 +199,7 @@ export async function runCleanup(
     && !booleanFlag(args, "in-place")
     && !booleanFlag(args, "session")
     && config.verification.mode === "worktree"
-    && !dirtyNow
+    && (!dirtyNow || configOnlyDirty(root))
     && !config.cleanup.requireRemovalAssertion
     && stringFlag(args, "build") === undefined
     && !config.build.evidence
@@ -274,6 +288,7 @@ export async function runCleanup(
         writeHuman("Next:");
         const first = relativizedReceipts[0];
         if (first) writeHuman(`  npx getshrike receipt ${first.split("/").at(-1)?.replace(/\.json$/, "") ?? ""}`);
+        if (out.worktree) writeHuman(`  git switch ${out.branch}`);
         writeHuman(`  gh pr create --draft --head ${out.branch}`);
       } else {
         writeHuman(`Open a draft PR with: gh pr create --draft --head ${out.branch}`);
@@ -332,7 +347,7 @@ export async function runCleanup(
     return ExitCode.FINDINGS;
   }
   const useWorktree = config.verification.mode === "worktree" && !booleanFlag(args, "in-place");
-  if (pair.dirty && useWorktree) {
+  if (pair.dirty && useWorktree && !configOnlyDirty(root)) {
     throw new UsageError("worktree verification requires a clean tree; commit or stash your changes first, or use --in-place with --allow-dirty");
   }
   const acceptBaselineFailures = booleanFlag(args, "accept-baseline-failures");
@@ -945,6 +960,7 @@ export async function runCleanup(
         const first = receipts[0];
         if (first) writeHuman(`  npx getshrike receipt ${first.split("/").at(-1)?.replace(/\.json$/, "") ?? ""}`);
       }
+      if (worktreeDirectory) writeHuman(`  git switch ${branch}`);
       if (pullRequest) writeHuman(`  Pull request: ${pullRequest}`);
       else writeHuman(`  gh pr create --draft --head ${branch}`);
     } else {

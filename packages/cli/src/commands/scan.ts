@@ -278,7 +278,10 @@ async function scanOnce(
     : fastScan(raw.line, raw.id, root, config, dependencyCache ?? undefined);
   const failOnParseError = booleanFlag(args, "fail-on-parse-error");
   if (fast) {
-    if (booleanFlag(args, "json")) {
+    if (booleanFlag(args, "json") && includeGraph) {
+      // Full-graph JSON keeps the engine snapshot verbatim (spliced, never
+      // decoded/re-encoded); the internal dependency projection stays out
+      // of CLI output either way.
       const outputStarted = performance.now();
       writeRawJson([
         fast.resultPrefix,
@@ -290,6 +293,37 @@ async function scanOnce(
           : []),
         "}\n",
       ]);
+      logTiming("output", outputStarted);
+    } else if (booleanFlag(args, "json")) {
+      const outputStarted = performance.now();
+      // Decode and trim the duplicated snapshot graph payload: the lean
+      // sidecar already filters it to candidates, and the top-level
+      // candidate list carries the same symbols. The engine's internal
+      // dependencyInput projection (used above to build the dependency
+      // report without a decode) is host plumbing, not CLI output —
+      // omitting it roughly halves lean scan JSON that agents pipe into
+      // context. Agents pay for the candidate list once, not three times.
+      const result = parseEngineLine<ScanResult>(raw.line, raw.id);
+      const { dependencyInput: _dependencyInput, dependencyInputBytes: _bytes, ...leanResult } = result;
+      leanResult.snapshot = {
+        ...result.snapshot,
+        files: [],
+        symbols: [],
+        modules: [],
+        entries: [],
+        edges: [],
+        sccs: [],
+        live: [],
+        witnesses: [],
+        proofs: [],
+        candidates: [],
+      };
+      writeRawJson([`${JSON.stringify({
+        ...leanResult,
+        dependencies: fast.dependencies,
+        diagnosticsSummary: fast.diagnosticsSummary,
+        ...(fast.memberDiagnostics.length > 0 ? { memberDiagnostics: fast.memberDiagnostics } : {}),
+      })}\n`]);
       logTiming("output", outputStarted);
     } else {
       const result = parseEngineLine<ScanResult>(raw.line, raw.id);
@@ -338,8 +372,11 @@ async function scanOnce(
     });
   }
   if (booleanFlag(args, "json")) {
+    // dependencyInput is the engine→host projection used above to build the
+    // dependency report; it is never part of CLI JSON output.
+    const { dependencyInput: _dependencyInput, dependencyInputBytes: _bytes, ...publicResult } = result;
     const payload = {
-      ...result,
+      ...publicResult,
       dependencies,
       diagnosticsSummary,
       ...(members.length > 0 ? { memberDiagnostics: members } : {}),
@@ -348,6 +385,25 @@ async function scanOnce(
         : {}),
       ...(cleanup ? { cleanup } : {}),
     };
+    if (!includeGraph) {
+      // Lean payload: the snapshot duplicates the candidate list (symbols +
+      // files for candidates only). Keep only the fields consumers read —
+      // hashes, unused files, internal-only — so an agent piping scan JSON
+      // into context pays for the candidate list once, not twice.
+      payload.snapshot = {
+        ...result.snapshot,
+        files: [],
+        symbols: [],
+        modules: [],
+        entries: [],
+        edges: [],
+        sccs: [],
+        live: [],
+        witnesses: [],
+        proofs: [],
+        candidates: [],
+      } as typeof result.snapshot;
+    }
     if (options.compact) writeRawJson([`${JSON.stringify(payload)}\n`]);
     else writeJson(payload);
   } else {

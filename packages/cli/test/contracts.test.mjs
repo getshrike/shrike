@@ -980,6 +980,30 @@ test("init scaffolds discovered checks from package.json scripts", () => {
   }
 });
 
+test("init scaffolds a direct local tsc command and prints the next step", () => {
+  const directory = makeRepo("init-direct-tsc");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "init-direct-tsc",
+      private: true,
+      type: "module",
+      scripts: { typecheck: "tsc --noEmit" },
+    }));
+    write(directory, "node_modules/typescript/bin/tsc", "#!/usr/bin/env node\n");
+    const result = run(directory, ["init"]);
+    assert.equal(result.status, 0, result.stderr);
+    const config = readFileSync(join(directory, "shrike.config.ts"), "utf8");
+    assert.match(config, /command: "node node_modules\/typescript\/bin\/tsc --noEmit"/);
+    assert.match(result.stdout, /Next: shrike clean --all/);
+
+    const json = run(directory, ["init", "--force", "--json"]);
+    assert.equal(json.status, 0, json.stderr);
+    assert.equal(JSON.parse(json.stdout).next, "shrike clean --all");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("clean refuses the shrike repository root unless --allow-root", () => {
   const directory = makeRepo("own-root");
   try {
@@ -990,6 +1014,53 @@ test("clean refuses the shrike repository root unless --allow-root", () => {
     assert.match(`${refused.stderr}${refused.stdout}`, /refusing to run clean in the Shrike repository itself/);
     const allowed = run(directory, ["clean", "--all", "--allow-root", "--json"]);
     assert.doesNotMatch(`${allowed.stderr}${allowed.stdout}`, /refusing to run clean in the Shrike repository itself/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("clean --all accepts an uncommitted shrike config", { skip: !hasEngine }, () => {
+  const directory = makeRepo("config-dirty");
+  try {
+    write(directory, "app/page.tsx", "export default function Page() { return null; }\n");
+    write(directory, "lib/dead.ts", "export function orphan() { return 1; }\n");
+    write(directory, "package.json", JSON.stringify({
+      name: "config-dirty",
+      private: true,
+      type: "module",
+      scripts: { typecheck: "node -e 0" },
+    }));
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    const init = run(directory, ["init"]);
+    assert.equal(init.status, 0, init.stderr);
+    // Deliberately do not commit the scaffolded config.
+    const result = run(directory, ["clean", "--all", "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).outcome, "verified");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("clean --all auto-scaffolds a missing config", { skip: !hasEngine }, () => {
+  const directory = makeRepo("auto-scaffold");
+  try {
+    write(directory, "app/page.tsx", "export default function Page() { return null; }\n");
+    write(directory, "lib/dead.ts", "export function orphan() { return 1; }\n");
+    write(directory, "package.json", JSON.stringify({
+      name: "auto-scaffold",
+      private: true,
+      type: "module",
+      scripts: { typecheck: "node -e 0" },
+    }));
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+    const result = run(directory, ["clean", "--all", "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).outcome, "verified");
+    const config = readFileSync(join(directory, "shrike.config.ts"), "utf8");
+    assert.match(config, /command: "pnpm run typecheck"/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -1513,6 +1584,42 @@ test("scan --workspace limits findings to the selected package", { skip: !hasEng
     const missing = run(directory, ["scan", "--workspace", "packages/missing"]);
     assert.equal(missing.status, 2, missing.stderr);
     assert.match(missing.stderr, /no workspace matched packages\/missing/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("lean scan JSON omits the internal dependency projection and duplicated graph", { skip: !hasEngine }, () => {
+  const directory = makeRepo("scan-lean-json");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "lean-scan",
+      private: true,
+      main: "src/index.ts",
+    }));
+    write(directory, "src/index.ts", 'import { used } from "./util";\nexport const live = used();\n');
+    write(directory, "src/util.ts", "export function used() { return 1; }\nexport function dead() { return 2; }\n");
+    write(directory, "src/orphan.ts", "export const orphan = 1;\n");
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+
+    const lean = run(directory, ["scan", "--json"]);
+    assert.equal(lean.status, 1, lean.stderr);
+    const leanResult = JSON.parse(lean.stdout);
+    assert.equal(leanResult.dependencyInput, undefined);
+    assert.equal(leanResult.dependencyInputBytes, undefined);
+    assert.deepEqual(leanResult.snapshot.files, []);
+    assert.deepEqual(leanResult.snapshot.symbols, []);
+    assert.deepEqual(leanResult.snapshot.candidates, []);
+    assert.deepEqual(leanResult.snapshot.unusedFiles, ["src/orphan.ts"]);
+    assert.ok(leanResult.candidates.some((candidate) => candidate.symbol === "src/util.ts#dead"));
+
+    const full = run(directory, ["scan", "--with-graph", "--json"]);
+    assert.equal(full.status, 1, full.stderr);
+    const fullResult = JSON.parse(full.stdout);
+    assert.equal(fullResult.dependencyInput, undefined);
+    assert.ok(fullResult.snapshot.symbols.length > 0, "expected --with-graph to keep snapshot symbols");
+    assert.ok(fullResult.snapshot.files.length > 0, "expected --with-graph to keep snapshot files");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
