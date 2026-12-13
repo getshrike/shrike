@@ -99,7 +99,9 @@ never` exits `0` even when it reports findings.
 and their files, unused files, internal-only exports, diagnostics, hashes, the
 file count, and the dependency report. Edges, witnesses, proofs, SCCs, the live
 set, and non-candidate symbols are opt-in with `--with-graph`; `--cleanup`
-implies the full graph because cleanup planning walks it.
+implies the full graph because cleanup planning walks it. The engine→host
+`dependencyInput` projection is internal plumbing and is never emitted in CLI
+JSON, so agent pipelines ingest the candidate list once.
 
 `scan` prints unused class, enum, and namespace members as their own section
 with `file:line` and member name, and emits the same detail in JSON as
