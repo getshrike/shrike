@@ -1,6 +1,6 @@
 ---
 name: shrike
-description: Find, explain, and remove dead code in TypeScript, JavaScript, React, and Next.js repositories with Shrike's whole-graph analysis and verified deletion batches. Use when asked what code is dead or unused, to clean up code left behind by an agent or pull request, to review a branch for newly dead code, to explain why a symbol is unreachable, to check whether an export is protected or part of a public API, to audit unused dependencies, to check whether a dependency is still used in a repository, to gate CI on dead code, or to prove a cleanup with a receipt. Also use for Shrike setup, exit-code recovery, and read-only MCP analysis. Do not use for TypeScript or JavaScript compile errors, type errors, missing modules or packages, lint warnings, formatting, bundle-size work, dependency upgrades, runtime failures, or repository setup unrelated to Shrike. Those are not dead-code tasks.
+description: Find, explain, and remove dead code in TypeScript, JavaScript, React, and Next.js repositories with Shrike's whole-graph analysis and verified deletion batches. Use when asked what code is dead, to clean up code left by an agent or PR, to review branch-orphaned code, to explain unreachable symbols or protected exports, to audit dependencies, to gate CI on dead code, or to prove a cleanup. For explicit deletion, run verified clean directly (clean --all/--in-place, or clean --base for a branch delta); skip exploratory audits. Also use for setup, exit-code recovery, and MCP analysis. Do not use for compile/type errors, lint, formatting, bundle-size, dependency upgrades, or runtime failures.
 license: MIT
 ---
 
@@ -13,6 +13,37 @@ batch, reverts any batch that regresses, and writes a receipt.
 "Verified" means the configured checks passed after the removal relative to a
 baseline. It does not prove semantic absence for external consumers. A report is
 evidence, not authorization to delete.
+
+## Route first — deletion requests go straight to verified clean
+
+Decide from intent before running anything:
+
+1. **The user explicitly asks to delete/remove dead code in the whole tree**
+   (including scratch/evaluation trees and "delete as much dead code as
+   possible"): run the verified cleanup immediately, in one command where
+   the harness allows it:
+   - Scratch/eval tree, or deletions must be present in the final checkout:
+     `npx getshrike clean --all --in-place`
+   - Normal repository: `npx getshrike clean --all`
+   Do **not** run `init`, `scan`, `report`, `plan`, `explain`, dry-runs,
+   grep audits, re-scans, or stricter typechecks before or after it.
+   `clean` auto-scaffolds a missing config, accepts an uncommitted
+   config-only change, typechecks every batch against a baseline,
+   quarantines rejections, and writes receipts — it is the audit. If it
+   exits 0 `verified`, report only its counts, branch, and receipts. Only
+   on failure/quarantine: read the receipt/`Next:` lines and use targeted
+   `explain` on the involved symbols.
+2. **The user explicitly asks to clean what this branch orphaned:** run
+   `npx getshrike clean --base <ref>` directly (same verified pipeline).
+   Use `report`/`delta`/`plan`/dry-run only when the user asked to
+   review or preview, or to diagnose a quarantined batch.
+3. **Questions, reviews, and previews** ("what is dead", "why is this
+   unused", "review this PR", "show me the plan", dependency audits):
+   use the read-only commands below and stop. Do not clean.
+
+If branch-versus-tree scope is genuinely ambiguous, ask before `clean
+--all`; a preview alone is not consent. Explicit whole-tree deletion
+requests are not ambiguous.
 
 ## When to use
 
@@ -51,13 +82,13 @@ package `shrike`. Use `npx getshrike` or `npx --no-install shrike`.
 
 ## Command selection
 
-| Intent | Start read-only | Then |
+| Intent | First command | Then |
 | --- | --- | --- |
-| What is dead in this tree? | `report` or `scan` | `clean --all` only on explicit request |
-| What did this branch orphan? | `report --base <ref>` or `delta --base <ref>` | `plan --base <ref>` |
-| Show the cleanup plan | `plan --base <ref>` | `clean --base <ref> --dry-run` |
-| Clean this branch | read-only commands above | `clean --base <ref>` then `receipt` |
-| Clean the whole tree | — (one-shot when deletion is explicit; see below) | `clean --all --in-place` (scratch/eval) or `clean --all` |
+| Delete dead code in this tree (explicit) | `clean --all --in-place` (scratch/eval) or `clean --all` — no preliminaries | Report verified counts/receipts; diagnose only quarantines |
+| Clean this branch (explicit) | `clean --base <ref>` — no preliminaries | Report verified counts/receipts; diagnose only quarantines |
+| What is dead in this tree? (question) | `report` or `scan` | Stop; clean only if the user then asks for deletion |
+| What did this branch orphan? (review) | `delta --base <ref>` | Stop (read-only review) |
+| Show the cleanup plan (preview) | `plan --base <ref>` or `clean --base <ref> --dry-run` | Stop unless deletion is then requested |
 | Why is this unused? | `why <path#Name>` or `proof <path#Name>` | report the reason; do not delete |
 | Is this dependency unused? | `deps` | report; do not edit manifests |
 | Prove or re-check a cleanup | `receipt [id]` | `verify --plan <id>` or `verify <receipt-id>` |
@@ -67,10 +98,11 @@ package `shrike`. Use `npx getshrike` or `npx --no-install shrike`.
 | Install a post-agent hook | — | `hook install --claude`, `--cursor`, or `--opencode` |
 | Use MCP from an agent | — | `mcp serve`, read-only tools |
 
-## Start read-only
+## Read-only requests
 
-Run these first. They may write engine cache snapshots and temporary worktrees
-under `.shrike/`, but they do not edit project source.
+For questions, reviews, and previews only — never as preliminaries to an
+explicit deletion (see Route first). They may write engine cache snapshots
+and temporary worktrees under `.shrike/`, but they do not edit project source.
 
 ```bash
 npx getshrike report
@@ -98,38 +130,38 @@ what the branch newly orphaned. Summarize the symbols, files, and removed
 witness, then stop. Do not clean, commit, or push during a review. Use
 `report --base` afterward only when the user wants the broader dead-weight view.
 
-## Default workflow: branch cleanup
+## Branch cleanup (explicit deletion)
 
-1. `npx getshrike report --base origin/main` shows dead weight and the branch
-   delta.
-2. `npx getshrike delta --base origin/main` lists only what this branch
-   orphaned and the changed edge that removed the last witness.
-3. `npx getshrike plan --base origin/main` groups the delta into independent
-   batches and shows blocked items.
-4. `npx getshrike clean --base origin/main --dry-run` previews the batches.
-5. `npx getshrike clean --base origin/main` applies each batch in a worktree,
-   runs the project's checks against a baseline, commits passing batches, and
-   writes receipts. It never commits to the base branch.
-6. `npx getshrike receipt` lists the receipts. `npx getshrike receipt <id>`
-   shows one, and `npx getshrike verify --plan <id>` re-checks the plan.
+Run `npx getshrike clean --base <ref>` directly: it applies each batch in a
+worktree, runs the project's checks against a baseline, commits passing
+batches on a cleanup branch (never the base branch), quarantines
+rejections, and writes receipts. Report its counts/receipts.
+
+Reserve the read-only steps for reviews, previews, and quarantine
+diagnosis: `report --base` (dead weight vs branch delta), `delta --base`
+(newly dead symbols + removed edge), `plan --base` (batches/blocked
+items), `clean --base --dry-run` (preview), and `receipt` /
+`verify --plan <id>` (proof and re-checks).
 
 Use `--json` when a program consumes the result. Exit codes stay the same.
 
 ## Current-state cleanup
 
 `clean --all` is a larger blast radius. Use it only when the user explicitly asks
-to clean the whole tree rather than this branch's orphan delta. Before a real
-`clean --all`, state the branch-versus-tree scope and wait for confirmation. A
-request to remove "all dead code" does not by itself choose between the branch
-delta and the whole tree.
+to clean the whole tree rather than this branch's orphan delta. A request to
+remove "all dead code" in this tree *is* that explicit request (when the
+branch delta is meant instead, the user says so or scope is ambiguous —
+then ask). Before a real `clean --all` on a normal repository, state the
+branch-versus-tree scope.
 
-When the task *does* explicitly ask to delete the dead code in this tree —
+When the task explicitly asks to delete the dead code in this tree —
 most sharply a scratch or evaluation tree where the deletions must be present
-in the final checkout — take the one-shot path. Do not spend turns on
-preliminary `scan`/`plan`/`explain`/dry-run audits first: `clean --all` is
-itself verified (baseline compared, rejected batches quarantined, receipts
-written), auto-scaffolds a missing config, and accepts an uncommitted
-config-only change. One-shot first (scratch/eval trees); otherwise the
+in the final checkout — take the one-shot path immediately (Route first).
+Do not spend turns on preliminary `scan`/`plan`/`explain`/dry-run audits:
+`clean --all` is itself verified (baseline compared, rejected batches
+quarantined, receipts written), auto-scaffolds a missing config, and accepts
+an uncommitted config-only change. A dry-run is only for when the user
+asked to preview. One-shot first (scratch/eval trees); otherwise the
 default worktree flow, whose deletions land on the printed cleanup branch:
 
 ```bash
@@ -196,8 +228,11 @@ because of Shrike output.
 
 ## Hard rules
 
-- Prefer `report` -> `delta` -> `plan` -> `clean` -> `receipt` over hand
-  deletion. Do not delete a file or symbol by hand when a plan exists.
+- For deletion, go straight to verified `clean` (one-shot `clean --all`
+  variants, or `clean --base` for a branch delta). Read-only
+  `report`/`delta`/`plan`/`scan` are for questions, reviews, previews, and
+  quarantine diagnosis — not preliminaries to an explicit deletion. Never
+  delete a file or symbol by hand when verified clean can do it.
 - Never delete project source with `rm`, `git rm`, an editor, or a shell
   redirect, even when the user names the file. Use the verified pipeline.
 - If branch-versus-tree scope is ambiguous, stop and ask before a real
