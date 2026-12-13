@@ -129,12 +129,11 @@ in the final checkout — take the one-shot path. Do not spend turns on
 preliminary `scan`/`plan`/`explain`/dry-run audits first: `clean --all` is
 itself verified (baseline compared, rejected batches quarantined, receipts
 written), auto-scaffolds a missing config, and accepts an uncommitted
-config-only change.
+config-only change. One-shot first (scratch/eval trees); otherwise the
+default worktree flow, whose deletions land on the printed cleanup branch:
 
 ```bash
-# One-shot (scratch/eval trees, explicit whole-tree deletion):
 npx getshrike clean --all --in-place
-# Default worktree flow (deletions land on the printed cleanup branch):
 npx getshrike clean --all
 ```
 

@@ -291,6 +291,51 @@ agents still audit. Steering the *workflow* (skill/prompt path to a
 single `clean --all`) is the unclaimed lever; it is not a product
 execution gap (orchestrated scan ≤1.2s, clean 9.5s–35s).
 
+### Final6/final7 (one-shot steering builds)
+
+Guidance added after final5: init names `shrike clean --all --in-place`,
+scan JSON/human names `clean --all` as next step when candidates exist,
+clean JSON names the `git switch` step, and the shipped skill prescribes
+the one-shot path for explicit whole-tree deletion (final7 adds explicit
+"skip scan/plan/dry-run/explain audits" notes to init/scan output).
+Paired reruns, same real token accounting (quality identical every arm:
+100% GT recall, tsc green, clean exit 0 / 0 rejected):
+
+Final6 (wall · processed · non-cache, Shrike vs LLM):
+
+| size | Shrike | LLM | ratios |
+| --- | --- | --- | --- |
+| small | 90s / 768,057 / 41,061 (25 msgs) | 86s / 457,496 / 44,212 (13) | 1.05× · 1.68× · 0.93× |
+| medium | 101s / 777,381 / 41,285 (24) | 270s / 2,226,908 / 102,448 (39) | 0.37× · 0.35× · 0.40× |
+| large | 181s / 1,931,922 / 75,086 (37) | 239s / 1,335,802 / 91,150 (23) | 0.76× · 1.45× · 0.82× |
+
+Final7 (explicit skip-audits notes):
+
+| size | Shrike | LLM | ratios |
+| --- | --- | --- | --- |
+| small | 83s / 686,006 / 35,938 (25) | 71s / 291,107 / 37,403 (10) | 1.17× · 2.36× · 0.96× |
+| medium | 111s / 759,149 / 42,265 (25) | 205s / 1,649,742 / 95,262 (28) | 0.54× · 0.46× · 0.44× |
+| large | 163s / 990,868 / 57,524 (24) | 202s / 1,275,524 / 102,900 (20) | 0.81× · 0.78× · 0.56× |
+
+Aggregate final7: wall 357s vs 478s (0.75×); processed 2,436,023 vs
+3,216,373 (0.76×); non-cache 135,727 vs 235,565 (0.58×).
+
+Verdict against the stricter every-size processed-token criterion:
+**not met**. Medium and large are materially lower in final7 (and
+medium in final6), but small is consistently worse across final4–7
+(1.23×–2.36×): the LLM arm solves the 37-file fixture in 9–14 messages
+with one scripted pass, while Shrike arms take 22–31 messages because
+the frozen harness prompt lists scan/explain/plan as starting points
+and encourages grep/tsc double-checks — agents follow the prompt over
+tool-output notes (final6/7 Shrike agents still ran scan+plan+dry-run+
+audits+rescan even when init/scan output said to skip them). Product
+execution is not the gap (scan ≤1.2s; orchestrated clean 13s medium /
+40s large; `--in-place` verified faster than worktree). Closing the
+small-size processed-token gap requires steering the *task prompt*
+path itself, which the frozen harness deliberately does not change;
+that decision belongs to the harness owner. Non-cache tokens and wall
+time favor Shrike at every size in final7 except small wall (1.17×).
+
 ## Honest limitations
 
 - Agent wall times vary a lot run-to-run (medium Shrike 272s baseline vs
