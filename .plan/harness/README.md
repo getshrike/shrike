@@ -41,3 +41,14 @@ start/end `date +%s` epochs and tool-call counts.
 
 Live-symbol misses in the baseline are all contested `lazy*Name` exports
 (unused members of dynamic-import modules); see the plan's Results notes.
+
+## Amendment (2026-12-13, user-authorized): one-shot Shrike prompt
+
+`prompts/shrike-oneshot.md` is the post-final7 Shrike-arm prompt: it uses
+the shipped skill's one-shot path (`clean --all --in-place`, auto-scaffolded
+config, verified batches left checked out) and forbids scan/plan/explain/
+dry-run/audit detours unless clean fails or quarantines. The frozen
+`prompts/shrike.md` and the LLM-only prompt are unchanged; baseline and
+final4–final7 comparisons remain under the frozen prompt. The one-shot
+prompt does not change the tool, its checks, or scoring — accuracy is
+still gated by clean's per-batch verification plus the final `tsc`.
