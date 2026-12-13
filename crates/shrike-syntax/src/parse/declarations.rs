@@ -1,22 +1,230 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_ast::ast::{
-    Class, Declaration, ExportDefaultDeclarationKind, Function, Program, Statement,
-    TSModuleDeclarationName,
+    ArrayExpressionElement, Class, Declaration, ExportDefaultDeclarationKind, Expression,
+    ExpressionStatement, Function, IdentifierReference, ObjectPropertyKind, Program, PropertyKind,
+    Statement, TSModuleDeclarationName,
 };
 use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
+use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use shrike_core::{LineIndex, Span};
 
 use crate::summary::{
     DeclarationKind, DeclarationRecord, DeclaratorRecord, DynamicRecord, FileSummary, ModuleRefs,
-    UnknownRecord,
+    UnknownRecord, VoidRefRecord,
 };
 
 use super::collector::RefCollector;
 use super::refs::{binding_names, span_of};
 
 type CollectedParts = (ModuleRefs, Vec<DynamicRecord>, Vec<UnknownRecord>);
+
+/// Conservative purity for a declarator initializer: evaluating it cannot run
+/// user code (no calls, member reads, `new`, spreads, getters, or computed
+/// keys). A binding with a pure initializer that is referenced only at module
+/// level (e.g. a planted `void name;`) can be removed together with that
+/// reference without changing program behavior.
+pub(super) fn is_pure_initializer(init: Option<&Expression>) -> bool {
+    init.is_none_or(is_pure_expression)
+}
+
+/// Array elements inherit `Expression` variants directly (no wrapper), so
+/// purity is matched on the element enum itself; anything beyond literals,
+/// empty templates, and nested pure composites is impure.
+fn is_pure_array_element(element: &ArrayExpressionElement) -> bool {
+    match element {
+        ArrayExpressionElement::Elision(_) => true,
+        ArrayExpressionElement::SpreadElement(_) => false,
+        ArrayExpressionElement::StringLiteral(_)
+        | ArrayExpressionElement::NumericLiteral(_)
+        | ArrayExpressionElement::BooleanLiteral(_)
+        | ArrayExpressionElement::NullLiteral(_)
+        | ArrayExpressionElement::RegExpLiteral(_)
+        | ArrayExpressionElement::BigIntLiteral(_) => true,
+        ArrayExpressionElement::TemplateLiteral(template) => template.expressions.is_empty(),
+        ArrayExpressionElement::ArrayExpression(array) => {
+            array.elements.iter().all(is_pure_array_element)
+        }
+        ArrayExpressionElement::ObjectExpression(object) => is_pure_object(object),
+        ArrayExpressionElement::ParenthesizedExpression(inner) => {
+            // The inner expression is a full `Expression` again.
+            is_pure_expression(&inner.expression)
+        }
+        _ => false,
+    }
+}
+
+fn is_pure_object(object: &oxc_ast::ast::ObjectExpression) -> bool {
+    object.properties.iter().all(|property| match property {
+        ObjectPropertyKind::ObjectProperty(property) => {
+            property.kind == PropertyKind::Init
+                && !property.computed
+                && is_pure_expression(&property.value)
+        }
+        ObjectPropertyKind::SpreadProperty(_) => false,
+    })
+}
+
+fn is_pure_expression(expr: &Expression) -> bool {
+    match expr {
+        Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::RegExpLiteral(_)
+        | Expression::BigIntLiteral(_) => true,
+        Expression::TemplateLiteral(template) => template.expressions.is_empty(),
+        Expression::ArrayExpression(array) => array.elements.iter().all(is_pure_array_element),
+        Expression::ObjectExpression(object) => {
+            object.properties.iter().all(|property| match property {
+                ObjectPropertyKind::ObjectProperty(property) => {
+                    property.kind == PropertyKind::Init
+                        && !property.computed
+                        && is_pure_expression(&property.value)
+                }
+                ObjectPropertyKind::SpreadProperty(_) => false,
+            })
+        }
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => true,
+        Expression::UnaryExpression(unary) => {
+            unary.operator != UnaryOperator::Delete && is_pure_expression(&unary.argument)
+        }
+        Expression::BinaryExpression(binary) => {
+            !matches!(
+                binary.operator,
+                BinaryOperator::In | BinaryOperator::Instanceof
+            ) && is_pure_expression(&binary.left)
+                && is_pure_expression(&binary.right)
+        }
+        Expression::LogicalExpression(logical) => {
+            is_pure_expression(&logical.left) && is_pure_expression(&logical.right)
+        }
+        Expression::ConditionalExpression(conditional) => {
+            is_pure_expression(&conditional.test)
+                && is_pure_expression(&conditional.consequent)
+                && is_pure_expression(&conditional.alternate)
+        }
+        Expression::ParenthesizedExpression(inner) => is_pure_expression(&inner.expression),
+        Expression::TSAsExpression(inner) => is_pure_expression(&inner.expression),
+        Expression::TSSatisfiesExpression(inner) => is_pure_expression(&inner.expression),
+        Expression::TSNonNullExpression(inner) => is_pure_expression(&inner.expression),
+        Expression::TSTypeAssertion(inner) => is_pure_expression(&inner.expression),
+        Expression::SequenceExpression(sequence) => {
+            sequence.expressions.iter().all(is_pure_expression)
+        }
+        _ => false,
+    }
+}
+
+/// Mark pure declarators whose every reference in the file is a trivial
+/// top-level read (`name;` or `void name;`). A reference captured by a nested
+/// function (a service-worker install handler reading `cacheName`, say) is
+/// not trivial, so such bindings stay live through their module.
+pub(super) fn mark_trivial_module_refs(program: &Program<'_>, summary: &mut FileSummary) {
+    struct Collector {
+        refs: BTreeMap<String, Vec<(u32, u32)>>,
+    }
+
+    impl<'a> Visit<'a> for Collector {
+        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+            self.refs
+                .entry(it.name.to_string())
+                .or_default()
+                .push((it.span.start, it.span.end));
+        }
+    }
+
+    fn collect_trivial(expr: &Expression, trivial: &mut BTreeSet<(u32, u32)>) {
+        match expr {
+            Expression::Identifier(id) => {
+                trivial.insert((id.span.start, id.span.end));
+            }
+            Expression::ParenthesizedExpression(inner) => {
+                collect_trivial(&inner.expression, trivial)
+            }
+            Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::Void => {
+                collect_trivial(&unary.argument, trivial)
+            }
+            Expression::SequenceExpression(sequence) => {
+                for item in &sequence.expressions {
+                    collect_trivial(item, trivial);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut collector = Collector {
+        refs: BTreeMap::new(),
+    };
+    collector.visit_program(program);
+    if collector.refs.is_empty() {
+        return;
+    }
+    let mut trivial: BTreeSet<(u32, u32)> = BTreeSet::new();
+    for statement in &program.body {
+        if let Statement::ExpressionStatement(expression) = statement {
+            collect_trivial(&expression.expression, &mut trivial);
+        }
+    }
+    for declaration in &mut summary.declarations {
+        for declarator in &mut declaration.declarators {
+            if !declarator.pure_initializer {
+                continue;
+            }
+            declarator.module_only_trivial_refs = declarator.names.iter().all(|name| {
+                collector
+                    .refs
+                    .get(name)
+                    .is_none_or(|spans| spans.iter().all(|span| trivial.contains(span)))
+            });
+        }
+    }
+}
+
+/// Collect whole-statement trivial reads (`name;` / `void name;`) anywhere in
+/// the file. Deletion planners remove these together with the binding.
+pub(super) fn collect_void_refs(
+    program: &Program<'_>,
+    source: &str,
+    line_index: &LineIndex,
+) -> Vec<VoidRefRecord> {
+    struct Collector<'a> {
+        source: &'a str,
+        line_index: &'a LineIndex,
+        refs: Vec<VoidRefRecord>,
+    }
+
+    impl<'a> Visit<'a> for Collector<'a> {
+        fn visit_expression_statement(&mut self, statement: &ExpressionStatement<'a>) {
+            fn trivial_name<'e>(expr: &'e Expression<'_>) -> Option<&'e str> {
+                match expr {
+                    Expression::Identifier(id) => Some(id.name.as_str()),
+                    Expression::ParenthesizedExpression(inner) => trivial_name(&inner.expression),
+                    Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::Void => {
+                        trivial_name(&unary.argument)
+                    }
+                    _ => None,
+                }
+            }
+            if let Some(name) = trivial_name(&statement.expression) {
+                self.refs.push(VoidRefRecord {
+                    name: name.to_string(),
+                    statement_span: span_of(self.line_index, self.source, statement.span),
+                });
+            }
+        }
+    }
+
+    let mut collector = Collector {
+        source,
+        line_index,
+        refs: Vec::new(),
+    };
+    collector.visit_program(program);
+    collector.refs
+}
 
 /// Byte ranges of top-level function statements that carry an implementation
 /// body. A bodyless function with the same name is an overload signature, not
@@ -145,6 +353,8 @@ pub(super) fn declaration_record(
                 .map(|declarator| DeclaratorRecord {
                     names: binding_names(&declarator.id),
                     span: span_of(line_index, source, declarator.span),
+                    pure_initializer: is_pure_initializer(declarator.init.as_ref()),
+                    module_only_trivial_refs: false,
                 })
                 .collect::<Vec<_>>();
             let (refs, dynamic, unknown) = refs_for_variable(variable, scoping);

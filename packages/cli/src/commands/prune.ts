@@ -25,7 +25,7 @@ import {
   bisectBatch, blockingChecks, compareChecks, deletionCoverageRejection, makeReceipt, parseTier, rejectionsFor,
   subsetBatch, type BatchLike,
 } from "../receipts.ts";
-import { applySymbols, contentLineCount, writePatch } from "../apply.ts";
+import { applySymbols, applySymbolsDetailed, contentLineCount, writePatch } from "../apply.ts";
 import { createRemovalAssertion } from "../assertion.ts";
 import { renderPlan } from "../render.ts";
 import type { Plan, Snapshot } from "../cli-types.ts";
@@ -270,8 +270,17 @@ export async function runCleanup(
 
     const compare = async (): Promise<ComparedCheck[]> =>
       compareChecks(await runChecks(checks, { cwd: workingRoot }), baseline);
-    const measurePatch = (patchPath: string, planned: PlannedSpan[]) =>
-      measureDeletion(readFileSync(join(root, patchPath), "utf8"), planned);
+    const measurePatch = async (patchPath: string, planned: PlannedSpan[]): Promise<ReceiptDeletionCoverage> => {
+      const patch = readFileSync(join(root, patchPath), "utf8");
+      if (process.env.SHRIKE_HOST !== "node") {
+        try {
+          return await requestEngine<ReceiptDeletionCoverage>("measureDeletion", { patch, planned });
+        } catch {
+          // Older engine without the op: measure in-process below.
+        }
+      }
+      return measureDeletion(patch, planned);
+    };
     const quarantineHint = (symbols: string[]): string => {
       const shown = symbols.slice(0, 5).join(", ");
       const more = symbols.length > 5 ? `, +${symbols.length - 5} more` : "";
@@ -303,19 +312,29 @@ export async function runCleanup(
         );
       }
     };
+    let snapshotCache: { head: string; snapshot: Snapshot } | null = null;
     const restoreAndAnalyze = async (): Promise<Snapshot> => {
       restore();
       // Batching plans spans against the tree at plan time. Each committed
       // batch advances HEAD, so a file that contributes symbols to more than
       // one batch (a barrel, or a file whose declarations are split by
       // re-export edges) has moved by the next batch. Re-analyze the restored
-      // tree so every edit uses current byte offsets and line numbers.
+      // tree so every edit uses current byte offsets and line numbers — but
+      // only when HEAD moved: rejected batches restore the same tree, and
+      // re-analyzing it per batch dominated clean time on large repos.
+      if (useWorktree) {
+        const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: workingRoot, encoding: "utf8" }).trim();
+        if (snapshotCache?.head === head) return snapshotCache.snapshot;
+        const snapshot = await analyze(workingRoot, config);
+        snapshotCache = { head, snapshot };
+        return snapshot;
+      }
       return analyze(workingRoot, config);
     };
     const applyAndCompare = async (symbols: string[], batch: BatchLike): Promise<{ compared: ComparedCheck[]; blocking: ComparedCheck[]; lines: number; planned: PlannedSpan[]; selectedTests?: string[] }> => {
       const currentSnapshot = await restoreAndAnalyze();
       const batchWholeFiles = batch.files.filter((file) => wholeFiles.has(file));
-      const planned: PlannedSpan[] = symbols.flatMap((key) => {
+      let planned: PlannedSpan[] = symbols.flatMap((key) => {
         const symbol = currentSnapshot.symbols.find((candidate) => candidate.key === key);
         if (!symbol) return [];
         const startLine = Math.max(1, symbol.span.line);
@@ -362,7 +381,12 @@ export async function runCleanup(
         }
         planned.push({ file, startLine: 1, endLine: Math.max(1, lines) });
       }
-      const lines = await applySymbols(workingRoot, currentSnapshot, symbols, { wholeFiles: batchWholeFiles });
+      const appliedBatch = await applySymbolsDetailed(workingRoot, currentSnapshot, symbols, { wholeFiles: batchWholeFiles });
+      const lines = appliedBatch.linesRemoved;
+      // Prefer the planner's exact edit spans (leading comments and void
+      // reads removed with a declaration are in scope); the symbol-span
+      // computation above remains the fallback for older engines.
+      if (appliedBatch.plannedSpans.length > 0) planned = appliedBatch.plannedSpans;
       if (!checksEnabled || lines === 0) {
         return { compared: [], blocking: [], lines, planned };
       }
@@ -480,7 +504,7 @@ export async function runCleanup(
         activeCompared = applied.compared;
         activePatch = writePatch(root, workingRoot, batch.id);
         if (applied.lines === 0) continue;
-        const deletion = measurePatch(activePatch, applied.planned);
+        const deletion = await measurePatch(activePatch, applied.planned);
         if (deletion.verdict !== "complete") {
           restore();
           const receipt = make(
@@ -597,7 +621,7 @@ export async function runCleanup(
             activeCompared = retry.compared;
             const retryPatch = writePatch(root, workingRoot, batch.id);
             activePatch = retryPatch;
-            const retryDeletion = measurePatch(retryPatch, retry.planned);
+            const retryDeletion = await measurePatch(retryPatch, retry.planned);
             if (retryDeletion.verdict !== "complete") {
               restore();
               const receipt = make({ ...batch, lines: retry.lines }, retry.compared, "rejected", retryPatch, [deletionCoverageRejection(batch.symbols, batch.files, retryDeletion)], undefined, retryDeletion);
@@ -673,7 +697,7 @@ export async function runCleanup(
         const remainderBatch = subsetBatch(snapshot, batch, remainder, `${batch.id}-verified`);
         const remainderPatch = writePatch(root, workingRoot, remainderBatch.id);
         activePatch = remainderPatch;
-        const remainderDeletion = measurePatch(remainderPatch, remainderRun.planned);
+        const remainderDeletion = await measurePatch(remainderPatch, remainderRun.planned);
         if (remainderDeletion.verdict !== "complete") {
           restore();
           const rejectedRemainder = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, "rejected", remainderPatch, [deletionCoverageRejection(remainderBatch.symbols, remainderBatch.files, remainderDeletion)], undefined, remainderDeletion);

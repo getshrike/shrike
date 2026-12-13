@@ -87,6 +87,16 @@ pub struct MemberAccess {
     pub instance: bool,
 }
 
+/// A trivial read of a binding as a whole statement (`name;` or `void name;`).
+/// Deletion planners remove these together with the binding's declaration;
+/// leaving one behind would dangle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoidRefRecord {
+    pub name: String,
+    pub statement_span: Span,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModuleRefs {
@@ -140,6 +150,16 @@ pub struct DeclaratorRecord {
     /// Exact declarator span (`a = 1`), excluding the statement's `export`
     /// keyword and any sibling declarators.
     pub span: Span,
+    /// Whether the initializer cannot run user code when evaluated (literal,
+    /// pure composite, or a closure creation). A module-level `void name;`
+    /// is then the only consumer, so the binding is removable with it.
+    #[serde(default)]
+    pub pure_initializer: bool,
+    /// Every reference to this declarator's names in the file is a trivial
+    /// top-level read (`name;` or `void name;`), never a capture inside a
+    /// nested function. Computed by `mark_trivial_module_refs`.
+    #[serde(default)]
+    pub module_only_trivial_refs: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -829,6 +849,9 @@ pub struct FileSummary {
     pub re_exports: Vec<ReExportRecord>,
     pub export_alls: Vec<ExportAllRecord>,
     pub module_refs: ModuleRefs,
+    /// Trivial whole-statement reads (`name;` / `void name;`) by binding name.
+    #[serde(default)]
+    pub void_refs: Vec<VoidRefRecord>,
     /// Module specifiers referenced from type positions: TypeScript
     /// `import("pkg")` types and JSDoc `@type {import("pkg").X}` tags. These
     /// are dependency evidence, not runtime graph edges.

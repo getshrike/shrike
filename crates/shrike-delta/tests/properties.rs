@@ -46,6 +46,8 @@ fn symbol(key: &str, file: &str, lines: u32) -> SymbolRecord {
         generated: false,
         type_only: false,
         lines,
+        pure_initializer: false,
+        module_only_trivial_refs: false,
     }
 }
 

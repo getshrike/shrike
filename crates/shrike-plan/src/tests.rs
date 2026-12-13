@@ -18,6 +18,8 @@ fn symbol(file: &str, name: &str, kind: &str) -> SymbolRecord {
         generated: false,
         type_only: false,
         lines: 1,
+        pure_initializer: false,
+        module_only_trivial_refs: false,
     }
 }
 

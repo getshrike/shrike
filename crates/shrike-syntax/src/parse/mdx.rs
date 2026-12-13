@@ -233,6 +233,7 @@ pub(super) fn parse(
         re_exports: Vec::new(),
         export_alls: Vec::new(),
         module_refs: ModuleRefs::default(),
+        void_refs: Vec::new(),
         type_refs: Vec::new(),
         type_imports: Vec::new(),
         ambient_modules: Vec::new(),
