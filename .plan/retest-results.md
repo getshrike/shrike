@@ -223,6 +223,74 @@ remaining lever inside product control is steering agents to the
 direct scan→clean path (skill/prompt), which the frozen harness
 deliberately does not change.
 
+## Final4 rerun with token measurement (2026-12-13)
+
+Product changes since decisive: `explain` answers live/internal-only
+symbols with their witness (exit 0) instead of a usage error; lean
+`scan --json` drops the duplicated snapshot graph **and** the internal
+engine→host `dependencyInput` projection (large 523KB → 381KB → 146KB;
+medium 192KB → 131KB → 54KB; small 43KB → 29KB → 12.5KB), compact on
+the fast path; `--with-graph` still returns the full snapshot (spliced,
+projection excluded). Token counts are real per-session totals summed
+from `session_message` assistant records in the OpenCode DB
+(input + output + reasoning + cache_read = "processed"; non-cache =
+input + output + reasoning).
+
+| size | Shrike wall / processed / non-cache / msgs | LLM wall / processed / non-cache / msgs | ratios (wall · processed · non-cache) |
+| --- | --- | --- | --- |
+| small | 104s / 975,642 / 44,906 / 28 | 77s / 497,145 / 44,705 / 14 | 1.35× · 1.96× · 1.00× |
+| medium | 128s / 999,689 / 49,125 / 29 | 161s / 1,156,134 / 93,370 / 23 | 0.80× · 0.86× · 0.53× |
+| large | 181s / 1,354,145 / 52,189 / 37 | 339s / 1,758,103 / 84,795 / 35 | 0.53× · 0.77× · 0.62× |
+
+Aggregate: wall 413s vs 577s (0.72×); processed 3,329,476 vs 3,411,382
+(0.98×); non-cache 146,220 vs 222,870 (0.66×). Quality identical:
+62/62, 291/291, 792/792 GT dead symbols, all files, tsc green both arms;
+liveMiss only contested `lazy*Name`. Every Shrike arm: clean exit 0,
+0 rejected batches, all deletions by clean itself.
+
+Reading: Shrike's *own* token generation (input/output/reasoning) is
+far lower at medium+large, but cache_read — re-reading the whole
+context on every message — tracks message count (28–37 exploratory
+calls vs 14–35 focused script calls), which erases the processed-total
+advantage at small and shrinks it elsewhere. The remaining lever is
+turn count, not payload: scaffold now emits the direct local `tsc`
+command agents hand-wrote, `init` prints the clean next step, and
+`clean`'s Next block includes the `git switch` (final5 small rerun
+measures whether agents take the shorter path).
+
+### Final5 (scaffold/guidance build, same frozen prompts)
+
+After final4: scaffold emits the direct local `tsc` command for a plain
+`tsc --noEmit` script, `init` prints `next: shrike clean --all`, and
+`clean`'s Next block includes the `git switch` line. Complete paired
+rerun (real DB token totals, same definitions):
+
+| size | Shrike wall / processed / non-cache / msgs | LLM wall / processed / non-cache / msgs | ratios (wall · processed · non-cache) |
+| --- | --- | --- | --- |
+| small | 92s / 685,217 / 43,433 / 22 | 109s / 555,628 / 58,516 / 14 | 0.84× · 1.23× · 0.74× |
+| medium | 126s / 1,358,733 / 63,209 / 29 | 184s / 752,799 / 66,435 / 19 | 0.68× · 1.80× · 0.95× |
+| large | 176s / 1,343,890 / 57,606 / 31 | 247s / 641,715 / 66,651 / 14 | 0.71× · 2.09× · 0.86× |
+
+Aggregate final5: wall 394s vs 540s (0.73×); non-cache 164,248 vs
+191,602 (0.86×); processed incl. cache re-reads 3,387,840 vs 1,950,142
+(1.74×). Quality identical again (100% GT recall, tsc green, clean
+exit 0 with 0 rejected batches in every Shrike arm).
+
+Honest reading: the Shrike arm is faster on wall at every size and
+generates fewer non-cache tokens at every size, but "way less processed
+tokens" does **not** hold for these runs. Processed totals are dominated
+by cache_read, which scales with agent message count × context size.
+Final5's LLM arms each wrote one analyzer script and ran it (13–19
+messages, one even backgrounded a >120s audit), while Shrike arms took
+22–31 cautious exploratory/audit turns (init → scan → plan → explain →
+clean → rescan). Final4's LLM arms happened to burn far more turns
+(23–35) and Shrike won processed tokens at medium+large there. Turn
+count, not payload size, is the remaining lever — payload cuts already
+landed (scan JSON −62% on large) and the scaffold edit is gone, but
+agents still audit. Steering the *workflow* (skill/prompt path to a
+single `clean --all`) is the unclaimed lever; it is not a product
+execution gap (orchestrated scan ≤1.2s, clean 9.5s–35s).
+
 ## Honest limitations
 
 - Agent wall times vary a lot run-to-run (medium Shrike 272s baseline vs

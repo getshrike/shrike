@@ -114,6 +114,8 @@ just one fixture.
 | `e04d621` README tagline | The README opens with one tagline sentence naming TypeScript and JavaScript, followed by one short positioning line. A second sentence, missing language, extra emphasis block, or overlong line fails. | `scripts/check-readme-tagline.mjs`; `the README tagline is one sentence naming both languages`, `the pre-fix two-sentence tagline fails`, `a tagline without JavaScript fails`, `an overlong one-sentence tagline fails` | bounded proof |
 | `7d43647` / `b05670e` fixture schema caches | Generated `.shrike` cache directories are skipped at every depth by the fixture schema check, while a broken checked-in fixture still fails. | `generated fixture caches are skipped at every depth`, `a broken checked-in fixture still fails` (`scripts/test/check-schemas.test.mjs`) | bounded proof |
 
+| `817659c` auto-scaffold refusal | A clean/prune run that refuses because no verification checks are discoverable leaves the working tree untouched: no scaffolded `shrike.config.ts` or `.gitignore` entry is written before the refusal. | `prune refuses to run when no checks are discoverable` asserts exit 4, no receipts, and an empty `git status --porcelain` (modulo `.shrike/`); `clean --all auto-scaffolds a missing config` pins the positive path | regression |
+
 ## Coverage contract
 
 Every behavior fix above has named evidence. Rows marked `property` or
