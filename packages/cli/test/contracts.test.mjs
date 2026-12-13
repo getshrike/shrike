@@ -980,6 +980,30 @@ test("init scaffolds discovered checks from package.json scripts", () => {
   }
 });
 
+test("init scaffolds a direct local tsc command and prints the next step", () => {
+  const directory = makeRepo("init-direct-tsc");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "init-direct-tsc",
+      private: true,
+      type: "module",
+      scripts: { typecheck: "tsc --noEmit" },
+    }));
+    write(directory, "node_modules/typescript/bin/tsc", "#!/usr/bin/env node\n");
+    const result = run(directory, ["init"]);
+    assert.equal(result.status, 0, result.stderr);
+    const config = readFileSync(join(directory, "shrike.config.ts"), "utf8");
+    assert.match(config, /command: "node node_modules\/typescript\/bin\/tsc --noEmit"/);
+    assert.match(result.stdout, /Next: shrike clean --all/);
+
+    const json = run(directory, ["init", "--force", "--json"]);
+    assert.equal(json.status, 0, json.stderr);
+    assert.equal(JSON.parse(json.stdout).next, "shrike clean --all");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("clean refuses the shrike repository root unless --allow-root", () => {
   const directory = makeRepo("own-root");
   try {

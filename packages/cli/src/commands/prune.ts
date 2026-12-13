@@ -282,6 +282,7 @@ export async function runCleanup(
         writeHuman("Next:");
         const first = relativizedReceipts[0];
         if (first) writeHuman(`  npx getshrike receipt ${first.split("/").at(-1)?.replace(/\.json$/, "") ?? ""}`);
+        if (out.worktree) writeHuman(`  git switch ${out.branch}`);
         writeHuman(`  gh pr create --draft --head ${out.branch}`);
       } else {
         writeHuman(`Open a draft PR with: gh pr create --draft --head ${out.branch}`);
@@ -953,6 +954,7 @@ export async function runCleanup(
         const first = receipts[0];
         if (first) writeHuman(`  npx getshrike receipt ${first.split("/").at(-1)?.replace(/\.json$/, "") ?? ""}`);
       }
+      if (worktreeDirectory) writeHuman(`  git switch ${branch}`);
       if (pullRequest) writeHuman(`  Pull request: ${pullRequest}`);
       else writeHuman(`  gh pr create --draft --head ${branch}`);
     } else {
