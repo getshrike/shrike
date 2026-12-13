@@ -455,14 +455,22 @@ fn dead_importer_and_importee_share_a_group() {
     let batch = plan
         .batches
         .iter()
-        .find(|batch| batch.symbols.iter().any(|key| key == "src/dead-file.ts#deadFn"))
+        .find(|batch| {
+            batch
+                .symbols
+                .iter()
+                .any(|key| key == "src/dead-file.ts#deadFn")
+        })
         .expect("dead importer is planned");
     assert!(
         batch.symbols.iter().any(|key| key == "src/live.ts#helper"),
         "importer and importee must share a batch: {batch:?}"
     );
     assert!(
-        !batch.symbols.iter().any(|key| key == "src/other.ts#unrelated"),
+        !batch
+            .symbols
+            .iter()
+            .any(|key| key == "src/other.ts#unrelated"),
         "an unrelated symbol stays in its own batch: {batch:?}"
     );
 }
