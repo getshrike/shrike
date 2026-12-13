@@ -3,19 +3,20 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
-import { loadConfig, engineConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { cacheDirectory, loadConfig, engineConfig, type ShrikeConfig, type VerificationTier } from "../config.ts";
+import { VERSION } from "../version.ts";
 import { requestEngine } from "../engine.ts";
 import { CliError, ExitCode, RevertFailedError, UsageError } from "../errors.ts";
 import { formatCount, writeHuman, writeJson, writeStderr } from "../output.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
 import { commitAll, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDependencies, listRemotes, pullRequestBase, remoteRefArgs, restoreAll, type WorktreeEnvironment } from "../git.ts";
 import {
-  classifyCheck, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
+  classifyCheck, detectPackageManager, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
   runChecks, selectTests, selectedTestCheck,
-  type ComparedCheck, type PlannedSpan,
+  type CheckResult, type ComparedCheck, type PlannedSpan,
 } from "@shrike/verifier";
 import {
-  readReceipt, renderPrBody, renderReceiptComment, writeReceipt,
+  captureEnvironment, readReceipt, renderPrBody, renderReceiptComment, writeReceipt,
   type ReceiptDeletionCoverage, type ReceiptRemovalAssertion, type ReceiptRejection,
 } from "@shrike/receipts";
 import { analyze, analyzePair, toReceiptBuild, type AnalysisPair } from "../session.ts";
@@ -170,6 +171,118 @@ export async function runCleanup(
   const batchTimeoutMs = timeoutFlag === undefined ? undefined : Number.parseInt(timeoutFlag, 10);
   if (timeoutFlag !== undefined && (!Number.isFinite(batchTimeoutMs) || (batchTimeoutMs ?? 0) <= 0)) {
     throw new UsageError("--timeout expects a positive millisecond value");
+  }
+  // Rust host path: the engine executes the whole clean loop (prepare,
+  // worktree, baseline, batches, bisect, commits, receipts) in one call.
+  // Eligible only for the plain worktree flow; anything richer (build
+  // evidence, removal assertions, --with analyses, session, in-place, --pr)
+  // keeps the TS loop below. Pre-flight engine errors fall through to it —
+  // the op contract is that errors before the first commit are safe to retry.
+  const dirtyNow = isDirty(root);
+  const rustLoopEligible = process.env.SHRIKE_HOST !== "node"
+    && !booleanFlag(args, "dry-run")
+    && !booleanFlag(args, "pr")
+    && !booleanFlag(args, "in-place")
+    && !booleanFlag(args, "session")
+    && config.verification.mode === "worktree"
+    && !dirtyNow
+    && !config.cleanup.requireRemovalAssertion
+    && stringFlag(args, "build") === undefined
+    && !config.build.evidence
+    && !config.build.requireEvidence
+    && !booleanFlag(args, "run-build")
+    && !booleanFlag(args, "require-build-evidence")
+    && !booleanFlag(args, "build-command")
+    && stringFlag(args, "with") === undefined;
+  if (rustLoopEligible) {
+    const checks = config.checks.length > 0 ? config.checks : detectRepositoryChecks(root, { tier });
+    if (checks.length === 0) {
+      throw new CliError(
+        ExitCode.COULD_NOT_RUN,
+        "no-checks",
+        "no verification checks were found; configure checks or add typecheck/lint/test scripts",
+      );
+    }
+    try {
+      const out = await requestEngine<{
+        plan: Plan;
+        outcome: string;
+        receipts: string[];
+        branch: string | null;
+        worktree: string | null;
+        verifiedSymbols: number;
+        rejectedBatches: number;
+        checks: string[];
+        exitCode: number;
+        error: string | null;
+        recovery: { snapshotPath: string; restoreCommand: string } | null;
+        quarantined: Array<{ kind: string; batchId: string; symbols: string[]; reason: string; checks: string[] }>;
+        humanLines: string[];
+      }>("cleanLoop", {
+        root,
+        config: engineConfig(config),
+        cacheDir: cacheDirectory(root, config),
+        scope: options.scope === "current" ? "current" : "branch",
+        baseRef: stringFlag(args, "base") ?? null,
+        dirty: dirtyNow,
+        checks,
+        timeoutMs: batchTimeoutMs ?? null,
+        acceptBaselineFailures: booleanFlag(args, "accept-baseline-failures"),
+        tier,
+        branchPrefix: config.pr.branchPrefix,
+        baselinePath: config.verification.baselinePath,
+        environment: captureEnvironment({ packageManager: detectPackageManager(root) }),
+        toolVersion: VERSION,
+      });
+      const relativizedReceipts = out.receipts.map((path) => relative(root, path)).sort();
+      if (booleanFlag(args, "json")) {
+        const output: Record<string, unknown> = out.plan.batches.length === 0 && options.scope !== "current"
+          ? { plan: out.plan, outcome: out.outcome }
+          : {
+              plan: out.plan,
+              outcome: out.outcome,
+              receipts: relativizedReceipts,
+              branch: out.branch,
+              worktree: out.worktree ? relative(root, out.worktree) : null,
+              verifiedSymbols: out.verifiedSymbols,
+              rejectedBatches: out.rejectedBatches,
+              checks: out.checks,
+            };
+        if (options.scope === "current" && out.plan.batches.length > 0) output.scope = "current";
+        else if (options.scope === "current") output.scope = "current";
+        if (out.error) output.error = out.error;
+        if (out.recovery) output.recovery = out.recovery;
+        writeJson(output);
+        return out.exitCode;
+      }
+      for (const line of out.humanLines) writeHuman(line);
+      if (out.exitCode === 5) {
+        writeStderr(`Shrike: ${out.error ?? "revert failed"}`);
+        if (out.recovery) writeStderr(`Restore with: ${out.recovery.restoreCommand}`);
+        return out.exitCode;
+      }
+      if (out.exitCode === 4 && out.error) {
+        throw new CliError(ExitCode.COULD_NOT_RUN, "clean-loop", out.error);
+      }
+      writeHuman(`Shrike: ${formatCount(out.verifiedSymbols, "symbol")} verified on ${out.branch}.`);
+      if (out.worktree) writeHuman(`Worktree: ${out.worktree}`);
+      if (relativizedReceipts.length > 0) {
+        writeHuman(`Receipts: ${relativizedReceipts.join(", ")} (${formatCount(relativizedReceipts.length, "batch", "batches")})`);
+      }
+      if (out.rejectedBatches > 0) writeHuman(`Rejected batches: ${out.rejectedBatches}; changes were reverted.`);
+      if (options.command === "clean") {
+        writeHuman("Next:");
+        const first = relativizedReceipts[0];
+        if (first) writeHuman(`  npx getshrike receipt ${first.split("/").at(-1)?.replace(/\.json$/, "") ?? ""}`);
+        writeHuman(`  gh pr create --draft --head ${out.branch}`);
+      } else {
+        writeHuman(`Open a draft PR with: gh pr create --draft --head ${out.branch}`);
+      }
+      return out.exitCode;
+    } catch (error) {
+      if (error instanceof CliError && error.code === "clean-loop") throw error;
+      // Pre-flight engine failure: fall through to the TS loop.
+    }
   }
   const prepared = await options.prepare({ root, args, config, tier });
   const { pair, plan, snapshot } = prepared;
@@ -331,7 +444,7 @@ export async function runCleanup(
       }
       return analyze(workingRoot, config);
     };
-    const applyAndCompare = async (symbols: string[], batch: BatchLike): Promise<{ compared: ComparedCheck[]; blocking: ComparedCheck[]; lines: number; planned: PlannedSpan[]; selectedTests?: string[] }> => {
+    const applyAndCompare = async (symbols: string[], batch: BatchLike): Promise<{ compared: ComparedCheck[]; blocking: ComparedCheck[]; lines: number; planned: PlannedSpan[]; selectedTests?: string[]; coverage?: ReceiptDeletionCoverage }> => {
       const currentSnapshot = await restoreAndAnalyze();
       const batchWholeFiles = batch.files.filter((file) => wholeFiles.has(file));
       let planned: PlannedSpan[] = symbols.flatMap((key) => {
@@ -380,6 +493,77 @@ export async function runCleanup(
           // A missing file was already handled by applySymbols.
         }
         planned.push({ file, startLine: 1, endLine: Math.max(1, lines) });
+      }
+      // Rust host path: apply + checks + coverage in one engine call. The
+      // TS path below remains the fallback (SHRIKE_HOST=node, or an older
+      // engine without the op). Engine writes are staged all-or-nothing, so
+      // falling through after an engine error cannot double-apply.
+      if (process.env.SHRIKE_HOST !== "node") {
+        try {
+          const selected = selectTests(currentSnapshot, symbols);
+          const selection = selectedTestCheck(
+            workingRoot,
+            readPackageScripts(workingRoot).test,
+            selected,
+          );
+          const verified = await requestEngine<{
+            linesRemoved: number;
+            plannedSpans: PlannedSpan[];
+            selected: CheckResult | null;
+            results: CheckResult[];
+            coverage: ReceiptDeletionCoverage | null;
+          }>("verifyBatch", {
+            root: workingRoot,
+            snapshot: currentSnapshot,
+            symbols,
+            wholeFiles: batchWholeFiles,
+            checks,
+            selectedCheck: selection.status === "ran" ? selection.check : null,
+            measure: true,
+          });
+          const vLines = verified.linesRemoved;
+          const vPlanned = verified.plannedSpans?.length ? verified.plannedSpans : planned;
+          if (!checksEnabled || vLines === 0) {
+            return { compared: [], blocking: [], lines: vLines, planned: vPlanned };
+          }
+          if (verified.selected) {
+            const check: ComparedCheck = {
+              ...verified.selected,
+              baselineStatus: "missing",
+              baselineSignature: null,
+              classification: classifyCheck(verified.selected, undefined),
+            };
+            if (check.classification !== "pass") {
+              return {
+                compared: [check],
+                blocking: blockingChecks([check]),
+                lines: vLines,
+                planned: vPlanned,
+                selectedTests: selected,
+              };
+            }
+            const compared = compareChecks(verified.results, baseline);
+            return {
+              compared: [check, ...compared],
+              blocking: blockingChecks(compared),
+              lines: vLines,
+              planned: vPlanned,
+              selectedTests: selected,
+              coverage: verified.coverage ?? undefined,
+            };
+          }
+          const compared = compareChecks(verified.results, baseline);
+          return {
+            compared,
+            blocking: blockingChecks(compared),
+            lines: vLines,
+            planned: vPlanned,
+            selectedTests: selected,
+            coverage: verified.coverage ?? undefined,
+          };
+        } catch {
+          // Fall through to the TS execution path below.
+        }
       }
       const appliedBatch = await applySymbolsDetailed(workingRoot, currentSnapshot, symbols, { wholeFiles: batchWholeFiles });
       const lines = appliedBatch.linesRemoved;
@@ -504,7 +688,7 @@ export async function runCleanup(
         activeCompared = applied.compared;
         activePatch = writePatch(root, workingRoot, batch.id);
         if (applied.lines === 0) continue;
-        const deletion = await measurePatch(activePatch, applied.planned);
+        const deletion = applied.coverage ?? await measurePatch(activePatch, applied.planned);
         if (deletion.verdict !== "complete") {
           restore();
           const receipt = make(
@@ -621,7 +805,7 @@ export async function runCleanup(
             activeCompared = retry.compared;
             const retryPatch = writePatch(root, workingRoot, batch.id);
             activePatch = retryPatch;
-            const retryDeletion = await measurePatch(retryPatch, retry.planned);
+            const retryDeletion = retry.coverage ?? await measurePatch(retryPatch, retry.planned);
             if (retryDeletion.verdict !== "complete") {
               restore();
               const receipt = make({ ...batch, lines: retry.lines }, retry.compared, "rejected", retryPatch, [deletionCoverageRejection(batch.symbols, batch.files, retryDeletion)], undefined, retryDeletion);
@@ -697,7 +881,7 @@ export async function runCleanup(
         const remainderBatch = subsetBatch(snapshot, batch, remainder, `${batch.id}-verified`);
         const remainderPatch = writePatch(root, workingRoot, remainderBatch.id);
         activePatch = remainderPatch;
-        const remainderDeletion = await measurePatch(remainderPatch, remainderRun.planned);
+        const remainderDeletion = remainderRun.coverage ?? await measurePatch(remainderPatch, remainderRun.planned);
         if (remainderDeletion.verdict !== "complete") {
           restore();
           const rejectedRemainder = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, "rejected", remainderPatch, [deletionCoverageRejection(remainderBatch.symbols, remainderBatch.files, remainderDeletion)], undefined, remainderDeletion);

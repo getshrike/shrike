@@ -133,7 +133,10 @@ fn one_barrel_does_not_merge_every_target_into_one_batch() {
             re_export("lib/index.ts", "lib/b.ts", "b0"),
         ],
     );
-    let plan = build_plan(&snapshot, &delta(&snapshot), &EngineConfig::default());
+    let mut config = EngineConfig::default();
+    config.batch_policy.max_symbols = 50;
+    config.batch_policy.max_files = 10;
+    let plan = build_plan(&snapshot, &delta(&snapshot), &config);
     assert_eq!(plan.batches.len(), 2);
     let batch_of = |key: &str| {
         plan.batches
