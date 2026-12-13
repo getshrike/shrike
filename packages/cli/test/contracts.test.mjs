@@ -1565,6 +1565,42 @@ test("scan --workspace limits findings to the selected package", { skip: !hasEng
   }
 });
 
+test("lean scan JSON omits the internal dependency projection and duplicated graph", { skip: !hasEngine }, () => {
+  const directory = makeRepo("scan-lean-json");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "lean-scan",
+      private: true,
+      main: "src/index.ts",
+    }));
+    write(directory, "src/index.ts", 'import { used } from "./util";\nexport const live = used();\n');
+    write(directory, "src/util.ts", "export function used() { return 1; }\nexport function dead() { return 2; }\n");
+    write(directory, "src/orphan.ts", "export const orphan = 1;\n");
+    git(directory, ["add", "-A"]);
+    git(directory, ["commit", "-q", "-m", "base"]);
+
+    const lean = run(directory, ["scan", "--json"]);
+    assert.equal(lean.status, 1, lean.stderr);
+    const leanResult = JSON.parse(lean.stdout);
+    assert.equal(leanResult.dependencyInput, undefined);
+    assert.equal(leanResult.dependencyInputBytes, undefined);
+    assert.deepEqual(leanResult.snapshot.files, []);
+    assert.deepEqual(leanResult.snapshot.symbols, []);
+    assert.deepEqual(leanResult.snapshot.candidates, []);
+    assert.deepEqual(leanResult.snapshot.unusedFiles, ["src/orphan.ts"]);
+    assert.ok(leanResult.candidates.some((candidate) => candidate.symbol === "src/util.ts#dead"));
+
+    const full = run(directory, ["scan", "--with-graph", "--json"]);
+    assert.equal(full.status, 1, full.stderr);
+    const fullResult = JSON.parse(full.stdout);
+    assert.equal(fullResult.dependencyInput, undefined);
+    assert.ok(fullResult.snapshot.symbols.length > 0, "expected --with-graph to keep snapshot symbols");
+    assert.ok(fullResult.snapshot.files.length > 0, "expected --with-graph to keep snapshot files");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("scan surfaces unused member diagnostics in human and JSON output", { skip: !hasEngine }, () => {
   const directory = makeRepo("member-diagnostics");
   try {
