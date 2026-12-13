@@ -4,6 +4,61 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] — 2026-12-13
+
+The faster-clean release. The verified deletion loop (apply, checks,
+deletion coverage, batching, commits, receipts) now runs in the Rust
+engine, so an agent deletes dead code with one deterministic command
+instead of re-deriving reachability itself. In paired agent reruns at
+small/medium/large sizes, the skill-routed Shrike arm was 0.36x the
+wall time and 0.18x the processed tokens of an LLM-only arm at
+identical deletion quality (100% ground-truth recall, typecheck green).
+
+### Added
+
+- Engine operations `apply`, `measureDeletion`, `verifyBatch`, and the
+  full `cleanLoop` orchestration (prepare, worktree, baseline, batches,
+  bisect, commits, receipts), with the TypeScript loop as fallback.
+- Quarantine semantics for clean: an unbisectable or regressing batch is
+  reverted with its culprit symbols named, later batches still run, and
+  the exit code distinguishes partial success from failure.
+  `--timeout` bounds bisection.
+- `explain` answers live and internal-only symbols with their status
+  and witness path (exit 0) instead of a usage error.
+- The shipped agent skill routes by intent: explicit deletion goes
+  straight to verified clean (one-shot `clean --all --in-place` for
+  scratch/evaluation trees), while read-only commands are reserved for
+  questions, reviews, previews, and quarantine diagnosis.
+
+### Changed
+
+- Lean `scan --json` payloads are much smaller: the duplicated snapshot
+  graph and the internal `dependencyInput` projection are no longer
+  emitted (large-fixture lean scan 523KB → 146KB); `--with-graph`
+  still returns the full snapshot.
+- `init` scaffolds discovered checks, preferring a direct local
+  `node node_modules/typescript/bin/tsc --noEmit` for a plain
+  `tsc --noEmit` script; a mutating `clean` auto-scaffolds a missing
+  config and accepts config-only (and installed-skill) dirtiness.
+- Default cleanup batch caps raised to 250 symbols / 100 files, and
+  importer/importee candidates are grouped into one deletion closure.
+- Unused import bindings are pruned during planning, including in
+  files clean does not otherwise touch.
+
+### Fixed
+
+- Dynamic-import edges are attributed to the enclosing declaration, so
+  a live loader credits exactly the members it accesses; accessed lazy
+  members are no longer reported dead.
+- Deletion coverage is hunk-aware: import rewrites and blank lines
+  inside a planned-removal hunk are collateral, while remaining
+  out-of-scope lines are named in receipts instead of failing the
+  whole verdict.
+- A refused clean (for example, no discoverable checks) leaves the
+  working tree untouched: no config is scaffolded before the refusal.
+- Clean refuses to run in the Shrike repository itself unless
+  `--allow-root` is passed.
+
 ## [1.8.0] — 2026-12-12
 
 An accuracy release driven by two field reports (Requo and PhilFacilities
