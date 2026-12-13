@@ -101,7 +101,10 @@ file count, and the dependency report. Edges, witnesses, proofs, SCCs, the live
 set, and non-candidate symbols are opt-in with `--with-graph`; `--cleanup`
 implies the full graph because cleanup planning walks it. The engine→host
 `dependencyInput` projection is internal plumbing and is never emitted in CLI
-JSON, so agent pipelines ingest the candidate list once.
+JSON, so agent pipelines ingest the candidate list once. When candidates
+exist, scan JSON (and the human report's `Next:` line) names the verified
+deletion step, `shrike clean --all`, so agents can go straight to the
+verified path instead of re-auditing.
 
 `scan` prints unused class, enum, and namespace members as their own section
 with `file:line` and member name, and emits the same detail in JSON as
@@ -182,6 +185,9 @@ with a local TypeScript install scaffolds as the direct
 `node node_modules/typescript/bin/tsc --noEmit` command. A mutating `clean`
 auto-scaffolds a missing config and accepts an uncommitted (config-only)
 change, so no init → edit → commit detour is needed before the first clean.
+`init` prints the one-shot next step (`shrike clean --all --in-place`:
+verified batches commit on a cleanup branch in this checkout), and `clean`
+JSON names the `git switch <branch>` step when a worktree was used.
 
 `--with dead-tests` (or `--tests` on `clean --all` / `clean --session`) adds
 test, story, and fixture files whose imports resolve only to cleanup candidates,
