@@ -34,10 +34,12 @@ const CONFIG_PATHS = new Set([
 ]);
 
 /**
- * True when the only dirty paths are the Shrike config itself (e.g. a fresh
- * `init` whose scaffold was edited but not yet committed). Verification reads
- * checks from the loaded in-memory config, so this dirtiness cannot leak
- * unverified source edits into a cleanup.
+ * True when the only dirty paths are Shrike's own setup artifacts: the config
+ * itself (e.g. a fresh `init` whose scaffold was edited but not yet
+ * committed) and the installed agent skill under `.agents/skills/shrike/`
+ * (an untracked `.agents/` directory collapses to one porcelain entry).
+ * Verification reads checks from the loaded in-memory config, so this
+ * dirtiness cannot leak unverified source edits into a cleanup.
  */
 export function configOnlyDirty(root: string): boolean {
   const lines = git(root, ["status", "--porcelain"], true)
@@ -47,7 +49,9 @@ export function configOnlyDirty(root: string): boolean {
   return lines.every((line) => {
     const path = line.slice(2).trimStart();
     const clean = path.split(" -> ").pop() ?? path;
-    return CONFIG_PATHS.has(clean);
+    return CONFIG_PATHS.has(clean)
+      || clean === ".agents/"
+      || clean.startsWith(".agents/skills/shrike/");
   });
 }
 

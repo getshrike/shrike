@@ -1035,7 +1035,9 @@ test("clean --all accepts an uncommitted shrike config", { skip: !hasEngine }, (
     git(directory, ["commit", "-q", "-m", "base"]);
     const init = run(directory, ["init"]);
     assert.equal(init.status, 0, init.stderr);
-    // Deliberately do not commit the scaffolded config.
+    // Deliberately do not commit the scaffolded config. An installed agent
+    // skill under .agents/skills/shrike/ is likewise tool setup dirtiness.
+    write(directory, ".agents/skills/shrike/SKILL.md", "# Shrike\n");
     const result = run(directory, ["clean", "--all", "--json"]);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).outcome, "verified");
