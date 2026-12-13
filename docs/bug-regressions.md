@@ -116,7 +116,7 @@ just one fixture.
 
 | `817659c`/`4cd2745` auto-scaffold refusal | A clean/prune run that refuses because no verification checks are discoverable leaves the working tree untouched: no scaffolded `shrike.config.ts` or `.gitignore` entry is written before the refusal. | `prune refuses to run when no checks are discoverable` asserts exit 4, no receipts, and an empty `git status --porcelain` (modulo `.shrike/`); `clean --all auto-scaffolds a missing config` pins the positive path | regression |
 
-| `6998111` installed-skill dirtiness | A clean whose only extra dirtiness is the installed agent skill under `.agents/skills/shrike/` (plus the uncommitted config) runs verified instead of refusing a dirty tree; unrelated dirty source still refuses. | `clean --all accepts an uncommitted shrike config` plants `.agents/skills/shrike/SKILL.md` uncommitted and asserts `outcome: verified`; `prune refuses a dirty working tree before creating a worktree` pins the refusal for source dirtiness | regression |
+| `6998111`/`88ea89c` installed-skill dirtiness | A clean whose only extra dirtiness is the installed agent skill under `.agents/skills/shrike/` (plus the uncommitted config) runs verified instead of refusing a dirty tree; unrelated dirty source still refuses. | `clean --all accepts an uncommitted shrike config` plants `.agents/skills/shrike/SKILL.md` uncommitted and asserts `outcome: verified`; `prune refuses a dirty working tree before creating a worktree` pins the refusal for source dirtiness | regression |
 
 ## Coverage contract
 
