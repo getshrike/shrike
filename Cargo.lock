@@ -1563,7 +1563,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shrike-arch"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "globset",
  "serde",
@@ -1574,7 +1574,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-clones"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "rayon",
  "serde",
@@ -1584,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-core"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "blake3",
  "serde",
@@ -1595,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-css"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "rayon",
  "serde",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-delta"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "serde",
  "shrike-core",
@@ -1616,7 +1616,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-engine"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "blake3",
  "gix-discover",
@@ -1647,7 +1647,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-evidence"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "serde",
  "shrike-core",
@@ -1657,7 +1657,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-flags"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "oxc_ast",
  "oxc_ast_visit",
@@ -1672,7 +1672,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-graph"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "globset",
  "ignore",
@@ -1692,7 +1692,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-health"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -1708,7 +1708,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-plan"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-protocol"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1729,7 +1729,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-resolve"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "oxc_resolver",
  "serde",
@@ -1740,7 +1740,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-security"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "oxc_ast",
  "oxc_ast_visit",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "shrike-syntax"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
