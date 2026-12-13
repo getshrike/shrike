@@ -177,6 +177,12 @@ pattern that matches no package is a usage error.
 | `shrike cache clean|verify` | Cache maintenance | cache |
 | `shrike version` | Version and protocol information | no |
 
+`init` scaffolds discovered checks; a plain `tsc --noEmit` typecheck script
+with a local TypeScript install scaffolds as the direct
+`node node_modules/typescript/bin/tsc --noEmit` command. A mutating `clean`
+auto-scaffolds a missing config and accepts an uncommitted (config-only)
+change, so no init → edit → commit detour is needed before the first clean.
+
 `--with dead-tests` (or `--tests` on `clean --all` / `clean --session`) adds
 test, story, and fixture files whose imports resolve only to cleanup candidates,
 unused files, or code that is live solely because a test imports it. The

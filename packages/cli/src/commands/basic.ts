@@ -27,11 +27,32 @@ export function versionCommand(args: ParsedArgs): number {
   return ExitCode.OK;
 }
 
+/**
+ * When the project's typecheck script is exactly `tsc --noEmit` and a local
+ * TypeScript install exists, scaffold the direct node invocation instead of
+ * the package-manager wrapper: agents working in scratch trees (where
+ * `node_modules/.bin` links may be absent) hand-edit the scaffold to this
+ * form today, and the direct command is what they converge on.
+ */
+function directTypecheckCommand(root: string): string | null {
+  if (!existsSync(join(root, "node_modules", "typescript", "bin", "tsc"))) return null;
+  try {
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+      scripts?: Record<string, string>;
+    };
+    if ((manifest.scripts?.typecheck ?? "").trim() !== "tsc --noEmit") return null;
+  } catch {
+    return null;
+  }
+  return "node node_modules/typescript/bin/tsc --noEmit";
+}
+
 export function scaffoldConfigText(root: string): string {
   const detected = detectRepositoryChecks(root, { tier: "standard" });
+  const directTypecheck = directTypecheckCommand(root);
   const checksBlock = detected.length === 0
     ? "  checks: [],"
-    : `  checks: [\n${detected.map((check) => `    { name: ${JSON.stringify(check.name)}, command: ${JSON.stringify(check.command)}${check.timeoutMs ? `, timeoutMs: ${check.timeoutMs}` : ""}${check.reruns ? `, reruns: ${check.reruns}` : ""} },`).join("\n")}\n  ],`;
+    : `  checks: [\n${detected.map((check) => `    { name: ${JSON.stringify(check.name)}, command: ${JSON.stringify(check.name === "typecheck" && directTypecheck ? directTypecheck : check.command)}${check.timeoutMs ? `, timeoutMs: ${check.timeoutMs}` : ""}${check.reruns ? `, reruns: ${check.reruns}` : ""} },`).join("\n")}\n  ],`;
   return `import type { ShrikeConfig } from "getshrike/config";
 
 /** Shrike configuration. See schemas/config.schema.json. */
@@ -71,8 +92,11 @@ export function initCommand(root: string, args: ParsedArgs): number {
   if (!existing.split("\n").includes(".shrike/")) {
     writeFileSync(ignorePath, `${existing.endsWith("\n") || existing.length === 0 ? existing : `${existing}\n`}.shrike/\n`);
   }
-  if (booleanFlag(args, "json")) writeJson({ created: ["shrike.config.ts", ".gitignore"] });
-  else writeHuman("Created shrike.config.ts and added .shrike/ to .gitignore.");
+  if (booleanFlag(args, "json")) writeJson({ created: ["shrike.config.ts", ".gitignore"], next: "shrike clean --all" });
+  else {
+    writeHuman("Created shrike.config.ts and added .shrike/ to .gitignore.");
+    writeHuman("Next: shrike clean --all (an uncommitted config is accepted).");
+  }
   return ExitCode.OK;
 }
 export async function deltaCommand(root: string, args: ParsedArgs): Promise<number> {
