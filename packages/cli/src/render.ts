@@ -37,6 +37,45 @@ All read-only commands support --json. Exit codes: 0 clean, 1 findings,
 2 usage, 3 verification failed, 4 could not run, 5 revert failed.`);
 }
 
+const USAGE_OVERRIDES: Record<string, string> = {
+  explain: "shrike explain <id|subject> [--all] [--json]",
+  why: "shrike why <path#Name> [--json]",
+  proof: "shrike proof <path#Name> [--json]",
+  verify: "shrike verify --plan <id> [--json]",
+  receipt: "shrike receipt [<id>] [--summary] [--json]",
+  recover: "shrike recover <snapshot> [--json]",
+  baseline: "shrike baseline save|prune [--output <file>] [--json]",
+  hook: "shrike hook install --claude|--cursor|--opencode, shrike hook run, shrike hook uninstall",
+  mcp: "shrike mcp serve",
+  cache: "shrike cache clean|verify [--json]",
+  plugin: "shrike plugin-check <manifest> [--json]",
+  "plugin-check": "shrike plugin-check <manifest> [--json]",
+  guard: "shrike guard [--base <ref>] [--json] | shrike guard <file> [--json]",
+  session: "shrike session brief --base <ref> [--json]",
+  evidence: "shrike evidence --build <path> [--json]",
+};
+
+export function printCommandHelp(name: string): boolean {
+  const row = COMMAND_SPECS.find(([command]) => command === name);
+  if (!row) return false;
+  const [command, summary, , , valueFlags] = row;
+  const usage = USAGE_OVERRIDES[command]
+    ?? (valueFlags?.length
+      ? `shrike ${command} [options] ${valueFlags.map((flag) => `--${flag} <value>`).join(" ")}`
+      : `shrike ${command} [options]`);
+  const options = ["--json", ...(valueFlags ?? []).map((flag) => `--${flag} <value>`)].join(", ");
+  writeHuman(`shrike ${command} — ${summary}
+
+Usage: ${usage}
+
+Options: ${options}, --help
+
+All read-only commands support --json. Exit codes: 0 clean, 1 findings,
+2 usage, 3 verification failed, 4 could not run, 5 revert failed.
+Run \`shrike --help\` for the full command list.`);
+  return true;
+}
+
 export function printCleanupHelp(): void {
   writeHuman(`shrike clean — verified dead-code cleanup
 

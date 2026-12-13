@@ -3,7 +3,7 @@ import { booleanFlag, commandBooleanFlags, parseArgs } from "./args.ts";
 import { repoRoot } from "./config.ts";
 import { CliError, ExitCode, isCliError, UsageError } from "./errors.ts";
 import { writeJsonError, writeStderr } from "./output.ts";
-import { printCiHelp, printCleanupHelp, printHelp, printInstallHelp } from "./render.ts";
+import { printCiHelp, printCleanupHelp, printCommandHelp, printHelp, printInstallHelp } from "./render.ts";
 import { commandRow } from "./commands/spec.ts";
 
 async function main(argv: string[]): Promise<number> {
@@ -21,8 +21,22 @@ async function main(argv: string[]): Promise<number> {
       return reportCommand(repoRoot(), parseArgs([]), { interactive: true });
     }
   }
-  if (!command || command === "--help" || command === "-h" || command === "help") {
+  if (!command || command === "--help" || command === "-h") {
     printHelp();
+    return ExitCode.OK;
+  }
+  if (command === "help") {
+    const topic = argv[1];
+    const topicRow = topic ? commandRow(topic) : undefined;
+    if (!topic) {
+      printHelp();
+      return ExitCode.OK;
+    }
+    if (!topicRow) throw new UsageError(`unknown command: ${topic}`);
+    if (topicRow[3] === "clean") printCleanupHelp();
+    else if (topicRow[3] === "install") printInstallHelp();
+    else if (topicRow[3] === "ci") printCiHelp();
+    else printCommandHelp(topic);
     return ExitCode.OK;
   }
   const row = commandRow(command);
@@ -31,7 +45,7 @@ async function main(argv: string[]): Promise<number> {
     if (row?.[3] === "clean") printCleanupHelp();
     else if (row?.[3] === "install") printInstallHelp();
     else if (row?.[3] === "ci") printCiHelp();
-    else printHelp();
+    else if (!printCommandHelp(command)) printHelp();
     return ExitCode.OK;
   }
   const root = repoRoot();
