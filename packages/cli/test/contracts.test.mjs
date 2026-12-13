@@ -994,11 +994,11 @@ test("init scaffolds a direct local tsc command and prints the next step", () =>
     assert.equal(result.status, 0, result.stderr);
     const config = readFileSync(join(directory, "shrike.config.ts"), "utf8");
     assert.match(config, /command: "node node_modules\/typescript\/bin\/tsc --noEmit"/);
-    assert.match(result.stdout, /Next: shrike clean --all/);
+    assert.match(result.stdout, /Next: shrike clean --all --in-place/);
 
     const json = run(directory, ["init", "--force", "--json"]);
     assert.equal(json.status, 0, json.stderr);
-    assert.equal(JSON.parse(json.stdout).next, "shrike clean --all");
+    assert.equal(JSON.parse(json.stdout).next, "shrike clean --all --in-place");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -1058,7 +1058,9 @@ test("clean --all auto-scaffolds a missing config", { skip: !hasEngine }, () => 
     git(directory, ["commit", "-q", "-m", "base"]);
     const result = run(directory, ["clean", "--all", "--json"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).outcome, "verified");
+    const cleaned = JSON.parse(result.stdout);
+    assert.equal(cleaned.outcome, "verified");
+    assert.deepEqual(cleaned.next, [`git switch ${cleaned.branch}`]);
     const config = readFileSync(join(directory, "shrike.config.ts"), "utf8");
     assert.match(config, /command: "pnpm run typecheck"/);
   } finally {
@@ -1612,11 +1614,13 @@ test("lean scan JSON omits the internal dependency projection and duplicated gra
     assert.deepEqual(leanResult.snapshot.symbols, []);
     assert.deepEqual(leanResult.snapshot.candidates, []);
     assert.deepEqual(leanResult.snapshot.unusedFiles, ["src/orphan.ts"]);
+    assert.equal(leanResult.next, "shrike clean --all");
     assert.ok(leanResult.candidates.some((candidate) => candidate.symbol === "src/util.ts#dead"));
 
     const full = run(directory, ["scan", "--with-graph", "--json"]);
     assert.equal(full.status, 1, full.stderr);
     const fullResult = JSON.parse(full.stdout);
+    assert.equal(fullResult.next, "shrike clean --all");
     assert.equal(fullResult.dependencyInput, undefined);
     assert.ok(fullResult.snapshot.symbols.length > 0, "expected --with-graph to keep snapshot symbols");
     assert.ok(fullResult.snapshot.files.length > 0, "expected --with-graph to keep snapshot files");
