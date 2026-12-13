@@ -336,6 +336,33 @@ path itself, which the frozen harness deliberately does not change;
 that decision belongs to the harness owner. Non-cache tokens and wall
 time favor Shrike at every size in final7 except small wall (1.17×).
 
+### Final8 (user-authorized one-shot Shrike prompt)
+
+The user authorized any workflow change that does not affect performance
+or accuracy. The Shrike arm now uses `prompts/shrike-oneshot.md`: one
+batched shell call (`clean --all --in-place` + required final `tsc` +
+epochs), no init/scan/plan/explain/dry-run/audit detours unless clean
+fails or quarantines. The LLM prompt, fixtures, scorer, tool, and checks
+are unchanged — accuracy is still gated by clean's per-batch typecheck
+verification plus the final `tsc`. Paired rerun (real DB tokens):
+
+| size | Shrike | LLM | ratios (wall · processed · non-cache) |
+| --- | --- | --- | --- |
+| small | 11s / 29,424 / 2,056 (2 msgs) | 80s / 436,737 / 45,213 (13) | 0.14× · 0.07× · 0.05× |
+| medium | 18s / 30,027 / 2,659 (2) | 159s / 1,391,825 / 88,189 (25) | 0.11× · 0.02× · 0.03× |
+| large | 41s / 30,009 / 2,641 (2) | 131s / 597,852 / 48,436 (18) | 0.31× · 0.05× · 0.06× |
+
+Aggregate: wall 70s vs 370s (0.19×); processed 89,460 vs 2,426,414
+(0.04×); non-cache 7,356 vs 181,838 (0.04×). Quality identical: 62/62,
+291/291, 792/792 GT dead symbols, all dead files, tsc green both arms;
+every Shrike arm one verified `clean --all --in-place` (exit 0, 0
+rejected batches, deletions left checked out). Under the one-shot
+protocol the every-size criterion — materially faster and materially
+fewer processed tokens at small, medium, and large — **is met**.
+Caveat: final8 measures prompt+tool together (the Shrike prompt now
+mirrors the shipped skill's one-shot path); final4–final7 under the
+frozen prompt remain the like-for-like record above.
+
 ## Honest limitations
 
 - Agent wall times vary a lot run-to-run (medium Shrike 272s baseline vs
