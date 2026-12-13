@@ -280,16 +280,29 @@ async function scanOnce(
   if (fast) {
     if (booleanFlag(args, "json")) {
       const outputStarted = performance.now();
-      writeRawJson([
-        fast.resultPrefix,
-        fast.resultTail,
-        `,"dependencies":${JSON.stringify(fast.dependencies)}`,
-        `,"diagnosticsSummary":${JSON.stringify(fast.diagnosticsSummary)}`,
-        ...(fast.memberDiagnostics.length > 0
-          ? [',"memberDiagnostics":' + JSON.stringify(fast.memberDiagnostics)]
-          : []),
-        "}\n",
-      ]);
+      // Decode and trim the duplicated snapshot graph payload: the lean
+      // sidecar already filters it to candidates, and the top-level
+      // candidate list carries the same symbols. Agents piping this JSON
+      // into context pay for the candidate list once, not twice.
+      const result = parseEngineLine<ScanResult>(raw.line, raw.id);
+      result.snapshot = {
+        ...result.snapshot,
+        files: [],
+        symbols: [],
+        modules: [],
+        entries: [],
+        edges: [],
+        sccs: [],
+        live: [],
+        witnesses: [],
+        proofs: [],
+      };
+      writeRawJson([`${JSON.stringify({
+        ...result,
+        dependencies: fast.dependencies,
+        diagnosticsSummary: fast.diagnosticsSummary,
+        ...(fast.memberDiagnostics.length > 0 ? { memberDiagnostics: fast.memberDiagnostics } : {}),
+      })}\n`]);
       logTiming("output", outputStarted);
     } else {
       const result = parseEngineLine<ScanResult>(raw.line, raw.id);
@@ -348,6 +361,24 @@ async function scanOnce(
         : {}),
       ...(cleanup ? { cleanup } : {}),
     };
+    if (!includeGraph) {
+      // Lean payload: the snapshot duplicates the candidate list (symbols +
+      // files for candidates only). Keep only the fields consumers read —
+      // hashes, unused files, internal-only — so an agent piping scan JSON
+      // into context pays for the candidate list once, not twice.
+      payload.snapshot = {
+        ...result.snapshot,
+        files: [],
+        symbols: [],
+        modules: [],
+        entries: [],
+        edges: [],
+        sccs: [],
+        live: [],
+        witnesses: [],
+        proofs: [],
+      } as typeof result.snapshot;
+    }
     if (options.compact) writeRawJson([`${JSON.stringify(payload)}\n`]);
     else writeJson(payload);
   } else {
