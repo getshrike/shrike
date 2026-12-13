@@ -1,17 +1,17 @@
 # Workflows
 
 Choose the workflow from the user's intent, not from the command they happen to
-mention. Every workflow starts read-only unless the user explicitly asked for a
-mutation.
+mention. Explicit deletion requests start with verified `clean` directly;
+questions, reviews, and previews start read-only and stop there.
 
 ## Decision tree
 
 ```text
-What is dead in the current tree?          -> report or scan
-What did this branch orphan?               -> report --base or delta --base
-Show me the cleanup plan.                  -> plan --base
-Clean this branch.                         -> clean --base (after a preview)
-Clean the whole tree.                      -> clean --all only on explicit request
+Delete dead code in this tree.             -> clean --all --in-place (scratch/eval) or clean --all, no preliminaries
+Clean this branch's orphans.               -> clean --base <ref>, no preliminaries
+What is dead in the current tree?          -> report or scan (question; stop)
+What did this branch orphan? (review)      -> delta --base (stop)
+Show me the cleanup plan. (preview)        -> plan --base or clean --base --dry-run (stop)
 Why is this symbol unused?                 -> why or proof
 Is this dependency unused?                 -> deps, advisory
 Prove this cleanup.                        -> receipt, then verify
@@ -26,30 +26,25 @@ Use Shrike from MCP.                       -> mcp serve, read-only tools
 
 Goal: remove only what this branch orphaned, with checks and receipts.
 
+For an explicit deletion request, run the verified cleanup directly —
+do not spend turns on report/delta/plan/dry-run preliminaries:
+
 ```bash
-npx getshrike report --base origin/main
-npx getshrike delta --base origin/main
-npx getshrike plan --base origin/main
-npx getshrike clean --base origin/main --dry-run
 npx getshrike clean --base origin/main
-npx getshrike receipt
 ```
 
-What each step proves:
+What the verified run does, and what the read-only steps are for:
 
-1. `report --base` measures dead weight and separates branch-orphaned code from
-   pre-existing dead code.
-2. `delta --base` lists the newly dead symbols and files and names the removed
-   edge for each one.
-3. `plan --base` partitions the delta into independent batches and records the
-   blast-radius policy. Blocked items appear here with a reason.
-4. `clean --dry-run` shows the same batches in the apply order. It writes no
-   project source and exits `1` if there are batches.
-5. `clean` creates a branch worktree, captures a baseline, applies one batch at
-   a time, runs the checks, bisects and reverts a regression, commits passing
-   batches, and writes a receipt per batch. It never commits to the base branch.
-6. `receipt` confirms the outcome. A verified batch has a content-addressed
-   receipt that can be re-checked later.
+- `clean` creates a branch worktree, captures a baseline, applies one batch at
+  a time, runs the checks, bisects and reverts a regression, commits passing
+  batches, and writes a receipt per batch. It never commits to the base branch.
+  A verified batch has a content-addressed receipt that can be re-checked
+  later (`receipt`, `verify --plan <id>`).
+- For reviews/previews/diagnosis only: `report --base` separates
+  branch-orphaned from pre-existing dead code; `delta --base` names each
+  newly dead symbol's removed edge; `plan --base` shows batches and blocked
+  items; `clean --dry-run` previews batches without writing source (exits
+  `1` if there are batches).
 
 Report the result as counts and the next command, for example: "Verified 2
 batches (14 symbols, 3 files); 1 item was protected as public API. Receipt
@@ -62,14 +57,18 @@ symbol in the current tree, so the blast radius is larger and the base is the
 current commit.
 
 Use it only when the user explicitly asks to clean the whole tree. Ask before
-proceeding if the request is ambiguous.
+proceeding if the request is ambiguous. For an explicit whole-tree deletion,
+skip `scan`/dry-run/`receipt` preliminaries — `clean` verifies every batch
+and prints counts, branch, and receipts:
 
 ```bash
-npx getshrike scan
-npx getshrike clean --all --dry-run
+npx getshrike clean --all --in-place
 npx getshrike clean --all
-npx getshrike receipt
 ```
+
+Use `--in-place` for scratch/evaluation trees and whenever the deletions
+must be present in this checkout; it commits verified batches on a cleanup
+branch checked out here.
 
 `clean --all` rejects `--base`. If the user asks for both, explain the choice
 and use branch cleanup for branch-orphaned code.

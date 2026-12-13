@@ -119,7 +119,11 @@ and never opens a socket; do not work around that boundary.
 ## Scope discipline
 
 - Branch cleanup removes only the branch delta.
-- Current-state cleanup requires an explicit request and a dry-run preview.
+- Current-state cleanup requires an explicit request. A dry-run preview is
+  required only when the user asked to preview or scope is ambiguous; for an
+  explicit deletion request, verified `clean` (baseline-compared, quarantined
+  rejections, receipts) is the authorization boundary — do not add
+  scan/plan/dry-run preliminaries.
 - A PR review is read-only.
 - Dependency findings are advisory and never edit manifests or lockfiles.
 - Never commit to the base branch or push without an explicit request.
