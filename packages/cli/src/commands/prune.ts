@@ -165,8 +165,14 @@ export async function runCleanup(
   // Auto-scaffold on first mutating clean: with no config file present,
   // write the same scaffold `init` would (discovered checks included) so
   // agents skip the init → edit → commit detour. Config-only dirtiness is
-  // accepted by the gates below, and dry-runs stay read-only.
-  if (!booleanFlag(args, "dry-run") && !CONFIG_FILES.some((name) => existsSync(join(root, name)))) {
+  // accepted by the gates below, and dry-runs stay read-only. Never
+  // scaffold when no checks are discoverable: the run refuses below, and
+  // a refused run must leave the working tree untouched.
+  if (
+    !booleanFlag(args, "dry-run")
+    && !CONFIG_FILES.some((name) => existsSync(join(root, name)))
+    && detectRepositoryChecks(root, { tier: "standard" }).length > 0
+  ) {
     writeScaffoldedConfig(root);
   }
   const config = await loadConfig(root);
