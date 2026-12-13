@@ -363,6 +363,36 @@ Caveat: final8 measures prompt+tool together (the Shrike prompt now
 mirrors the shipped skill's one-shot path); final4–final7 under the
 frozen prompt remain the like-for-like record above.
 
+### Final9 (skill-routed, no workflow details in task prompt)
+
+The shipped skill was restructured intent-first: explicit whole-tree or
+branch deletion goes straight to verified `clean` (Route first section,
+command-selection table, workflows/safety references aligned; read-only
+commands reserved for questions/reviews/previews/quarantine diagnosis),
+and the clean dirty-gate now accepts the installed skill under
+`.agents/skills/shrike/` as setup dirtiness (`6998111`). Final9's Shrike
+prompt contains only the task, live-code rules, and "load the installed
+skill and follow it" — no workflow steps. Skill installed into each
+Shrike copy as harness setup; LLM arms unchanged. Paired rerun (real DB
+tokens; small Shrike rerun post-fix, LLM comparator from same fixture):
+
+| size | Shrike | LLM | ratios (wall · processed · non-cache) |
+| --- | --- | --- | --- |
+| small | 45s / 114,702 / 13,526 (6 msgs) | 75s / 377,796 / 39,124 (12) | 0.60× · 0.30× · 0.35× |
+| medium | 39s / 223,808 / 15,940 (11) | 172s / 955,382 / 77,938 (21) | 0.23× · 0.23× · 0.20× |
+| large | 60s / 157,699 / 14,819 (8) | 150s / 1,466,524 / 91,220 (26) | 0.40× · 0.11× · 0.16× |
+
+Aggregate: wall 144s vs 397s (0.36×); processed 496,209 vs 2,799,702
+(0.18×); non-cache 44,285 vs 208,282 (0.21×). Quality identical (100%
+GT recall, tsc green; every Shrike arm one verified `clean --all
+--in-place`, 0 rejected batches, no preliminaries, no `--allow-dirty`
+retry post-fix). The skill alone now routes agents to the one-shot
+path at every size, and the every-size speed/token criterion holds
+under both the explicit one-shot prompt (final8) and skill-only
+routing (final9). Residual variance is agent compliance + machine
+load on wall seconds; the tool-side result is deterministic (three
+fresh one-shot runs: identical tree hash, 9–10s).
+
 ## Honest limitations
 
 - Agent wall times vary a lot run-to-run (medium Shrike 272s baseline vs
