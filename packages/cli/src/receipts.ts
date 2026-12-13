@@ -112,7 +112,11 @@ export async function bisectBatch(
   checks: ShrikeConfig["checks"],
   baseline: Baseline,
   checksEnabled: boolean,
+  timeoutMs?: number,
 ): Promise<{ status: string; rejected: string[]; compared: ComparedCheck[]; reason: string }> {
+  const bisectChecks = timeoutMs === undefined
+    ? checks
+    : checks.map((check) => ({ ...check, timeoutMs: Math.min(check.timeoutMs ?? 600_000, timeoutMs) }));
   const units: BisectUnit[] = batch.symbols
     .map((symbol) => ({ id: symbol, files: [snapshot.symbols.find((candidate) => candidate.key === symbol)?.file ?? ""] }))
     .filter((unit) => unit.files[0] !== "");
@@ -123,7 +127,7 @@ export async function bisectBatch(
     try {
       const lines = await applySymbols(workingRoot, snapshot, subset.map((unit) => unit.id));
       if (lines === 0 || !checksEnabled) return true;
-      const after = await runChecks(checks, { cwd: workingRoot });
+      const after = await runChecks(bisectChecks, { cwd: workingRoot });
       lastCompared = compareChecks(after, baseline);
       const blocking = blockingChecks(lastCompared);
       if (blocking.length > 0) lastReason = blocking.map((check) => check.name).join(", ");

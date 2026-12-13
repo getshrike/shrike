@@ -27,6 +27,12 @@ export interface PlannedSpan {
   partialEnd?: boolean;
 }
 
+export interface OutOfScopeDetail {
+  file: string;
+  line: number;
+  text: string;
+}
+
 export interface DeletionCoverage {
   plannedLines: number;
   removedLines: number;
@@ -34,6 +40,8 @@ export interface DeletionCoverage {
   addedLines: number;
   outOfScopeLines: number;
   verdict: DeletionVerdict;
+  /** The offending removed lines when the verdict is out-of-scope (capped). */
+  outOfScopeDetails?: OutOfScopeDetail[];
 }
 
 const GUARD_PATTERN = /(?:^|\s)(?:if\s*\(|try\s*\{|catch\s*\(|\?\?|\|\||fallback|deprecated)/;
@@ -105,6 +113,7 @@ export function measureDeletion(
   let addedLines = 0;
   let outOfScopeLines = 0;
   let guarded = false;
+  const outOfScopeDetails: OutOfScopeDetail[] = [];
 
   const inPlannedSpan = (line: number): boolean =>
     (spans.get(file) ?? []).some((span) => line >= span.startLine && line <= span.endLine);
@@ -121,8 +130,56 @@ export function measureDeletion(
       (span) => line === span.startLine - 1 || line === span.endLine + 1,
     );
 
+  // A deletion batch also rewrites the import/re-export lines that named the
+  // removed symbols in the same hunk. Those rewrites are collateral of the
+  // planned removal, not scope creep — but only inside a hunk that actually
+  // removes a planned line; the same edit alone stays out of scope.
+  const IMPORT_LINE = /^\s*(?:import\b|export\s*(?:\{[^}]*\}|\*)\s*from\b)/;
+  let hunk: Array<{ raw: string; line: number }> = [];
+  const recordOutOfScope = (line: number, text: string): void => {
+    outOfScopeLines += 1;
+    if (outOfScopeDetails.length < 10) {
+      outOfScopeDetails.push({ file, line, text: text.trim().slice(0, 120) });
+    }
+  };
+  const flushHunk = (): void => {
+    if (hunk.length === 0) return;
+    const hasPlannedRemoval = fileScope === undefined
+      && hunk.some((entry) => entry.raw.startsWith("-") && inPlannedSpan(entry.line));
+    for (const { raw, line } of hunk) {
+      if (raw.startsWith("-")) {
+        const text = raw.slice(1);
+        // Whole-file actions have no planned spans: a removed line is in scope
+        // only when it belongs to a file the action named. Scope is an explicit
+        // input, never inferred from the patch itself.
+        if (fileScope !== undefined) {
+          if (fileScope.has(file)) {
+            removedLines += 1;
+            requiredRemovedLines += 1;
+          } else {
+            recordOutOfScope(line, text);
+          }
+        } else if (inPlannedSpan(line)) {
+          removedLines += 1;
+          if (inRequiredSpan(line)) requiredRemovedLines += 1;
+        } else if (text.trim() === "" && (blankAdjacentToPlan(line) || hasPlannedRemoval)) {
+          removedLines += 1;
+        } else if (hasPlannedRemoval && IMPORT_LINE.test(text)) {
+          removedLines += 1;
+        } else {
+          recordOutOfScope(line, text);
+        }
+      } else if (raw.startsWith("+")) {
+        addedLines += 1;
+        if (GUARD_PATTERN.test(raw.slice(1))) guarded = true;
+      }
+    }
+    hunk = [];
+  };
+
   for (const raw of patch.split("\n")) {
     if (raw.startsWith("diff --git ")) {
+      flushHunk();
       // Equivalent to the old greedy `/^diff --git a\/(.+) b\/(.+)$/`, but
       // scanned linearly: the last ` b/` separates the new path from the old
       // one. A greedy `(.+) b/` backtracks quadratically on repeated ` b/`.
@@ -139,39 +196,18 @@ export function measureDeletion(
     }
     if (raw.startsWith("+++ ") || raw.startsWith("--- ")) continue;
     if (raw.startsWith("@@")) {
+      flushHunk();
       const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
       if (match) oldLine = Number.parseInt(match[1] ?? "0", 10);
       continue;
     }
     if (raw.startsWith("\\ No newline")) continue;
-    if (raw.startsWith("-")) {
-      // Whole-file actions have no planned spans: a removed line is in scope
-      // only when it belongs to a file the action named. Scope is an explicit
-      // input, never inferred from the patch itself.
-      if (fileScope !== undefined) {
-        if (fileScope.has(file)) {
-          removedLines += 1;
-          requiredRemovedLines += 1;
-        } else {
-          outOfScopeLines += 1;
-        }
-      } else if (inPlannedSpan(oldLine)) {
-        removedLines += 1;
-        if (inRequiredSpan(oldLine)) requiredRemovedLines += 1;
-      } else if (raw.slice(1).trim() === "" && blankAdjacentToPlan(oldLine)) removedLines += 1;
-      else outOfScopeLines += 1;
-      oldLine += 1;
-      continue;
-    }
-    if (raw.startsWith("+")) {
-      addedLines += 1;
-      if (GUARD_PATTERN.test(raw.slice(1))) guarded = true;
-      continue;
-    }
-    if (raw.startsWith(" ")) {
-      oldLine += 1;
+    if (raw.startsWith("-") || raw.startsWith("+") || raw.startsWith(" ")) {
+      hunk.push({ raw, line: oldLine });
+      if (!raw.startsWith("+")) oldLine += 1;
     }
   }
+  flushHunk();
 
   if (fileScope !== undefined) {
     // Every in-scope removed line is both planned and required by definition,
@@ -195,5 +231,6 @@ export function measureDeletion(
     addedLines,
     outOfScopeLines,
     verdict,
+    ...(outOfScopeDetails.length > 0 ? { outOfScopeDetails } : {}),
   };
 }

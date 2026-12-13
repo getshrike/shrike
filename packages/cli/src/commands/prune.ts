@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { booleanFlag, rejectUnknownFlags, stringFlag, type ParsedArgs } from "../args.ts";
@@ -49,6 +49,20 @@ export interface CleanupOptions {
     config: ShrikeConfig;
     tier: VerificationTier;
   }): Promise<CleanupPreparation>;
+}
+
+/** True when `root` looks like the Shrike monorepo itself. */
+export function isOwnRepoRoot(root: string): boolean {
+  try {
+    const manifest: unknown = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    const name = typeof manifest === "object" && manifest !== null && "name" in manifest
+      ? manifest.name
+      : undefined;
+    return (name === "getshrike" || name === "shrike-monorepo")
+      && existsSync(join(root, "packages", "cli", "package.json"));
+  } catch {
+    return false;
+  }
 }
 
 export async function pruneCommand(root: string, args: ParsedArgs): Promise<number> {
@@ -128,7 +142,7 @@ export async function runCleanup(
   rejectUnknownFlags(args, [
     "json", "base", "help", "allow-dirty", "pr", "in-place", "verify", "receipt",
     "dry-run", "no-checks", "build", "require-build-evidence", "run-build",
-    "build-command", "no-client-boundary-leaks", "tier", "session", "routes",
+    "build-command", "no-client-boundary-leaks", "tier", "timeout", "allow-root", "session", "routes",
     "accept-baseline-failures",
     ...(options.extraFlags ?? []),
   ]);
@@ -140,12 +154,23 @@ export async function runCleanup(
   if (booleanFlag(args, "no-checks")) {
     throw new UsageError("--no-checks is not supported: a verified deletion requires at least one project check");
   }
+  // A wrong-root invocation once ran this tool's own check suite against the
+  // Shrike repository and rewrote its node_modules links. Refuse that root
+  // shape explicitly; --allow-root is the deliberate override.
+  if (!booleanFlag(args, "allow-root") && isOwnRepoRoot(root)) {
+    throw new UsageError(`refusing to run ${options.command} in the Shrike repository itself (resolved root ${root}); cd to the target project or pass --allow-root`);
+  }
   const config = await loadConfig(root);
   const allowDirty = booleanFlag(args, "allow-dirty") || config.verification.allowDirty;
   if (isDirty(root) && !allowDirty) {
     throw new UsageError(`${options.command} requires a clean working tree (commit or stash your changes first, including a new shrike.config.ts, or pass --allow-dirty)`);
   }
   const tier = parseTier(stringFlag(args, "tier"), config.verification.tier);
+  const timeoutFlag = stringFlag(args, "timeout");
+  const batchTimeoutMs = timeoutFlag === undefined ? undefined : Number.parseInt(timeoutFlag, 10);
+  if (timeoutFlag !== undefined && (!Number.isFinite(batchTimeoutMs) || (batchTimeoutMs ?? 0) <= 0)) {
+    throw new UsageError("--timeout expects a positive millisecond value");
+  }
   const prepared = await options.prepare({ root, args, config, tier });
   const { pair, plan, snapshot } = prepared;
   const wholeFiles = prepared.wholeFiles ?? new Set<string>();
@@ -247,6 +272,12 @@ export async function runCleanup(
       compareChecks(await runChecks(checks, { cwd: workingRoot }), baseline);
     const measurePatch = (patchPath: string, planned: PlannedSpan[]) =>
       measureDeletion(readFileSync(join(root, patchPath), "utf8"), planned);
+    const quarantineHint = (symbols: string[]): string => {
+      const shown = symbols.slice(0, 5).join(", ");
+      const more = symbols.length > 5 ? `, +${symbols.length - 5} more` : "";
+      const first = symbols[0] ?? "";
+      return `  Quarantined: ${shown}${more}. Inspect with \`shrike explain ${first}\`; suppress with // shrike-ignore-next-line unused-export -- <reason> above the declaration.`;
+    };
     const restore = (): void => {
       try {
         restoreAll(workingRoot);
@@ -531,14 +562,22 @@ export async function runCleanup(
 
         // The batch regressed. Bisect by independent units before giving up.
         const bisectSnapshot = await restoreAndAnalyze();
-        const bisection = await bisectBatch(workingRoot, bisectSnapshot, batch, checks, baseline, checksEnabled);
+        const bisection = await bisectBatch(workingRoot, bisectSnapshot, batch, checks, baseline, checksEnabled, batchTimeoutMs);
         if (bisection.status === "inconclusive") {
+          // One unbisectable batch must not abandon the run: quarantine it
+          // with an error receipt and continue with the remaining batches.
+          // The final exit code still reports the failure (hadRejection).
+          restore();
           const receipt = make({ ...batch, lines: applied.lines }, bisection.compared.length > 0 ? bisection.compared : applied.compared, "error", activePatch, rejectionsFor(batch.symbols, batch.files, applied.blocking, bisection.reason));
           receipts.push(writeReceipt(root, receipt));
+          hadRejection = true;
+          rejectedBatches += 1;
           outcome = "error";
-          if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory, verifiedSymbols, rejectedBatches, checks: checks.map((check) => check.name) });
-          else writeHuman(`Shrike: batch ${batch.id} could not be bisected (${bisection.reason}); changes reverted.`);
-          return ExitCode.COULD_NOT_RUN;
+          if (!booleanFlag(args, "json")) {
+            writeHuman(`Shrike: batch ${batch.id} could not be bisected (${bisection.reason}); skipped, continuing with remaining batches.`);
+            writeHuman(quarantineHint(batch.symbols));
+          }
+          continue;
         }
         if (bisection.status === "pass") {
           // The full batch passed on a rerun: the original failure was flaky.
@@ -585,7 +624,10 @@ export async function runCleanup(
           hadRejection = true;
           rejectedBatches += 1;
           outcome = bisection.status === "interaction-failure" ? "interaction-failure" : "rejected";
-          if (!booleanFlag(args, "json")) writeHuman(`Shrike: batch ${batch.id} rejected (${bisection.reason}); changes reverted.`);
+          if (!booleanFlag(args, "json")) {
+            writeHuman(`Shrike: batch ${batch.id} rejected (${bisection.reason}); changes reverted.`);
+            writeHuman(quarantineHint(batch.symbols));
+          }
           continue;
         }
 
@@ -602,7 +644,10 @@ export async function runCleanup(
         hadRejection = true;
         rejectedBatches += 1;
         outcome = "rejected";
-        if (!booleanFlag(args, "json")) writeHuman(`Shrike: rejected ${formatCount(culprit.length, "symbol")} from ${batch.id} (${culpritRun.blocking.map((check) => check.name).join(", ")}).`);
+        if (!booleanFlag(args, "json")) {
+          writeHuman(`Shrike: rejected ${formatCount(culprit.length, "symbol")} from ${batch.id} (${culpritRun.blocking.map((check) => check.name).join(", ")}).`);
+          writeHuman(quarantineHint(culprit));
+        }
 
         const remainder = batch.symbols.filter((symbol) => !culprit.includes(symbol));
         if (remainder.length === 0) continue;
