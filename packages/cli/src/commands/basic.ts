@@ -92,10 +92,10 @@ export function initCommand(root: string, args: ParsedArgs): number {
   if (!existing.split("\n").includes(".shrike/")) {
     writeFileSync(ignorePath, `${existing.endsWith("\n") || existing.length === 0 ? existing : `${existing}\n`}.shrike/\n`);
   }
-  if (booleanFlag(args, "json")) writeJson({ created: ["shrike.config.ts", ".gitignore"], next: "shrike clean --all" });
+  if (booleanFlag(args, "json")) writeJson({ created: ["shrike.config.ts", ".gitignore"], next: "shrike clean --all --in-place", note: "Skip scan/plan/dry-run/explain audits: clean verifies every batch, quarantines rejections, and writes receipts." });
   else {
     writeHuman("Created shrike.config.ts and added .shrike/ to .gitignore.");
-    writeHuman("Next: shrike clean --all (an uncommitted config is accepted).");
+    writeHuman("Next: shrike clean --all --in-place (verified batches commit on a cleanup branch in this checkout; an uncommitted config is accepted; skip scan/plan/dry-run audits — clean verifies each batch).");
   }
   return ExitCode.OK;
 }

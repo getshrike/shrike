@@ -57,7 +57,7 @@ package `shrike`. Use `npx getshrike` or `npx --no-install shrike`.
 | What did this branch orphan? | `report --base <ref>` or `delta --base <ref>` | `plan --base <ref>` |
 | Show the cleanup plan | `plan --base <ref>` | `clean --base <ref> --dry-run` |
 | Clean this branch | read-only commands above | `clean --base <ref>` then `receipt` |
-| Clean the whole tree | `scan` | `clean --all --dry-run`, then `clean --all` |
+| Clean the whole tree | — (one-shot when deletion is explicit; see below) | `clean --all --in-place` (scratch/eval) or `clean --all` |
 | Why is this unused? | `why <path#Name>` or `proof <path#Name>` | report the reason; do not delete |
 | Is this dependency unused? | `deps` | report; do not edit manifests |
 | Prove or re-check a cleanup | `receipt [id]` | `verify --plan <id>` or `verify <receipt-id>` |
@@ -123,21 +123,35 @@ to clean the whole tree rather than this branch's orphan delta. Before a real
 request to remove "all dead code" does not by itself choose between the branch
 delta and the whole tree.
 
+When the task *does* explicitly ask to delete the dead code in this tree —
+most sharply a scratch or evaluation tree where the deletions must be present
+in the final checkout — take the one-shot path. Do not spend turns on
+preliminary `scan`/`plan`/`explain`/dry-run audits first: `clean --all` is
+itself verified (baseline compared, rejected batches quarantined, receipts
+written), auto-scaffolds a missing config, and accepts an uncommitted
+config-only change. One-shot first (scratch/eval trees); otherwise the
+default worktree flow, whose deletions land on the printed cleanup branch:
+
 ```bash
-npx getshrike clean --all --dry-run
+npx getshrike clean --all --in-place
 npx getshrike clean --all
 ```
+
+`--in-place` commits verified batches on a cleanup branch checked out in this
+tree, so there is no branch-switch integration step. Reserve `scan`,
+`explain`, and re-scans for quarantined batches or when the user asked what
+is dead rather than asking for deletion. The final typecheck the task asks
+for is the same check `clean` already ran.
 
 `clean --all` rejects `--base`. Never combine them, and never substitute
 `clean --all` for branch cleanup.
 
 Agent notes: a rejected batch is quarantined with the culprit symbols and a
 suppression hint, and later batches still run — read the receipt/`Next:` lines
-instead of re-running `clean` unchanged. For a one-shot cleanup in a scratch
-or evaluation tree, `--in-place` avoids the cleanup-branch integration step;
-check `git status` before switching branches, since switching discards
-uncommitted manual deletions. Pass `--timeout <ms>` when bisection checks are
-slow so a single batch cannot eat the whole budget.
+instead of re-running `clean` unchanged. Check `git status` before switching
+branches, since switching discards uncommitted manual deletions. Pass
+`--timeout <ms>` when bisection checks are slow so a single batch cannot eat
+the whole budget.
 
 ## Explain, prove, and verify
 
