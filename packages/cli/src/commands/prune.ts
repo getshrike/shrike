@@ -264,6 +264,7 @@ export async function runCleanup(
             };
         if (options.scope === "current" && out.plan.batches.length > 0) output.scope = "current";
         else if (options.scope === "current") output.scope = "current";
+        if (out.worktree && out.branch) output.next = [`git switch ${out.branch}`];
         if (out.error) output.error = out.error;
         if (out.recovery) output.recovery = out.recovery;
         writeJson(output);
@@ -324,6 +325,7 @@ export async function runCleanup(
     }
     if (typeof value.worktree === "string") {
       output.worktree = relative(root, value.worktree);
+      if (typeof value.branch === "string") output.next = [`git switch ${value.branch}`];
     }
     writeJson(output);
   };
