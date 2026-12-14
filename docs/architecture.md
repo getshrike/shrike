@@ -57,7 +57,7 @@ data model, and a worked example are in [how-it-works.md](how-it-works.md).
 | `shrike-css` | CSS/styling reference search and unused-class evidence |
 | `shrike-flags` | Feature-flag reads, providers, and retirement reasons |
 | `shrike-security` | Source-to-sink patterns and blind spots |
-| `shrike-engine` | Binary: dispatch, snapshot and per-file summary caches, stdout JSON |
+| `shrike-engine` | Binary: dispatch, snapshot and per-file summary caches, stdout JSON, and the clean-loop ops (`edits`, `apply`, `measureDeletion`, `verifyBatch`, `cleanLoop`) |
 
 Actual crate dependencies: `protocol → core`, `syntax → core`, `resolve → core`,
 `graph → {core, syntax, resolve}`, `delta → {core, graph}`, `plan → {core, graph,
@@ -74,7 +74,7 @@ or opens sockets.
 | Package | Responsibility |
 | --- | --- |
 | `cli` | Public command surface, config loading, engine spawn, output, exit codes |
-| `verifier` | Baselines, worktrees, apply, check execution, compare, bisect, revert |
+| `verifier` | Fallback-loop support: baselines, worktrees, check execution, compare, bisect, revert (the plain worktree clean loop runs in the engine) |
 | `receipts` | Write, validate, hash, and render receipts; does not run checks |
 | `agent` | Hooks, MCP server, agent brief; calls the CLI, never analyzes |
 | `action` | Thin GitHub Action wrapper; no business logic |
@@ -113,6 +113,7 @@ after changes.
 | Coverage, type-aware, similar, or mutation behavior | matching `packages/*` package and `packages/cli/src/commands/` |
 | New CLI command or flag | `packages/cli/src/commands/spec.ts` (name, help, arity, engine mapping, lazy handler) → `args.ts` / `render.ts` / `main.ts` (+ schema if JSON shape changes) |
 | Verifier check/baseline behavior | `packages/verifier/src/` |
+| Clean-loop orchestration (engine) | `crates/shrike-engine/src/cleanloop.rs` (+ `verify.rs`, `edits.rs`, `coverage.rs`); TS fallback in `packages/cli/src/commands/prune.ts` |
 | Receipt field | `schemas/receipt.schema.json`, `packages/receipts` |
 | New fixture or gate | [testing.md](testing.md) |
 
@@ -126,7 +127,10 @@ The verifier stores baseline → apply → check → compare → revert-or-keep 
 receipt. Worktree mode is the default; `--in-place` is explicit. Checks are
 typecheck/lint/test/build tiers read from project scripts or `shrike.config.ts`.
 Comparison is against the baseline: known failures do not block, new failures,
-timeouts, and regressions do. A failed batch is bisected and reverted; a failed
+timeouts, and regressions do. For the plain worktree flow the engine executes
+this loop (`cleanLoop` op); richer flows use the host loop over the same
+engine ops. A failed batch is bisected and reverted; a batch that cannot be
+bisected to a culprit is quarantined and later batches still run. A failed
 revert exits 5 with a recovery snapshot.
 
 Never weaken this contract to make a deletion pass. Build evidence can add

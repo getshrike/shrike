@@ -21,8 +21,12 @@ Use `npx getshrike <command>` for a zero-install run, or install the CLI with
 npx getshrike init
 ```
 
-This writes `shrike.config.ts` and adds `.shrike/` to `.gitignore`. An existing
-config is not replaced without `--force`.
+This writes `shrike.config.ts` (with discovered checks filled in) and adds
+`.shrike/` to `.gitignore`. An existing config is not replaced without
+`--force`. You usually do not need `init` before a cleanup: a mutating
+`clean` auto-scaffolds a missing config when checks are discoverable and
+accepts an uncommitted config-only change (installed skill files under
+`.agents/skills/shrike/` count the same way).
 
 The template is:
 
@@ -33,8 +37,8 @@ const config: Partial<ShrikeConfig> = {
   entryPolicy: "local",
   testEntries: true,
   includeGenerated: false,
-  batchPolicy: { maxSymbols: 50, maxFiles: 10, maxLiveGraphPercent: 5, allowOversized: false },
-  checks: [],
+  batchPolicy: { maxSymbols: 250, maxFiles: 100, maxLiveGraphPercent: 5, allowOversized: false },
+  checks: [/* discovered from package.json scripts by init */],
 };
 
 export default config;
@@ -57,7 +61,7 @@ An empty object is valid. Defaults are applied by both the host and the engine.
 | `verification.tier` | `"standard"` | Select the default check set. |
 | `verification.mode` | `"worktree"` | Use `"in-place"` only when worktrees cannot run the checks. |
 
-Default batch policy: `maxSymbols: 50`, `maxFiles: 10`,
+Default batch policy: `maxSymbols: 250`, `maxFiles: 100`,
 `maxLiveGraphPercent: 5`, `allowOversized: false`.
 
 Config files are resolved in this order: `shrike.config.ts`,
@@ -177,7 +181,7 @@ checks; `shrike_plan` writes plan artifacts under `.shrike/`.
 | --- | --- |
 | `shrike-engine was not found` (exit `4`) | Build the native engine, install the platform package, or set `SHRIKE_ENGINE`. |
 | Base ref cannot be resolved (exit `4`) | Fetch the base or pass an existing `--base <ref>`. |
-| Dirty tree (exit `2`) | Commit or stash, or pass `--allow-dirty` where the command accepts it. Worktree verification still needs a clean tree. |
+| Dirty tree (exit `2`) | Commit or stash, or pass `--allow-dirty` where the command accepts it. Config-only and installed-skill dirtiness are accepted for clean/plan. Worktree verification still needs a clean tree. |
 | No verification checks (exit `4`) | Add project scripts or an explicit `checks` list. Do not skip verification. |
 | Stale plan (exit `4`) | HEAD, the merge base, or the tree changed. Re-plan before verifying. |
 | Revert failed (exit `5`) | Stop. Run the printed `recover <snapshot>` command, confirm `git status`, then re-plan. |

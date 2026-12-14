@@ -26,7 +26,7 @@ peer, optional, bundled, workspace, and ambiguous declarations never move.
 | Pillar | What you get | Where it lives |
 | --- | --- | --- |
 | **Whole-graph PR orphan delta** | Code that became dead anywhere in the repo because of a change — including files the PR never touched | `shrike-delta`, `shrike-graph` |
-| **Verified deletion batches** | Independent batches applied in a worktree, checked against a baseline, bisected and reverted on failure | `packages/verifier`, `packages/cli` |
+| **Verified deletion batches** | Independent batches applied in a worktree, checked against a baseline, bisected and reverted on failure | `shrike-engine` (`cleanLoop`/`verifyBatch`), `packages/cli` fallback |
 | **Portable receipt** | Content-addressed JSON proof: graph hashes, witnesses, patches, checks, outcome | `schemas/receipt.schema.json`, `packages/receipts` |
 | **Build-graph evidence** | Optional Next.js build evidence that suppresses false positives and reports route/byte impact | `shrike-evidence`, `packages/cli` |
 | **Rust speed and determinism** | 10,000-file graphs in seconds; identical input produces byte-identical JSON | `crates/`, deterministic snapshots |
@@ -46,6 +46,9 @@ the app still builds.*
   `export { live, dead }` survive.
 - Whole unused files: a parsed, non-public, non-generated file with no entry, no
   incoming edge to any symbol, and a dead module symbol.
+- Pure module-level locals whose initializer is pure and whose only
+  references are trivial top-level reads (for example a `void` mention);
+  side-effectful or callback-captured bindings stay live.
 - Cascaded closures: a component and its exclusive helper are removed together,
   not left as dangling imports.
 
@@ -91,9 +94,10 @@ The tool reports a fact about the graph, not a guess about intent.
 ## Command surface
 
 All read-only commands support `--json`. Exit codes: `0` clean, `1` findings,
-`2` usage/config, `3` verification failed (changes reverted), `4` could not run
-(fail closed), `5` revert failed (manual recovery required). `delta --fail-on
-never` exits `0` even when it reports findings.
+`2` usage/config, `3` verification failed for at least one batch (rejected
+batches reverted/quarantined; a partially verified run still exits `3`),
+`4` could not run (fail closed), `5` revert failed (manual recovery
+required). `delta --fail-on never` exits `0` even when it reports findings.
 
 `scan --json` emits the lean report projection by default: candidate symbols
 and their files, unused files, internal-only exports, diagnostics, hashes, the
@@ -101,7 +105,10 @@ file count, and the dependency report. Edges, witnesses, proofs, SCCs, the live
 set, and non-candidate symbols are opt-in with `--with-graph`; `--cleanup`
 implies the full graph because cleanup planning walks it. The engine→host
 `dependencyInput` projection is internal plumbing and is never emitted in CLI
-JSON, so agent pipelines ingest the candidate list once. When candidates
+JSON, so agent pipelines ingest the candidate list once. The lean CLI
+payload also empties the duplicated snapshot graph arrays (symbols, files,
+edges, witnesses, proofs, and the snapshot candidate list); the top-level
+candidate list carries the same symbols once. When candidates
 exist, scan JSON (and the human report's `Next:` line) names the verified
 deletion step, `shrike clean --all`, so agents can go straight to the
 verified path instead of re-auditing.
@@ -131,7 +138,7 @@ pattern that matches no package is a usage error.
 | `shrike deps` | Unused / unlisted dependency evidence | no |
 | `shrike why <path#Name>` | Human proof for one symbol | no |
 | `shrike proof <path#Name>` | Witness path or proof trace for a symbol | no |
-| `shrike explain <id|subject>` | Evidence, gaps, and verification plan for one cleanup candidate; `--all` lists candidates | no |
+| `shrike explain <id|subject>` | Evidence, gaps, and verification plan for one cleanup candidate; live or internal-only subjects answer with status and witness (exit 0); `--all` lists candidates | no |
 | `shrike delta --base <ref>` | Whole-graph PR orphan delta; `--fail-on never` exits `0` | no |
 | `shrike plan --base <ref>` | Batches, impact, blast radius | no |
 | `shrike plan --cleanup [--with coverage|runtime|type-aware|dupes|dead-tests|routes|surface|env|i18n|config-keys|assets] [--build <path>]` | Conflict-aware cleanup batches: one verified transform per batch, shared-file conflicts listed separately | no |
@@ -147,8 +154,8 @@ pattern that matches no package is a usage error.
 | `shrike type-aware` | Confirm candidates with the TypeScript checker (optional) | no |
 | `shrike similar [--model <id>]` | Semantic similarity candidates from AST-normalized shingles with MinHash/LSH proposal (optional) | no |
 | `shrike mutation [--changed|--all]` | AST-span mutation testing with a baseline and timeout (opt-in) | cache |
-| `shrike clean [--base <ref>] [--with coverage|runtime|type-aware]` | Alias of `prune`; verified branch cleanup; optional analyses can block a candidate | yes (worktree) |
-| `shrike clean --all [--timeout <ms>] [--with coverage|runtime|type-aware] [--tests]` | Explicit current-state cleanup with optional evidence gating; a rejected batch is quarantined and later batches still run | yes (worktree) |
+| `shrike clean [--base <ref>] [--dry-run] [--in-place] [--with coverage|runtime|type-aware]` | Alias of `prune`; verified branch cleanup; optional analyses can block a candidate; a missing config is auto-scaffolded when checks are discoverable | yes (worktree; in place with `--in-place`) |
+| `shrike clean --all [--dry-run] [--in-place] [--allow-dirty] [--timeout <ms>] [--with coverage|runtime|type-aware] [--tests]` | Explicit current-state cleanup with optional evidence gating; a rejected batch is quarantined and later batches still run | yes (worktree; in place with `--in-place`) |
 | `shrike clean --session [--tests]` | Verified cleanup of files changed since the session base; `--tests` also removes test-only files | yes (worktree) |
 | `shrike clean --deps` | Remove unused prod/dev dependencies, regenerate the lockfile, verify | yes (worktree) |
 | `shrike clean --move-deps` | Move one-sided dependencies between `dependencies` and `devDependencies`, regenerate the lockfile, verify | yes (worktree) |
@@ -183,8 +190,11 @@ pattern that matches no package is a usage error.
 `init` scaffolds discovered checks; a plain `tsc --noEmit` typecheck script
 with a local TypeScript install scaffolds as the direct
 `node node_modules/typescript/bin/tsc --noEmit` command. A mutating `clean`
-auto-scaffolds a missing config and accepts an uncommitted (config-only)
-change, so no init → edit → commit detour is needed before the first clean.
+auto-scaffolds a missing config and accepts an uncommitted config-only
+change (installed skill files under `.agents/skills/shrike/` count the same
+way), so no init → edit → commit detour is needed before the first clean.
+`clean`/`prune` refuse to run in the Shrike repository itself unless
+`--allow-root` is passed.
 `init` prints the one-shot next step (`shrike clean --all --in-place`:
 verified batches commit on a cleanup branch in this checkout), and `clean`
 JSON names the `git switch <branch>` step when a worktree was used.
