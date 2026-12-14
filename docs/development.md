@@ -73,10 +73,12 @@ node packages/cli/src/main.ts ci install
 receipts under `.shrike/receipts/`, and never commit to `main`. `--in-place` is
 explicit opt-in. Any command that compares a base to head refuses a dirty
 working tree unless `--allow-dirty` is set (the post-agent hook sets it
-automatically).
+automatically); config-only and installed-skill dirtiness are accepted for
+clean/plan. The plain worktree clean loop runs in the Rust engine
+(`cleanLoop` op); richer flows use the host fallback over the same ops.
 Exit codes: `0`
-clean, `1` findings, `2` usage/config, `3` verification failed, `4` could not
-run, `5` revert failed.
+clean, `1` findings, `2` usage/config, `3` verification failed (at least one
+batch; partial success still exits `3`), `4` could not run, `5` revert failed.
 
 The engine speaks newline-delimited JSON on stdin/stdout:
 
