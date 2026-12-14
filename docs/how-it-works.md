@@ -209,7 +209,14 @@ adds a compact `dependencyInput` projection with a declared
 `dependencyInputBytes` field (a fixed-width hex byte length). The host reads
 that field from a bounded response suffix and splices the snapshot without
 decoding or re-encoding it; a response without the field falls back to a full
-decode. Both shapes are declared in `schemas/protocol.schema.json`.
+decode. Both shapes are declared in `schemas/protocol.schema.json`. That
+projection is engine→host plumbing: CLI JSON never emits it (or its
+byte-length field), and the lean CLI payload empties the duplicated snapshot
+arrays (files, symbols, modules, entries, edges, SCCs, live set, witnesses,
+proofs, and snapshot candidates), leaving hashes, diagnostics, unused
+files, and internal-only exports beside the top-level candidate list.
+`--with-graph` CLI output keeps the full snapshot, still without the
+internal projection.
 
 `delta` sends `includeGraph: false` to `analyze` on both sides. It only needs
 candidate symbols and their files to scope added-suppression warnings, so the
@@ -300,6 +307,9 @@ are sorted and packed into batches under `maxSymbols` (default 250) and
 `maxFiles` (default 100); adding the next unit would exceed either cap flushes
 the current batch and starts a new one. A declaration file is never split
 across batches; a barrel file can contribute specifiers to several batches.
+Before packing, units joined by an edge whose endpoints are both selected
+(a dead importer and its dead importee) are linked into one deletion-closure
+group, so intermediate checks do not fail on cross-batch dead→dead imports.
 Batch order is deterministic, and the delta summary uses the same unit packing.
 
 `shrike.config.ts` also exposes `batchPolicy.maxLiveGraphPercent` (default 5)
@@ -309,7 +319,12 @@ policy. The enforced caps today are the symbol and file limits. Blocked symbols
 
 ## 8. Verified deletion
 
-The host owns the part the analyzer cannot prove:
+For the plain worktree flow the engine owns this loop (`cleanLoop` op:
+prepare, worktree, baseline, batches, bisect, commits, receipts); the
+host's TypeScript loop is the fallback for richer flows (build evidence,
+`--with` analyses, session, in-place, and PR flows), and both paths share
+the engine's `apply`/`measureDeletion`/`verifyBatch` ops. The part no
+analyzer can prove is still:
 
 ```text
 baseline → apply → check → compare → revert-or-keep
@@ -325,8 +340,9 @@ baseline → apply → check → compare → revert-or-keep
    `--allow-dirty`.
    Each batch restores the tree and re-analyzes it before editing, so a file
    that contributes symbols to more than one batch is patched with current
-   byte offsets rather than the plan-time spans. The host then asks the engine
-   for byte-exact edits (`edits` command) for that batch: the engine reparses
+   byte offsets rather than the plan-time spans. The loop then applies the
+   engine's byte-exact edits (`apply` op; the fallback path uses `edits`
+   ranges) for that batch: the engine reparses
    each affected file and returns non-overlapping UTF-8 ranges for whole
    statements, individual declarators and their separating commas, named
    import and re-export specifiers, and local export clauses. The engine
@@ -353,7 +369,10 @@ baseline → apply → check → compare → revert-or-keep
 5. **Revert or keep** — required regressions revert the batch; a batch with
    more than one unit is bisected by half, the culprit isolated, and the
    remainder retried. If both halves pass but the full batch fails, it is an
-   `interaction-failure` and the whole batch is reverted. A failed revert exits
+   `interaction-failure` and the whole batch is reverted. A bisection that
+   cannot isolate a culprit quarantines that batch (culprit symbols named)
+   and later batches still run; the run exits `3` when any batch was
+   rejected or quarantined, even if others verified. A failed revert exits
    `5` and prints the exact recovery command; the tree is never left
    half-applied.
 
@@ -362,7 +381,8 @@ paths while keeping error type, message, file, line, and test name, then hashing
 with SHA-256 (`sha256:`). A flaky check does not block but is recorded.
 
 Exit codes: `0` clean, `1` findings, `2` usage/config, `3` verification failed
-and reverted, `4` could not run, `5` revert failed.
+for at least one batch (rejected batches reverted/quarantined; partial
+success still exits `3`), `4` could not run, `5` revert failed.
 
 ## 9. Receipts
 
@@ -406,6 +426,9 @@ After each batch, the verifier compares the patch with the planned spans:
 - `incomplete-deletion` when fewer than 95% of planned lines were removed.
 - `guard-and-go` when planned lines survive behind a new guard or fallback.
 - `out-of-scope-deletion` when the patch removes lines outside the plan.
+  Import rewrites and blank lines inside a hunk that removes a planned line
+  are collateral, not out-of-scope; any remaining out-of-scope lines are
+  named individually instead of failing the whole verdict.
 
 The receipt records `plannedLines`, `removedLines`, `retainedLines`,
 `addedLines`, `outOfScopeLines`, and the verdict. `requireRemovalAssertion`
