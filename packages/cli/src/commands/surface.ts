@@ -82,8 +82,8 @@ export async function surfaceCleanup(
   }
 
   const config = await loadConfig(root);
-  if (isDirty(root) && !config.verification.allowDirty) {
-    throw new UsageError(`clean --with ${withValue} requires a clean working tree`);
+  if (isDirty(root) && !(booleanFlag(args, "allow-dirty") || config.verification.allowDirty)) {
+    throw new UsageError(`clean --with ${withValue} requires a clean working tree (or pass --allow-dirty)`);
   }
   const tier: VerificationTier = parseTier(stringFlag(args, "tier"), config.verification.tier);
   const snapshot = await analyze(root, config);
