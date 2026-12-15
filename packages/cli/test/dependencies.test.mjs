@@ -428,6 +428,103 @@ test("a nested package may import a dependency hoisted to its ancestor", (t) => 
   assert.deepEqual(unusedNames(report), []);
 });
 
+test("a runtime re-export from a live module is production evidence", (t) => {
+  const root = makeRepo(t);
+  manifest(root, { name: "fixture", dependencies: { cn: "^1.0.0" } });
+
+  const report = analyzeDependencies(root, {
+    files: [{ path: "src/lib/utils.ts" }],
+    modules: [
+      {
+        path: "src/lib/utils.ts",
+        specifiers: ["cn"],
+        external: ["cn"],
+      },
+    ],
+    symbols: [
+      { key: "src/lib/utils.ts#__module__", kind: "module", file: "src/lib/utils.ts" },
+    ],
+    live: ["src/lib/utils.ts#__module__"],
+  });
+
+  assert.deepEqual(unusedNames(report), []);
+  assert.deepEqual(misplacedNames(report), []);
+});
+
+test("a runtime re-export from a live module promotes a dev dependency", (t) => {
+  const root = makeRepo(t);
+  manifest(root, { name: "fixture", devDependencies: { cn: "^1.0.0" } });
+
+  const report = analyzeDependencies(root, {
+    files: [{ path: "src/lib/utils.ts" }],
+    modules: [
+      {
+        path: "src/lib/utils.ts",
+        specifiers: ["cn"],
+        external: ["cn"],
+      },
+    ],
+    symbols: [
+      { key: "src/lib/utils.ts#__module__", kind: "module", file: "src/lib/utils.ts" },
+    ],
+    live: ["src/lib/utils.ts#__module__"],
+  });
+
+  assert.deepEqual(misplacedNames(report), ["cn:devDependencies->dependencies"]);
+});
+
+test("a type-only re-export never becomes runtime production evidence", (t) => {
+  const root = makeRepo(t);
+  manifest(root, {
+    name: "fixture",
+    devDependencies: { "type-only-pkg": "^1.0.0" },
+  });
+
+  const report = analyzeDependencies(root, {
+    files: [{ path: "src/lib/types.ts" }],
+    modules: [
+      {
+        path: "src/lib/types.ts",
+        specifiers: [],
+        external: [],
+        typeRefs: ["type-only-pkg"],
+      },
+    ],
+    symbols: [
+      { key: "src/lib/types.ts#__module__", kind: "module", file: "src/lib/types.ts" },
+    ],
+    live: ["src/lib/types.ts#__module__"],
+  });
+
+  assert.deepEqual(unusedNames(report), []);
+  assert.deepEqual(misplacedNames(report), []);
+});
+
+test("a re-export from a dead module does not count as live evidence", (t) => {
+  const root = makeRepo(t);
+  manifest(root, { name: "fixture", dependencies: { cn: "^1.0.0" } });
+
+  const report = analyzeDependencies(root, {
+    files: [{ path: "src/lib/dead.ts" }],
+    modules: [
+      {
+        path: "src/lib/dead.ts",
+        specifiers: ["cn"],
+        external: ["cn"],
+      },
+    ],
+    symbols: [
+      { key: "src/lib/dead.ts#__module__", kind: "module", file: "src/lib/dead.ts" },
+    ],
+    live: [],
+  });
+
+  assert.deepEqual(unusedNames(report), ["cn"]);
+  assert.match(report.packages[0].unused[0].reason, /no live symbols/);
+  assert.match(report.packages[0].unused[0].reason, /src\/lib\/dead\.ts/);
+  assert.deepEqual(misplacedNames(report), []);
+});
+
 test("type-position imports are dependency evidence", (t) => {
   const root = makeRepo(t);
   manifest(root, {

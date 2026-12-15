@@ -591,7 +591,7 @@
         },
         "specifiers": {
           "type": "array",
-          "description": "String values.",
+          "description": "Module specifiers loaded at runtime: imports, dynamic imports, require calls, and runtime re-export or export-all sources.",
           "items": {
             "type": "string",
             "minLength": 1
@@ -599,7 +599,7 @@
         },
         "resolved": {
           "type": "array",
-          "description": "String values.",
+          "description": "Project-relative targets resolved from runtime imports and runtime re-export sources.",
           "items": {
             "type": "string",
             "minLength": 1
@@ -607,7 +607,7 @@
         },
         "unresolved": {
           "type": "array",
-          "description": "String values.",
+          "description": "Runtime specifiers that did not resolve to a project file or external package.",
           "items": {
             "type": "string",
             "minLength": 1
@@ -615,7 +615,7 @@
         },
         "external": {
           "type": "array",
-          "description": "Specifiers the resolver classified as external packages.",
+          "description": "Runtime specifiers the resolver classified as external packages, including runtime re-export and export-all sources.",
           "items": {
             "type": "string",
             "minLength": 1
@@ -623,7 +623,7 @@
         },
         "typeRefs": {
           "type": "array",
-          "description": "Module specifiers referenced from type positions. Dependency evidence, not runtime edges.",
+          "description": "Module specifiers referenced only from type positions, including type-only re-exports. Dependency evidence, not runtime edges.",
           "items": {
             "type": "string",
             "minLength": 1

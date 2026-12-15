@@ -13,6 +13,16 @@
       }
     },
     {
+      "id": "self-export",
+      "options": { "preset": null, "zones": [] },
+      "expect": {
+        "summary.cycles": 0,
+        "summary.violations": 0,
+        "cycles": [],
+        "diagnostics": []
+      }
+    },
+    {
       "id": "zones",
       "options": {
         "preset": null,

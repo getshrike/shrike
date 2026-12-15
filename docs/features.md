@@ -18,8 +18,12 @@ that manager; a repository with neither a lockfile nor a `packageManager` field
 is refused. `clean --move-deps` changes only the manifest section: a runtime
 dependency referenced only by tests, stories, fixtures, or tooling moves to
 `devDependencies`, and a dev dependency imported by production code moves to
-`dependencies`. The package stays installed, the lockfile is regenerated, and
-peer, optional, bundled, workspace, and ambiguous declarations never move.
+`dependencies`. Runtime imports and runtime re-exports (`export ... from` and
+`export * from`) in live modules count as production evidence; type-only
+re-exports never promote a package to production, and re-exports from dead
+modules do not keep a dependency alive. The package stays installed, the
+lockfile is regenerated, and peer, optional, bundled, workspace, and ambiguous
+declarations never move.
 
 ## The five pillars
 
