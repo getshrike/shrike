@@ -28,6 +28,15 @@
       }
     },
     {
+      "id": "self-export",
+      "expect": {
+        "summary.cycles": 0,
+        "summary.violations": 0,
+        "cycles": [],
+        "diagnostics": []
+      }
+    },
+    {
       "id": "zones",
       "expect": {
         "summary.cycles": 0,
