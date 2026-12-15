@@ -15,6 +15,7 @@ The docs are organized by the job you are doing, not by chronology:
 | checking which historical bug a test protects | [bug-regressions.md](bug-regressions.md) |
 | deciding where a change belongs | [architecture.md](architecture.md) |
 | writing code that matches the repo's conventions | [code-patterns.md](code-patterns.md) |
+| enabling opt-in advisory heuristics | [heuristics.md](heuristics.md) |
 | adding or running tests | [testing.md](testing.md) |
 | opening or reviewing a PR | [contributing.md](contributing.md) |
 | preparing a release | [release.md](release.md) |

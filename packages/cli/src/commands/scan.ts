@@ -10,8 +10,9 @@ import {
 import { logPhase, logTiming } from "../timing.ts";
 import {
   memberDiagnostics, parseErrorCount, summarizeDiagnostics,
-  type DiagnosticSummary, type MemberDiagnostic,
+  type DiagnosticLike, type DiagnosticSummary, type MemberDiagnostic,
 } from "../diagnostics.ts";
+import { advisoryAnalysisEnabled, collectAdvisories } from "../advisories.ts";
 import type { ScanResult } from "../cli-types.ts";
 import {
   describeWorkspaces, inWorkspace, requireWorkspaces, scopeDependencies, scopeSnapshot,
@@ -255,10 +256,11 @@ async function scanOnce(
   const engineStarted = performance.now();
   const cleanupRequested = booleanFlag(args, "cleanup");
   const workspacePatterns = stringFlags(args, "workspace");
+  const advisoriesEnabled = advisoryAnalysisEnabled(config);
   // Current-state reports only need the candidate projection. The full graph
   // (edges, witnesses, proofs, SCCs) is opt-in because it dominates response
   // bytes and serialization time on large repositories.
-  const includeGraph = booleanFlag(args, "with-graph") || cleanupRequested;
+  const includeGraph = booleanFlag(args, "with-graph") || cleanupRequested || advisoriesEnabled;
   const response = requestEngineRaw("scan", {
     root,
     config: engineConfig(config),
@@ -273,7 +275,7 @@ async function scanOnce(
   logTiming("engine", engineStarted);
   // A scoped run must decode the candidate list, so the raw-slice fast path is
   // only available for an unscoped scan.
-  const fast = cleanupRequested || workspacePatterns.length > 0
+  const fast = cleanupRequested || workspacePatterns.length > 0 || advisoriesEnabled
     ? null
     : fastScan(raw.line, raw.id, root, config, dependencyCache ?? undefined);
   const failOnParseError = booleanFlag(args, "fail-on-parse-error");
@@ -360,7 +362,13 @@ async function scanOnce(
     workspaces,
   );
   logTiming("dependencies", depsStarted);
-  const diagnosticsSummary = summarizeDiagnostics(result.snapshot.diagnostics ?? []);
+  const advisoryDiagnostics = advisoriesEnabled
+    ? await collectAdvisories(root, result.snapshot, config)
+    : [];
+  const diagnosticsSummary = summarizeDiagnostics([
+    ...(result.snapshot.diagnostics ?? []),
+    ...advisoryDiagnostics,
+  ]);
   const members = memberDiagnostics(result.snapshot.diagnostics ?? []);
   let cleanup: CleanupProjection | undefined;
   if (cleanupRequested) {
@@ -382,6 +390,7 @@ async function scanOnce(
       ...publicResult,
       dependencies,
       diagnosticsSummary,
+      ...(advisoryDiagnostics.length > 0 ? { advisories: advisoryDiagnostics } : {}),
       ...(result.candidates.length > 0 ? { next: "shrike clean --all", note: "clean verifies every batch; skip plan/dry-run audits unless a batch is quarantined" } : {}),
       ...(members.length > 0 ? { memberDiagnostics: members } : {}),
       ...(workspaces.length > 0
@@ -411,7 +420,14 @@ async function scanOnce(
     if (options.compact) writeRawJson([`${JSON.stringify(payload)}\n`]);
     else writeJson(payload);
   } else {
-    renderScan(result, dependencies, diagnosticsSummary, members, describeWorkspaces(workspaces));
+    renderScan(
+      result,
+      dependencies,
+      diagnosticsSummary,
+      members,
+      describeWorkspaces(workspaces),
+      advisoryDiagnostics,
+    );
     if (cleanup) renderCleanup(cleanup);
   }
   return scanExitCode(
@@ -429,6 +445,7 @@ function renderScan(
   diagnosticsSummary: DiagnosticSummary,
   members: MemberDiagnostic[],
   workspace = "",
+  advisories: DiagnosticLike[] = [],
 ): void {
   const fileCount = result.fileCount ?? result.snapshot.files.length;
   const scope = workspace.length > 0 ? ` [workspace: ${workspace}]` : "";
@@ -461,8 +478,20 @@ function renderScan(
   }
   renderMembers(members);
   renderDiagnostics(diagnosticsSummary);
+  renderAdvisories(advisories);
   renderDependencies(dependencies);
   if (result.candidates.length > 0) writeHuman("Next: shrike clean --all (clean verifies each batch; skip further audits unless a batch is quarantined)");
+}
+
+function renderAdvisories(advisories: DiagnosticLike[]): void {
+  if (advisories.length === 0) return;
+  writeHuman(`Advisories (opt-in, informational): ${formatCount(advisories.length, "finding")}`);
+  for (const item of advisories) {
+    const location = item.file
+      ? `${item.file}${item.span ? `:${item.span.line}:${item.span.column}` : ""}  `
+      : "";
+    writeHuman(`  ${location}[${item.code}] ${item.message}`);
+  }
 }
 
 function renderMembers(members: MemberDiagnostic[]): void {

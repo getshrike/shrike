@@ -1,0 +1,8 @@
+{
+  "analysis": {
+    "imports": {
+      "enabled": true,
+      "ignore": []
+    }
+  }
+}

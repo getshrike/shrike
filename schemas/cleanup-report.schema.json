@@ -183,9 +183,91 @@
           "minimum": 0
         }
       }
+    },
+    "advisories": {
+      "type": "array",
+      "description": "Opt-in host-side advisory diagnostics (import-path consistency and deferred heuristics). Informational only; never deletion candidates.",
+      "items": {
+        "$ref": "#/$defs/advisoryDiagnostic"
+      }
     }
   },
   "$defs": {
+    "advisoryDiagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "category",
+        "code",
+        "severity",
+        "message",
+        "actionable"
+      ],
+      "properties": {
+        "category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actionable": {
+          "type": "boolean",
+          "const": false
+        },
+        "file": {
+          "$ref": "#/$defs/filePath"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        }
+      }
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "filePath": {
       "type": "string",
       "minLength": 1,

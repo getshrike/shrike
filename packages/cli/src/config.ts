@@ -106,6 +106,25 @@ export interface ComponentPropsConfig {
   defaultedAdvisory: boolean;
 }
 
+export interface ImportPathsConfig {
+  enabled: boolean;
+  ignore: string[];
+}
+
+export interface HeuristicsConfig {
+  propertyLiveness: boolean;
+  parallelKeyedLiterals: boolean;
+  parallelKeyedLiteralMinKeys: number;
+  fakeExternalStore: boolean;
+  duplicateConstants: boolean;
+  duplicateConstantMinLength: number;
+  duplicateConstantMinOccurrences: number;
+  duplicateConstantIgnore: string[];
+  shadowedTailwindUtilities: boolean;
+  shadowedTailwindIgnore: string[];
+  ignore: string[];
+}
+
 export interface AnalysisConfig {
   duplication: DuplicationConfig;
   health: HealthConfig;
@@ -114,6 +133,8 @@ export interface AnalysisConfig {
   flags: FlagsConfig;
   coverage: CoverageConfig;
   typeAware: TypeAwareConfig;
+  imports: ImportPathsConfig;
+  heuristics: HeuristicsConfig;
 }
 
 export interface CleanupConfig {
@@ -274,6 +295,23 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
       tsconfig: null,
       timeoutMs: 60000,
     },
+    imports: {
+      enabled: false,
+      ignore: [],
+    },
+    heuristics: {
+      propertyLiveness: false,
+      parallelKeyedLiterals: false,
+      parallelKeyedLiteralMinKeys: 3,
+      fakeExternalStore: false,
+      duplicateConstants: false,
+      duplicateConstantMinLength: 20,
+      duplicateConstantMinOccurrences: 3,
+      duplicateConstantIgnore: [],
+      shadowedTailwindUtilities: false,
+      shadowedTailwindIgnore: [],
+      ignore: [],
+    },
   },
   cleanup: {
     includeKinds: [],
@@ -320,6 +358,8 @@ export function mergeConfig(input: Partial<ShrikeConfig> = {}): ShrikeConfig {
       flags: { ...DEFAULT_CONFIG.analysis.flags, ...(analysis.flags ?? {}) },
       coverage: { ...DEFAULT_CONFIG.analysis.coverage, ...(analysis.coverage ?? {}) },
       typeAware: { ...DEFAULT_CONFIG.analysis.typeAware, ...(analysis.typeAware ?? {}) },
+      imports: { ...DEFAULT_CONFIG.analysis.imports, ...(analysis.imports ?? {}) },
+      heuristics: { ...DEFAULT_CONFIG.analysis.heuristics, ...(analysis.heuristics ?? {}) },
     },
     cleanup: { ...DEFAULT_CONFIG.cleanup, ...(input.cleanup ?? {}) },
     suppressions: { ...DEFAULT_CONFIG.suppressions, ...(input.suppressions ?? {}) },

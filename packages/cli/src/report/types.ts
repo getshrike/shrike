@@ -138,6 +138,22 @@ export interface ReportHead {
   graphHash?: string;
 }
 
+export interface AdvisoryDiagnostic {
+  category: string;
+  actionable: false;
+  code: string;
+  severity: "error" | "warning" | "info";
+  message: string;
+  file?: string;
+  span?: {
+    start: number;
+    end: number;
+    line: number;
+    column: number;
+    endLine?: number;
+  };
+}
+
 export interface CleanupReport {
   schemaVersion: "1.0" | "1.1";
   mode: ReportMode;
@@ -162,4 +178,6 @@ export interface CleanupReport {
   workspace?: string[];
   /** Host-side suppression state (schema 1.1). */
   suppressions?: { total: number; matched: number; stale: number; missingReason: number };
+  /** Opt-in host-side advisory findings; never deletion candidates. */
+  advisories?: AdvisoryDiagnostic[];
 }

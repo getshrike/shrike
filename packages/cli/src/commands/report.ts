@@ -20,6 +20,7 @@ import {
 } from "../workspace.ts";
 import type { GuardReport, Plan } from "../cli-types.ts";
 import type { CleanupReport } from "../report/types.ts";
+import { collectAdvisories } from "../advisories.ts";
 
 const REPORT_FLAGS = [
   "base",
@@ -180,7 +181,8 @@ export async function buildCleanupReport(
       analyzeDependencies(root, snapshot, config.ignoreDependencies, manifests),
       workspaces,
     );
-    const snapshotDiagnostics = snapshot.diagnostics ?? [];
+    const advisoryDiagnostics = await collectAdvisories(root, snapshot, config);
+    const snapshotDiagnostics = [...(snapshot.diagnostics ?? []), ...advisoryDiagnostics];
     const diagnostics = summarizeDiagnostics(snapshotDiagnostics);
     let report = buildCurrentReport({
       snapshot,
@@ -189,6 +191,17 @@ export async function buildCleanupReport(
       dependencies,
       diagnostics,
     });
+    if (advisoryDiagnostics.length > 0) {
+      report.advisories = advisoryDiagnostics.map((item) => ({
+        category: item.category,
+        actionable: false,
+        code: item.code,
+        severity: item.severity,
+        message: item.message,
+        ...(item.file !== undefined ? { file: item.file } : {}),
+        ...(item.span !== undefined ? { span: item.span } : {}),
+      }));
+    }
     if (cleanupRequested) {
       const { cleanupReportFields } = await import("../cleanup.ts");
       const { filterReportBySubjects } = await import("../cleanup-baseline.ts");
@@ -244,7 +257,8 @@ export async function buildCleanupReport(
       analyzeDependencies(root, pair.head, config.ignoreDependencies, manifests),
       workspaces,
     );
-    const headDiagnostics = pair.head.diagnostics ?? [];
+    const advisoryDiagnostics = await collectAdvisories(root, pair.head, config);
+    const headDiagnostics = [...(pair.head.diagnostics ?? []), ...advisoryDiagnostics];
     const diagnostics = summarizeDiagnostics(headDiagnostics);
     let report = buildBranchReport({
       head: pair.head,
@@ -257,6 +271,17 @@ export async function buildCleanupReport(
       dependencies,
       diagnostics,
     });
+    if (advisoryDiagnostics.length > 0) {
+      report.advisories = advisoryDiagnostics.map((item) => ({
+        category: item.category,
+        actionable: false,
+        code: item.code,
+        severity: item.severity,
+        message: item.message,
+        ...(item.file !== undefined ? { file: item.file } : {}),
+        ...(item.span !== undefined ? { span: item.span } : {}),
+      }));
+    }
     if (cleanupRequested) {
       const { cleanupReportFields, guardCandidates } = await import("../cleanup.ts");
       const { filterReportBySubjects } = await import("../cleanup-baseline.ts");
