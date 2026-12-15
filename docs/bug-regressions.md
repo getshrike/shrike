@@ -124,7 +124,8 @@ just one fixture.
 | --- | --- | --- | --- |
 | `2eab6be` CLI version aliases and allow-dirty | `--version` and `-v` print the same report as `version`, and surface cleanup accepts `--allow-dirty` like other clean paths. | `packages/cli/test/version-surface-dirty.test.mjs` | regression |
 | `97392a9` plan symbol totals | Plans, batches, human output, commit messages, and PR summaries count real symbols and exclude synthetic `#__module__` markers. | `packages/cli/test/current-state.test.mjs` | regression |
-| `79dddbf` re-export self-edges and dependency evidence | Same-name re-exports reuse the local declaration without a self-edge; runtime re-export sources count as production dependency evidence while type-only re-exports do not. | `fixtures/architecture/self-export`; `packages/cli/test/dependencies.test.mjs` | regression |
+| `98f56a7` re-export self-edges and dependency evidence | Same-name re-exports reuse the local declaration without a self-edge; runtime re-export sources count as production dependency evidence while type-only re-exports do not. | `fixtures/architecture/self-export`; `packages/cli/test/dependencies.test.mjs` | regression |
+| `de30efc` flags internal reads | A flag read inside its declaring module is not `defined-never-read`, and same-name declarations in different files stay distinct. | `fixtures/flags/internal`; `fixtures/flags/same-name` | regression |
 
 ## Coverage contract
 
