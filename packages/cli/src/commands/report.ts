@@ -4,13 +4,15 @@ import {
 import { analysisSelection } from "../cleanup.ts";
 import { engineConfig, loadConfig } from "../config.ts";
 import { analyzeDependencies, loadPackageManifests } from "../dependencies.ts";
-import { summarizeDiagnostics } from "../diagnostics.ts";
+import { summarizeDiagnostics, type DiagnosticLike } from "../diagnostics.ts";
 import { headCommit, isDirty } from "../git.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { requestEngine } from "../engine.ts";
 import { writeHuman, writeJson, writeRawJson, writeStderr } from "../output.ts";
 import { analyze, analyzePair, guardPayload } from "../session.ts";
-import { buildBranchReport, buildCurrentReport, reportExitCode } from "../report/build.ts";
+import {
+  buildBranchReport, buildCurrentReport, reportDiagnostics, reportExitCode,
+} from "../report/build.ts";
 import { colorEnabled, renderReport, resolveWidth } from "../report/render.ts";
 import { loadTuiModule } from "../tui/load.ts";
 import {
@@ -89,6 +91,22 @@ async function cleanupForReport(
   };
 }
 
+function mergeProjectionDiagnostics(
+  report: CleanupReport,
+  snapshotDiagnostics: readonly DiagnosticLike[],
+  projectionDiagnostics: readonly DiagnosticLike[],
+): CleanupReport {
+  if (projectionDiagnostics.length === 0) return report;
+  const summary = summarizeDiagnostics([...snapshotDiagnostics, ...projectionDiagnostics]);
+  report.diagnostics = reportDiagnostics(summary);
+  report.summary.diagnostics = {
+    total: summary.total,
+    actionable: summary.actionable,
+    informational: summary.informational,
+  };
+  return report;
+}
+
 async function applyBaselineFlag(
   root: string,
   report: CleanupReport,
@@ -162,7 +180,8 @@ export async function buildCleanupReport(
       analyzeDependencies(root, snapshot, config.ignoreDependencies, manifests),
       workspaces,
     );
-    const diagnostics = summarizeDiagnostics(snapshot.diagnostics ?? []);
+    const snapshotDiagnostics = snapshot.diagnostics ?? [];
+    const diagnostics = summarizeDiagnostics(snapshotDiagnostics);
     let report = buildCurrentReport({
       snapshot,
       headCommit: headCommit(root),
@@ -184,6 +203,11 @@ export async function buildCleanupReport(
         ...cleanup.projection,
         candidates: cleanup.candidates,
       }));
+      report = mergeProjectionDiagnostics(
+        report,
+        snapshotDiagnostics,
+        cleanup.projection.diagnostics,
+      );
       if (cleanup.suppressions) report.suppressions = cleanup.suppressions;
       if (cleanup.hiddenSubjects.size > 0) {
         report = filterReportBySubjects(report, cleanup.hiddenSubjects);
@@ -220,7 +244,8 @@ export async function buildCleanupReport(
       analyzeDependencies(root, pair.head, config.ignoreDependencies, manifests),
       workspaces,
     );
-    const diagnostics = summarizeDiagnostics(pair.head.diagnostics ?? []);
+    const headDiagnostics = pair.head.diagnostics ?? [];
+    const diagnostics = summarizeDiagnostics(headDiagnostics);
     let report = buildBranchReport({
       head: pair.head,
       delta: pair.delta,
@@ -248,6 +273,11 @@ export async function buildCleanupReport(
         ...cleanup.projection,
         candidates: cleanup.candidates,
       }));
+      report = mergeProjectionDiagnostics(
+        report,
+        headDiagnostics,
+        cleanup.projection.diagnostics,
+      );
       if (cleanup.suppressions) report.suppressions = cleanup.suppressions;
       if (cleanup.hiddenSubjects.size > 0) {
         report = filterReportBySubjects(report, cleanup.hiddenSubjects);

@@ -303,6 +303,13 @@ export function surfaceRemovals(
     const subject = subjectFor(candidate);
     const action = actionFor(candidate.kind);
     if (candidate.kind === "unused-asset") {
+      if ((candidate.deadReferrers ?? []).length > 0) {
+        // A dead-only reference keeps the asset advisory until the dead
+        // referrer is removed: deleting the asset first could change runtime
+        // behavior if the dead code is still compiled or loaded.
+        skipped.push(subject);
+        continue;
+      }
       const bytes = readBytes(root, candidate.file);
       if (bytes === null) {
         skipped.push(subject);

@@ -98,6 +98,27 @@ test("surfaceRemovals applies two keys in one object without overlap", (t) => {
   ), {});
 });
 
+test("an asset referenced only by dead code stays advisory", (t) => {
+  const root = workspace(t, {
+    "public/dead.png": "dead asset\n",
+    "public/unused.png": "unused asset\n",
+  });
+  const report = {
+    candidates: [
+      {
+        ...candidate("unused-asset", "public/dead.png", "dead.png"),
+        deadReferrers: ["src/dead.ts"],
+      },
+      candidate("unused-asset", "public/unused.png", "unused.png"),
+    ],
+    blockers: [],
+    summary: { env: 0, i18n: 0, config: 0, assets: 2, blockers: 0 },
+  };
+  const { removals, skipped } = surfaceRemovals(root, report);
+  assert.deepEqual(removals.map((removal) => removal.subject), ["public/unused.png"]);
+  assert.deepEqual(skipped, ["public/dead.png"]);
+});
+
 test("a binary asset has no planned line span", (t) => {
   const root = workspace(t, {
     "public/logo.png": "PNG\u0000\u0001\u0002",

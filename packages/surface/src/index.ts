@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
 
 import { lazyTypeScript } from "@shrike/ts-runtime";
@@ -37,6 +37,12 @@ export interface SurfaceCandidate {
   line: number;
   lines: number;
   detail: string;
+  /**
+   * Files in the analyzed graph that reference this asset but are dead. A
+   * dead-only reference is reported but stays advisory for cleanup: removing
+   * the asset while its referrer can still load would change runtime behavior.
+   */
+  deadReferrers?: string[];
 }
 
 export interface SurfaceBlocker {
@@ -60,6 +66,19 @@ export interface SurfaceReport {
 export interface SurfaceSnapshot {
   files: readonly { path: string }[];
   graphHash?: string;
+  /** Graph liveness facts used to attribute references to live or dead code. */
+  live?: readonly string[];
+  candidates?: readonly string[];
+  unusedFiles?: readonly string[];
+  symbols?: readonly {
+    key: string;
+    file: string;
+    span?: { start?: number; end?: number };
+  }[];
+  modules?: readonly {
+    file: string;
+    specifiers?: readonly string[];
+  }[];
 }
 
 export interface SurfaceOptions {
@@ -72,7 +91,7 @@ export interface SurfaceOptions {
 }
 
 /** Bump when the search changes so old cache entries cannot be reused. */
-const SURFACE_CACHE_VERSION = "2";
+const SURFACE_CACHE_VERSION = "3";
 const SURFACE_CACHE_SCHEMA = "1.0";
 
 const SKIP_DIRECTORIES = new Set([
@@ -764,32 +783,746 @@ function assetFiles(root: string): string[] {
   return files.sort();
 }
 
+interface AssetLiveness {
+  provided: boolean;
+  live: Set<string>;
+  candidates: Set<string>;
+  unusedFiles: Set<string>;
+  symbolsByFile: Map<string, { key: string; start: number; end: number }[]>;
+}
+
+function assetLiveness(snapshot: SurfaceSnapshot): AssetLiveness {
+  const provided = snapshot.live !== undefined
+    || snapshot.candidates !== undefined
+    || snapshot.unusedFiles !== undefined;
+  const symbolsByFile = new Map<string, { key: string; start: number; end: number }[]>();
+  for (const symbol of snapshot.symbols ?? []) {
+    if (!symbol.span || typeof symbol.span.start !== "number" || typeof symbol.span.end !== "number") continue;
+    if (symbol.key.endsWith("#__module__")) continue;
+    const list = symbolsByFile.get(symbol.file) ?? [];
+    list.push({ key: symbol.key, start: symbol.span.start, end: symbol.span.end });
+    symbolsByFile.set(symbol.file, list);
+  }
+  for (const list of symbolsByFile.values()) {
+    list.sort((left, right) => left.start - right.start || left.end - right.end || compareText(left.key, right.key));
+  }
+  return {
+    provided,
+    live: new Set(snapshot.live ?? []),
+    candidates: new Set(snapshot.candidates ?? []),
+    unusedFiles: new Set(snapshot.unusedFiles ?? []),
+    symbolsByFile,
+  };
+}
+
+function enclosingAssetSymbol(
+  liveness: AssetLiveness,
+  file: string,
+  byteOffset: number,
+): string | undefined {
+  let matched: { key: string; start: number; end: number } | undefined;
+  for (const symbol of liveness.symbolsByFile.get(file) ?? []) {
+    if (byteOffset < symbol.start || byteOffset > symbol.end) continue;
+    if (matched === undefined || symbol.end - symbol.start <= matched.end - matched.start) {
+      matched = symbol;
+    }
+  }
+  return matched?.key;
+}
+
+type ReferenceStatus = "live" | "dead";
+
+function livenessOfReference(
+  liveness: AssetLiveness,
+  file: string,
+  symbol: string | undefined,
+): ReferenceStatus {
+  if (!liveness.provided) return "live";
+  if (symbol !== undefined) {
+    if (liveness.live.has(symbol)) return "live";
+    if (liveness.candidates.has(symbol)) return "dead";
+  }
+  if (file === "") return "live";
+  return livenessOfFile(liveness, file);
+}
+
+function livenessOfFile(liveness: AssetLiveness, file: string): ReferenceStatus {
+  if (!liveness.provided) return "live";
+  if (liveness.unusedFiles.has(file)) return "dead";
+  const moduleKey = `${file}#__module__`;
+  if (liveness.candidates.has(moduleKey) && !liveness.live.has(moduleKey)) return "dead";
+  const symbols = liveness.symbolsByFile.get(file) ?? [];
+  if (symbols.length > 0) {
+    const anyLive = symbols.some((symbol) => liveness.live.has(symbol.key));
+    const allCandidates = symbols.every((symbol) => liveness.candidates.has(symbol.key));
+    if (!anyLive && allCandidates) return "dead";
+  }
+  // Symbols that are neither candidates nor explicitly dead remain
+  // protected: failing closed keeps an asset when liveness is uncertain.
+  return "live";
+}
+
+function utf16ToByteOffset(text: string, position: number): number {
+  return Buffer.byteLength(text.slice(0, Math.max(0, position)), "utf8");
+}
+
+function publicUrlPrefixes(root: string): string[] {
+  const prefixes = new Set<string>();
+  for (const name of ["next.config.ts", "next.config.js", "next.config.mjs", "next.config.cjs"]) {
+    const text = read(root, name);
+    if (text.length === 0) continue;
+    for (const match of text.matchAll(/\b(?:basePath|assetPrefix)\s*:\s*["']([^"']+)["']/g)) {
+      const value = match[1] ?? "";
+      if (value.startsWith("/") && !value.startsWith("//")) {
+        const normalized = posix.normalize(value).replace(/\/+$/, "");
+        if (normalized.length > 1) prefixes.add(normalized);
+      }
+    }
+  }
+  return [...prefixes].sort(compareText);
+}
+
+function safeDecode(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+/** Normalize one static URL/path into public-relative candidates. */
+function publicPathCandidates(value: string, prefixes: readonly string[]): string[] {
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || /\s/.test(trimmed)) return [];
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("//")
+    || lower.startsWith("data:") || lower.startsWith("blob:") || lower.startsWith("javascript:")
+    || lower.startsWith("mailto:") || lower.startsWith("#")
+  ) {
+    return [];
+  }
+  const withoutSuffix = trimmed.split(/[?#]/, 1)[0] ?? "";
+  const decoded = safeDecode(withoutSuffix);
+  if (decoded === null || decoded.length === 0) return [];
+  let path = decoded.replace(/\\/g, "/");
+  const direct: string[] = [];
+  if (path.startsWith("/")) {
+    path = path.replace(/^\/+/, "");
+  } else if (path.startsWith("./")) {
+    path = path.slice(2);
+  }
+  if (path.startsWith("..")) return [];
+  const normalized = posix.normalize(path);
+  if (normalized === "." || normalized.startsWith("../") || normalized === "..") return [];
+  const clean = normalized.replace(/^\/+/, "");
+  if (clean.length === 0) return [];
+  direct.push(clean);
+  for (const prefix of prefixes) {
+    const bare = prefix.replace(/^\/+/, "");
+    if (clean === bare) continue;
+    if (clean.startsWith(`${bare}/`)) {
+      const stripped = clean.slice(bare.length + 1);
+      if (stripped.length > 0 && !direct.includes(stripped)) direct.push(stripped);
+    }
+  }
+  return direct;
+}
+
+function publicPathPrefix(value: string, prefixes: readonly string[]): string | null {
+  const decoded = safeDecode(value);
+  if (decoded === null) return null;
+  let path = decoded.replace(/\\/g, "/");
+  if (path.startsWith("/")) path = path.replace(/^\/+/, "");
+  else if (path.startsWith("./")) path = path.slice(2);
+  if (path.startsWith("..")) return null;
+  path = path.split(/[?#]/, 1)[0] ?? "";
+  const normalized = posix.normalize(path);
+  if (normalized === ".") return "";
+  let clean = normalized.replace(/^\/+/, "");
+  for (const prefix of prefixes) {
+    const bare = prefix.replace(/^\/+/, "");
+    if (clean.startsWith(bare) && (clean === bare || clean.startsWith(`${bare}/`))) {
+      clean = clean.slice(bare.length).replace(/^\/+/, "");
+      break;
+    }
+  }
+  if (clean.length === 0) return "";
+  if (clean.endsWith("/")) return clean;
+  return clean;
+}
+
+function referenceMatchesPublicFile(value: string, relative: string, prefixes: readonly string[]): boolean {
+  return publicPathCandidates(value, prefixes).includes(relative);
+}
+
+function resolvePublicPathFromFile(
+  fromFile: string,
+  specifier: string,
+  prefixes: readonly string[],
+): string[] {
+  const direct = publicPathCandidates(specifier, prefixes);
+  if (direct.length > 0) return direct;
+  if (!specifier.startsWith(".")) return [];
+  const withoutSuffix = specifier.split(/[?#]/, 1)[0] ?? "";
+  const resolved = posix.normalize(posix.join(posix.dirname(fromFile), withoutSuffix));
+  if (!resolved.startsWith("public/")) return [];
+  return [resolved.slice("public/".length)];
+}
+
+function splitSrcSet(value: string): string[] {
+  const out: string[] = [];
+  for (const part of value.split(",")) {
+    const token = part.trim().split(/\s+/)[0];
+    if (token) out.push(token);
+  }
+  return out;
+}
+
+const SRC_SET_ATTRIBUTES = new Set(["srcset", "imagesrcset"]);
+const ASSET_JSX_ATTRIBUTES = new Set([
+  "src", "srcdoc", "poster", "content", "data", "imagesrcset",
+]);
+
+function jsxAttributeName(node: TypeScript.JsxAttribute): string {
+  const name = node.name;
+  if (ts.isIdentifier(name)) return name.text;
+  return name.getText();
+}
+
+function isAssetLoadingCallee(node: TypeScript.Expression, method: string): boolean {
+  if (ts.isIdentifier(node)) return node.text === method;
+  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name)) {
+    return node.name.text === method;
+  }
+  return false;
+}
+
+function isMetaGlobCallee(node: TypeScript.Expression): boolean {
+  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name)) {
+    if (node.name.text === "glob" && ts.isMetaProperty(node.expression)) {
+      return node.expression.keywordToken === ts.SyntaxKind.ImportKeyword;
+    }
+    if (node.name.text === "context" && ts.isIdentifier(node.expression)) {
+      return node.expression.text === "require";
+    }
+  }
+  return false;
+}
+
+function staticExpressionText(node: TypeScript.Expression): string | null {
+  if (isStringValue(node)) return node.text;
+  if (ts.isParenthesizedExpression(node)) return staticExpressionText(node.expression);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = staticExpressionText(node.left);
+    const right = staticExpressionText(node.right);
+    return left !== null && right !== null ? left + right : null;
+  }
+  return null;
+}
+
+function dynamicExpressionPrefix(node: TypeScript.Expression, depth = 0): string | null {
+  if (depth > 20) return null;
+  if (ts.isParenthesizedExpression(node)) return dynamicExpressionPrefix(node.expression, depth + 1);
+  if (ts.isTemplateExpression(node)) return node.head.text;
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = staticExpressionText(node.left);
+    if (left !== null) return left;
+    return dynamicExpressionPrefix(node.left, depth + 1);
+  }
+  if (ts.isConditionalExpression(node)) {
+    return dynamicExpressionPrefix(node.whenTrue, depth + 1)
+      ?? dynamicExpressionPrefix(node.whenFalse, depth + 1);
+  }
+  return null;
+}
+
+interface AssetReference {
+  file: string;
+  status: ReferenceStatus;
+  path: string;
+}
+
+interface AssetDynamicAccess {
+  file: string;
+  status: ReferenceStatus;
+  /** Public-relative path prefix. An empty string means every public asset. */
+  scope: string | null;
+}
+
+interface AssetExtraction {
+  references: AssetReference[];
+  dynamic: AssetDynamicAccess[];
+  cssImporters: Map<string, { file: string; status: ReferenceStatus }[]>;
+}
+
+function resolveImportedStylesheet(root: string, fromFile: string, specifier: string): string | null {
+  const clean = specifier.split(/[?#]/, 1)[0] ?? "";
+  if (!/\.(?:css|scss|sass|less|styl)$/i.test(clean)) return null;
+  let resolved: string;
+  if (clean.startsWith("/")) {
+    resolved = posix.normalize(clean.replace(/^\/+/, ""));
+  } else if (clean.startsWith(".")) {
+    resolved = posix.normalize(posix.join(posix.dirname(fromFile), clean));
+  } else {
+    return null;
+  }
+  if (resolved.startsWith("..") || resolved.length === 0) return null;
+  return existsSync(join(root, resolved)) ? resolved : null;
+}
+
+function collectAssetSources(
+  root: string,
+  snapshot: SurfaceSnapshot,
+  sources: readonly SourceUnit[],
+  publicFiles: readonly string[],
+  liveness: AssetLiveness,
+): AssetExtraction {
+  const references: AssetReference[] = [];
+  const dynamic: AssetDynamicAccess[] = [];
+  const cssImporters = new Map<string, { file: string; status: ReferenceStatus }[]>();
+  const publicSet = new Set(publicFiles);
+  const prefixes = publicUrlPrefixes(root);
+  const cssDiscovered = new Set<string>();
+
+  const cssStatus = new Map<string, ReferenceStatus>();
+  const recordCssImporter = (
+    stylesheet: string,
+    importer: string,
+    status: ReferenceStatus,
+  ): void => {
+    cssDiscovered.add(stylesheet);
+    const list = cssImporters.get(stylesheet) ?? [];
+    list.push({ file: importer, status });
+    cssImporters.set(stylesheet, list);
+    const previous = cssStatus.get(stylesheet);
+    if (previous !== "live" && (status === "live" || previous === undefined)) {
+      cssStatus.set(stylesheet, status);
+    }
+  };
+
+  const addReference = (
+    file: string,
+    status: ReferenceStatus,
+    value: string,
+  ): void => {
+    for (const candidate of publicPathCandidates(value, prefixes)) {
+      if (publicSet.has(candidate)) references.push({ file, status, path: candidate });
+    }
+  };
+
+  const addResolvedReference = (
+    file: string,
+    fromFile: string,
+    status: ReferenceStatus,
+    value: string,
+  ): void => {
+    const candidates = resolvePublicPathFromFile(fromFile, value, prefixes);
+    for (const candidate of candidates) {
+      if (publicSet.has(candidate)) references.push({ file, status, path: candidate });
+    }
+  };
+
+  const addDynamic = (
+    file: string,
+    status: ReferenceStatus,
+    rawPrefix: string | null,
+    forceGlobal = false,
+  ): void => {
+    if (status === "dead") return;
+    if (forceGlobal || rawPrefix === null) {
+      dynamic.push({ file, status, scope: null });
+      return;
+    }
+    const prefix = publicPathPrefix(rawPrefix, prefixes);
+    if (prefix === null) return;
+    const matches = prefix.length === 0
+      ? publicFiles.length > 0
+      : publicFiles.some((path) => path.startsWith(prefix));
+    if (!matches) return;
+    dynamic.push({ file, status, scope: prefix });
+  };
+
+  for (const source of sources) {
+    const statusFor = (node: TypeScript.Node): ReferenceStatus => {
+      const start = utf16ToByteOffset(source.text, node.getStart(source.sourceFile));
+      let parent: TypeScript.Node | undefined = node;
+      while (parent && (ts.isExpression(parent) || ts.isStatement(parent))) {
+        // The enclosing symbol is found by offset; expression parenthesization
+        // does not change it.
+        break;
+      }
+      const symbol = enclosingAssetSymbol(liveness, source.path, start);
+      return livenessOfReference(liveness, source.path, symbol);
+    };
+
+    const visit = (node: TypeScript.Node): void => {
+      const status = statusFor(node);
+
+      if (ts.isImportDeclaration(node) && isStringValue(node.moduleSpecifier)) {
+        const specifier = node.moduleSpecifier.text;
+        const stylesheet = resolveImportedStylesheet(root, source.path, specifier);
+        if (stylesheet !== null) {
+          recordCssImporter(stylesheet, source.path, livenessOfFile(liveness, source.path));
+        } else {
+          addResolvedReference(source.path, source.path, livenessOfFile(liveness, source.path), specifier);
+        }
+        return;
+      }
+      if (ts.isExportDeclaration(node) && node.moduleSpecifier && isStringValue(node.moduleSpecifier)) {
+        addResolvedReference(source.path, source.path, livenessOfFile(liveness, source.path), node.moduleSpecifier.text);
+        return;
+      }
+
+      if (ts.isJsxAttribute(node)) {
+        const name = jsxAttributeName(node).toLowerCase();
+        if (node.initializer) {
+          const values: string[] = [];
+          if (ts.isStringLiteral(node.initializer)) values.push(node.initializer.text);
+          if (SRC_SET_ATTRIBUTES.has(name) && ts.isStringLiteral(node.initializer)) {
+            for (const token of splitSrcSet(node.initializer.text)) addReference(source.path, status, token);
+            return;
+          }
+          if (ts.isJsxExpression(node.initializer) && node.initializer.expression) {
+            const expression = node.initializer.expression;
+            const staticText = staticExpressionText(expression);
+            if (staticText !== null) {
+              if (SRC_SET_ATTRIBUTES.has(name)) {
+                for (const token of splitSrcSet(staticText)) addReference(source.path, status, token);
+              } else {
+                addReference(source.path, status, staticText);
+              }
+              return;
+            }
+            const pathContext = ASSET_JSX_ATTRIBUTES.has(name)
+              || (name === "href" && dynamicExpressionPrefix(expression)?.trim().startsWith("/") === true);
+            if (pathContext) {
+              const prefix = dynamicExpressionPrefix(expression);
+              addDynamic(source.path, status, prefix, prefix === null && ASSET_JSX_ATTRIBUTES.has(name));
+              return;
+            }
+          }
+        }
+      }
+
+      if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "URL") {
+        const first = node.arguments?.[0];
+        if (first === undefined) {
+          ts.forEachChild(node, visit);
+          return;
+        }
+        const staticText = staticExpressionText(first);
+        if (staticText !== null) {
+          addReference(source.path, status, staticText);
+          return;
+        }
+        const prefix = dynamicExpressionPrefix(first);
+        addDynamic(source.path, status, prefix, prefix === null);
+        return;
+      }
+
+      if (ts.isCallExpression(node) && isMetaGlobCallee(node.expression)) {
+        const argument = node.arguments[0];
+        const value = argument ? staticExpressionText(argument) : null;
+        if (value === null) {
+          addDynamic(source.path, status, null, true);
+        } else {
+          const clean = value.split(/[?#]/, 1)[0] ?? value;
+          const wildcard = clean.search(/[*?[\]{}]/);
+          const staticPart = wildcard === -1 ? clean : clean.slice(0, wildcard);
+          const base = staticPart.endsWith("/") ? staticPart : posix.dirname(staticPart);
+          let resolved: string;
+          if (clean.startsWith("/")) {
+            resolved = posix.normalize(clean.replace(/^\/+/, ""));
+          } else {
+            resolved = posix.normalize(posix.join(posix.dirname(source.path), clean));
+          }
+          const baseResolved = clean.startsWith("/")
+            ? posix.normalize(base.replace(/^\/+/, ""))
+            : posix.normalize(posix.join(posix.dirname(source.path), base));
+          if (resolved === "public" || resolved.startsWith("public/") || baseResolved === "public" || baseResolved.startsWith("public/")) {
+            let scope = baseResolved === "public" ? "" : baseResolved.replace(/^public\/?/, "");
+            if (!scope.endsWith("/") && scope.length > 0) scope = `${scope}/`;
+            const matches = scope.length === 0
+              ? publicFiles.length > 0
+              : publicFiles.some((path) => path.startsWith(scope));
+            if (matches) dynamic.push({ file: source.path, status, scope });
+          } else if (!clean.startsWith("/") && !clean.startsWith(".")) {
+            addDynamic(source.path, status, null, true);
+          }
+        }
+        return;
+      }
+
+      if (ts.isCallExpression(node) && isAssetLoadingCallee(node.expression, "fetch")) {
+        const argument = node.arguments[0];
+        if (argument !== undefined) {
+          const staticText = staticExpressionText(argument);
+          if (staticText === null) {
+            const prefix = dynamicExpressionPrefix(argument);
+            if (prefix !== null && /^(?:\/|\.{1,2}\/)/.test(prefix)) {
+              addDynamic(source.path, status, prefix);
+            }
+          }
+        }
+      }
+
+      if (ts.isTemplateExpression(node)) {
+        const head = node.head.text;
+        if (head.length > 0 && /^(?:\/|\.{1,2}\/)/.test(head)) {
+          addDynamic(source.path, status, head);
+        }
+        return;
+      }
+
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const leftStatic = staticExpressionText(node.left);
+        const rightStatic = staticExpressionText(node.right);
+        if (leftStatic !== null && rightStatic !== null) {
+          addReference(source.path, status, leftStatic + rightStatic);
+          return;
+        }
+        if (leftStatic !== null && /^(?:\/|\.{1,2}\/)/.test(leftStatic)) {
+          addDynamic(source.path, status, leftStatic);
+        }
+        return;
+      }
+
+      if (isStringValue(node)) {
+        const parent = node.parent;
+        if (ts.isPropertyAssignment(parent) && parent.name === node) {
+          ts.forEachChild(node, visit);
+          return;
+        }
+        if (
+          (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent) || ts.isExternalModuleReference(parent))
+        ) {
+          return;
+        }
+        if (
+          ts.isBinaryExpression(parent)
+          && parent.operatorToken.kind === ts.SyntaxKind.PlusToken
+        ) {
+          return;
+        }
+        if (ts.isJsxExpression(parent)) {
+          ts.forEachChild(node, visit);
+          return;
+        }
+        addReference(source.path, status, node.text);
+      }
+
+      ts.forEachChild(node, visit);
+    };
+    visit(source.sourceFile);
+
+    if (source.fallback !== null) {
+      const stripped = source.fallback
+        .replace(/<!--[\s\S]*?-->/g, " ")
+        .replace(/\/\*[\s\S]*?\*\//g, " ");
+      for (const match of stripped.matchAll(/(["'])([^"'\n]+)\1/g)) {
+        const value = match[2] ?? "";
+        if (value.includes("/") || value.includes(".")) {
+          addReference(source.path, livenessOfFile(liveness, source.path), value);
+        }
+      }
+      for (const match of stripped.matchAll(/(?:import|@import)\s*\(?\s*["']([^"']+\.(?:css|scss|sass|less))["']/g)) {
+        const stylesheet = resolveImportedStylesheet(root, source.path, match[1] ?? "");
+        if (stylesheet !== null) {
+          recordCssImporter(stylesheet, source.path, livenessOfFile(liveness, source.path));
+        }
+      }
+    }
+  }
+
+  // Discover stylesheets that are named directly by module records (for
+  // example side-effect imports the parser does not expose as declarations).
+  for (const module of snapshot.modules ?? []) {
+    const status = livenessOfFile(liveness, module.file);
+    for (const specifier of module.specifiers ?? []) {
+      const stylesheet = resolveImportedStylesheet(root, module.file, specifier);
+      if (stylesheet === null) continue;
+      recordCssImporter(stylesheet, module.file, status);
+    }
+  }
+
+  // Parse CSS and follow local @import edges. A stylesheet inherits liveness
+  // from all of its source importers; an unimported stylesheet is protected.
+  const cssQueue = [...cssDiscovered].sort(compareText);
+  for (const stylesheet of cssQueue) {
+    const importers = cssImporters.get(stylesheet) ?? [];
+    cssStatus.set(
+      stylesheet,
+      importers.length === 0
+        ? "live"
+        : importers.some((importer) => importer.status === "live") ? "live" : "dead",
+    );
+  }
+  const cssVisited = new Set<string>();
+  while (cssQueue.length > 0) {
+    const stylesheet = cssQueue.shift() as string;
+    if (cssVisited.has(stylesheet)) continue;
+    cssVisited.add(stylesheet);
+    const text = read(root, stylesheet);
+    if (text.length === 0) continue;
+    const status = cssStatus.get(stylesheet) ?? "live";
+    const stripped = text.replace(/\/\*[\s\S]*?\*\//g, " ");
+    for (const match of stripped.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]+))\s*\)/g)) {
+      const value = match[1] ?? match[2] ?? match[3] ?? "";
+      if (!value || /^(?:data:|https?:|\/\/|#)/i.test(value)) continue;
+      if (value.startsWith("/")) {
+        for (const candidate of publicPathCandidates(value, prefixes)) {
+          if (publicSet.has(candidate)) references.push({ file: stylesheet, status, path: candidate });
+        }
+      } else if (value.startsWith(".")) {
+        const clean = value.split(/[?#]/, 1)[0] ?? value;
+        const resolved = posix.normalize(posix.join(posix.dirname(stylesheet), clean));
+        if (resolved.startsWith("public/")) {
+          const candidate = resolved.slice("public/".length);
+          if (publicSet.has(candidate)) references.push({ file: stylesheet, status, path: candidate });
+        } else if (clean.endsWith(".css") && existsSync(join(root, resolved))) {
+          recordCssImporter(resolved, stylesheet, status);
+          if (!cssVisited.has(resolved) && !cssQueue.includes(resolved)) {
+            const previous = cssStatus.get(resolved);
+            if (previous !== "live") cssStatus.set(resolved, status);
+            cssQueue.push(resolved);
+          }
+        }
+      } else {
+        for (const candidate of publicPathCandidates(value, prefixes)) {
+          if (publicSet.has(candidate)) references.push({ file: stylesheet, status, path: candidate });
+        }
+      }
+    }
+    for (const match of stripped.matchAll(/@import\s+(?:url\(\s*)?["']([^"']+)["']\s*\)?/g)) {
+      const specifier = match[1] ?? "";
+      if (!specifier || /^(?:data:|https?:|\/\/|#)/i.test(specifier)) continue;
+      if (specifier.startsWith("/")) {
+        for (const candidate of publicPathCandidates(specifier, prefixes)) {
+          if (publicSet.has(candidate)) {
+            references.push({ file: stylesheet, status, path: candidate });
+            if (candidate.endsWith(".css")) cssDiscovered.add(`public/${candidate}`);
+          }
+        }
+        continue;
+      }
+      if (!specifier.startsWith(".")) continue;
+      const clean = specifier.split(/[?#]/, 1)[0] ?? specifier;
+      const resolved = posix.normalize(posix.join(posix.dirname(stylesheet), clean));
+      if (resolved.startsWith("public/")) {
+        const candidate = resolved.slice("public/".length);
+        if (publicSet.has(candidate)) references.push({ file: stylesheet, status, path: candidate });
+      } else if (clean.endsWith(".css") && existsSync(join(root, resolved))) {
+        recordCssImporter(resolved, stylesheet, status);
+        if (!cssVisited.has(resolved) && !cssQueue.includes(resolved)) {
+          const previous = cssStatus.get(resolved);
+          if (previous !== "live") cssStatus.set(resolved, status);
+          cssQueue.push(resolved);
+        }
+      }
+    }
+  }
+
+  // Propagate CSS importer liveness through any newly discovered @import edges.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [stylesheet, importers] of [...cssImporters.entries()].sort(([left], [right]) => compareText(left, right))) {
+      const status = cssStatus.get(stylesheet);
+      if (importers.some((importer) => importer.status === "live") && status !== "live") {
+        cssStatus.set(stylesheet, "live");
+        changed = true;
+      }
+    }
+    for (const entry of [...cssImporters.entries()].sort(([left], [right]) => compareText(left, right))) {
+      const [stylesheet, importers] = entry;
+      const status = cssStatus.get(stylesheet);
+      if (status === undefined) continue;
+      for (const importer of importers) {
+        if (importer.status === "dead" && status === "live") {
+          importer.status = "live";
+          changed = true;
+        }
+      }
+    }
+  }
+  for (const reference of references) {
+    if (!cssVisited.has(reference.file)) continue;
+    const status = cssStatus.get(reference.file);
+    if (status !== undefined) reference.status = status;
+  }
+
+  return { references, dynamic, cssImporters };
+}
+
 function assetAnalysis(
   root: string,
-  sources: { path: string; text: string }[],
+  snapshot: SurfaceSnapshot,
+  sources: readonly SourceUnit[],
 ): { candidates: SurfaceCandidate[]; blockers: SurfaceBlocker[] } {
   const files = assetFiles(root);
   if (files.length === 0) return { candidates: [], blockers: [] };
-  const blockers: SurfaceBlocker[] = [];
-  for (const source of sources) {
-    if (
-      /new URL\(\s*[A-Za-z_$]/.test(source.text) ||
-      /import\.meta\.glob/.test(source.text) ||
-      /require\.context/.test(source.text)
-    ) {
-      blockers.push({
-        kind: "asset-dynamic-url",
-        file: source.path,
-        reason: "a URL is constructed dynamically; static asset references are incomplete",
+  const publicFiles = files.map((file) => file.slice("public/".length)).sort(compareText);
+  const liveness = assetLiveness(snapshot);
+  const { references, dynamic } = collectAssetSources(root, snapshot, sources, publicFiles, liveness);
+
+  const blockersByKey = new Map<string, { blocker: SurfaceBlocker; scope: string | null }>();
+  for (const access of dynamic) {
+    const scope = access.scope;
+    const reason = scope === null
+      ? "a URL is constructed dynamically; static asset references are incomplete"
+      : scope.length === 0
+        ? "a dynamic expression can reference any public asset; static asset references are incomplete"
+        : `a dynamic expression can reference public assets under ${scope}`;
+    const key = `${access.file}\u0000${reason}`;
+    if (!blockersByKey.has(key)) {
+      blockersByKey.set(key, {
+        blocker: { kind: "asset-dynamic-url", file: access.file, reason },
+        scope,
       });
     }
   }
-  if (blockers.length > 0) return { candidates: [], blockers };
-  const combined = sources.map((source) => source.text).join("\n");
+  const blockers = [...blockersByKey.values()]
+    .map((entry) => entry.blocker)
+    .sort((left, right) =>
+      compareText(left.kind, right.kind)
+      || compareText(left.file, right.file)
+      || compareText(left.reason, right.reason));
+  const scopes = [...blockersByKey.values()]
+    .map((entry) => entry.scope)
+    .filter((scope): scope is string | null => scope !== undefined);
+
+  const referencesByPath = new Map<string, AssetReference[]>();
+  for (const reference of references) {
+    const list = referencesByPath.get(reference.path) ?? [];
+    list.push(reference);
+    referencesByPath.set(reference.path, list);
+  }
+
   const candidates: SurfaceCandidate[] = [];
-  for (const file of files.sort()) {
+  for (const file of files) {
     const relative = file.slice("public/".length);
-    if (combined.includes(`/${relative}`) || combined.includes(relative)) continue;
+    if (scopes.some((scope) => scope === null || scope === "" || relative.startsWith(scope))) {
+      continue;
+    }
+    const refs = referencesByPath.get(relative) ?? [];
+    const live = [...new Set(refs.filter((ref) => ref.status === "live").map((ref) => ref.file))]
+      .sort(compareText);
+    if (live.length > 0) continue;
+    const dead = [...new Set(refs.filter((ref) => ref.status === "dead").map((ref) => ref.file))]
+      .sort(compareText);
+    if (dead.length > 0) {
+      candidates.push({
+        kind: "unused-asset",
+        file,
+        key: relative,
+        line: 1,
+        lines: lineCount(read(root, file)),
+        detail: `referenced only by dead code (${dead.join(", ")}); live references: none`,
+        deadReferrers: dead,
+      });
+      continue;
+    }
     candidates.push({
       kind: "unused-asset",
       file,
@@ -828,6 +1561,13 @@ function surfaceInputs(
   }
   if (options.assets === true) {
     for (const file of assetFiles(root)) inputs.add(file);
+    inputs.add("next.config.ts");
+    inputs.add("next.config.js");
+    inputs.add("next.config.mjs");
+    inputs.add("next.config.cjs");
+    const stylesheets: string[] = [];
+    walk(root, "", MAX_DEPTH, (path) => /\.(?:css|scss|sass|less|styl)$/i.test(path), stylesheets);
+    for (const file of stylesheets) inputs.add(file);
   }
   return [...inputs].sort();
 }
@@ -847,6 +1587,15 @@ function surfaceCacheKey(
       config: options.config === true,
       assets: options.assets === true,
       graphHash: snapshot.graphHash ?? "",
+      liveness: options.assets === true
+        ? {
+            live: snapshot.live ?? null,
+            candidates: snapshot.candidates ?? null,
+            unusedFiles: snapshot.unusedFiles ?? null,
+            symbols: snapshot.symbols ?? null,
+            modules: snapshot.modules ?? null,
+          }
+        : null,
     }),
   );
   for (const path of inputs) {
@@ -887,7 +1636,10 @@ function isSurfaceReport(value: unknown): value is SurfaceReport {
         typeof candidate.key === "string" &&
         typeof candidate.line === "number" &&
         typeof candidate.lines === "number" &&
-        typeof candidate.detail === "string",
+        typeof candidate.detail === "string" &&
+        (candidate.deadReferrers === undefined
+          || (Array.isArray(candidate.deadReferrers)
+            && candidate.deadReferrers.every((value) => typeof value === "string"))),
     ) &&
     report.blockers.every(
       (blocker) =>
@@ -967,7 +1719,7 @@ export function analyzeSurface(
     ? configAnalysis(root, sources)
     : { candidates: [], blockers: [] };
   const assets = options.assets === true
-    ? assetAnalysis(root, sources)
+    ? assetAnalysis(root, snapshot, sources)
     : { candidates: [], blockers: [] };
   const candidates = [
     ...env.candidates,

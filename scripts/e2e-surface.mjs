@@ -87,11 +87,52 @@ function fixture(directory, { dynamic = false, check = "true" } = {}) {
   git(directory, ["commit", "-q", "-m", "fixture"]);
 }
 
+function assetFixture(directory, { dynamic = false } = {}) {
+  write(directory, "package.json", `${JSON.stringify({
+    name: "surface-assets-e2e",
+    private: true,
+    type: "module",
+    main: "src/app.tsx",
+  }, null, 2)}\n`);
+  write(directory, "shrike.config.json", `${JSON.stringify({
+    checks: [{ name: "smoke", command: "true", required: true, timeoutMs: 30_000 }],
+  }, null, 2)}\n`);
+  for (const asset of [
+    "used.png", "nested/nested.png", "css.png", "dead.png", "unused.png", "comment.png",
+  ]) {
+    write(directory, `public/${asset}`, `asset ${asset}\n`);
+  }
+  write(directory, "src/app.tsx", [
+    'import "./styles.css";',
+    "",
+    "// /comment.png is only prose and must not protect the asset.",
+    "export function main() {",
+    "  const nested = `/nested/nested.png?w=1`;",
+    dynamic
+      ? '  const assetName = "nested";\n  const dynamic = new URL(assetName, import.meta.url);'
+      : '  const dynamic = "static";',
+    '  return <img src="/used.png#top" alt={`${nested}${dynamic}`} />;',
+    "}",
+    "",
+  ].join("\n"));
+  write(directory, "src/styles.css", '.hero {\n  background: url("/css.png");\n}\n');
+  write(directory, "src/dead.ts", 'export function deadView(): string {\n  return "/dead.png";\n}\n');
+  git(directory, ["add", "-A"]);
+  git(directory, ["commit", "-q", "-m", "asset fixture"]);
+}
+
 function branches(directory, pattern) {
   return git(directory, ["branch", "--list", pattern])
     .split("\n")
     .map((line) => line.trim().replace(/^\* /, ""))
     .filter(Boolean);
+}
+
+function branchHasFile(directory, branch, path) {
+  return spawnSync("git", ["cat-file", "-e", `${branch}:${path}`], {
+    cwd: directory,
+    encoding: "utf8",
+  }).status === 0;
 }
 
 const failures = [];
@@ -205,8 +246,95 @@ scenario("a regression rejects and reverts the removal", () => {
   }
 });
 
+scenario("graph-aware assets protect live references and skip dead-only assets", () => {
+  const directory = makeRepo("assets");
+  try {
+    assetFixture(directory);
+    const report = run(directory, ["report", "--with", "assets", "--json"]);
+    assert.ok(report.status === 0 || report.status === 1, `asset report exit: ${report.stderr}`);
+    const parsed = JSON.parse(report.stdout);
+    const assets = parsed.candidates
+      .filter((candidate) => candidate.kind === "unused-asset")
+      .map((candidate) => candidate.subject)
+      .sort();
+    assert.deepEqual(assets, [
+      "public/comment.png",
+      "public/dead.png",
+      "public/unused.png",
+    ], `unexpected asset candidates: ${JSON.stringify(assets)}`);
+    const dead = parsed.candidates.find((candidate) => candidate.subject === "public/dead.png");
+    assert.ok(
+      dead.evidence.some((item) => item.detail.includes("referenced only by dead code (src/dead.ts)")),
+      `dead-only evidence missing: ${JSON.stringify(dead.evidence)}`,
+    );
+    for (const live of ["public/used.png", "public/nested/nested.png", "public/css.png"]) {
+      assert.ok(
+        !parsed.candidates.some((candidate) => candidate.subject === live),
+        `${live} must stay protected`,
+      );
+    }
+
+    const dry = run(directory, ["clean", "--with", "assets", "--dry-run", "--json"]);
+    assert.equal(dry.status, 1, `asset dry-run exit: ${dry.stderr}`);
+    const planned = JSON.parse(dry.stdout);
+    assert.equal(planned.action, "remove-asset");
+    assert.deepEqual(planned.removals.map((removal) => removal.subject).sort(), [
+      "public/comment.png",
+      "public/unused.png",
+    ]);
+    assert.deepEqual(planned.skipped, ["public/dead.png"]);
+
+    const applied = run(directory, ["clean", "--with", "assets", "--json"]);
+    assert.equal(applied.status, 0, `asset apply exit: ${applied.stderr} ${applied.stdout}`);
+    const output = JSON.parse(applied.stdout);
+    assert.equal(output.outcome, "verified");
+    assert.equal(output.action, "remove-asset");
+    const receipt = JSON.parse(readFileSync(join(directory, output.receipts[0]), "utf8"));
+    assert.equal(receipt.batch.action, "remove-asset");
+    assert.equal(receipt.deletionCoverage.verdict, "complete");
+
+    const names = branches(directory, "shrike/cleanup-surface-*");
+    assert.equal(names.length, 1, "expected one asset surface branch");
+    assert.ok(!branchHasFile(directory, names[0], "public/comment.png"), "the unreferenced asset survived");
+    assert.ok(!branchHasFile(directory, names[0], "public/unused.png"), "the unreferenced asset survived");
+    for (const kept of [
+      "public/dead.png", "public/used.png", "public/nested/nested.png", "public/css.png",
+    ]) {
+      assert.ok(branchHasFile(directory, names[0], kept), `${kept} must stay in the tree`);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+scenario("a dynamic asset URL fails closed", () => {
+  const directory = makeRepo("asset-dynamic");
+  try {
+    assetFixture(directory, { dynamic: true });
+    const report = run(directory, ["report", "--with", "assets", "--json"]);
+    assert.ok(report.status === 0 || report.status === 1, `dynamic asset report exit: ${report.stderr}`);
+    const parsed = JSON.parse(report.stdout);
+    assert.equal(
+      parsed.candidates.some((candidate) => candidate.kind === "unused-asset"),
+      false,
+      "dynamic asset URL must suppress asset candidates",
+    );
+    assert.ok(
+      parsed.diagnostics.groups.some((group) => group.code === "surface-incomplete"),
+      `dynamic asset diagnostic missing: ${JSON.stringify(parsed.diagnostics)}`,
+    );
+
+    const applied = run(directory, ["clean", "--with", "assets", "--dry-run", "--json"]);
+    assert.equal(applied.status, 4, `expected exit 4, got ${applied.status}: ${applied.stderr}`);
+    assert.match(applied.stderr, /incomplete/);
+    assert.equal(branches(directory, "shrike/cleanup-surface-*").length, 0);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 if (failures.length > 0) {
   console.error(`FAIL: ${failures.length} surface scenario(s) failed`);
   process.exit(1);
 }
-console.log("OK: surface e2e (verified env, all families, fail-closed, rejected revert)");
+console.log("OK: surface e2e (verified env, all families, graph-aware assets, fail-closed, rejected revert)");

@@ -305,3 +305,171 @@ test("every inert syntax position keeps the AST-backed families unused", (t) => 
     );
   }
 });
+
+test("assets are matched structurally and live references protect them", (t) => {
+  const text = [
+    'import "./styles.css";',
+    "export function App() {",
+    '  const icon = `/nested/used.png?w=1`;',
+    '  return <img src="/live.png?v=2#top" srcSet="/base/base.png 1x" />;',
+    "}",
+    "export function Dead() {",
+    '  return <img src="/dead.png" />;',
+    "}",
+    "// /mentioned.png is only prose",
+    "const prose = `mentioned.png`;",
+    "export const proseLength = prose.length;",
+    "",
+  ].join("\n");
+  const appStart = text.indexOf("export function App");
+  const deadStart = text.indexOf("export function Dead");
+  const root = workspace(t, {
+    "next.config.ts": 'export default { basePath: "/base" };\n',
+    "public/live.png": "live",
+    "public/dead.png": "dead",
+    "public/mentioned.png": "mentioned",
+    "public/nested/used.png": "used",
+    "public/base.png": "base",
+    "public/unused.png": "unused",
+    "src/live.tsx": text,
+    "src/styles.css": '.hero { background: url("/css.png"); }\n',
+    "public/css.png": "css",
+  });
+  const input = {
+    files: [{ path: "src/live.tsx" }],
+    live: ["src/live.tsx#App"],
+    candidates: ["src/live.tsx#Dead"],
+    unusedFiles: [],
+    symbols: [
+      {
+        key: "src/live.tsx#App",
+        file: "src/live.tsx",
+        span: { start: appStart, end: deadStart },
+      },
+      {
+        key: "src/live.tsx#Dead",
+        file: "src/live.tsx",
+        span: { start: deadStart, end: text.length },
+      },
+    ],
+  };
+  const report = analyzeSurface(root, input, { assets: true });
+  assert.deepEqual(report.blockers, []);
+  assert.deepEqual(
+    report.candidates.map((candidate) => [candidate.file, candidate.key]),
+    [
+      ["public/dead.png", "dead.png"],
+      ["public/mentioned.png", "mentioned.png"],
+      ["public/unused.png", "unused.png"],
+    ],
+  );
+  const dead = report.candidates.find((candidate) => candidate.key === "dead.png");
+  assert.deepEqual(dead?.deadReferrers, ["src/live.tsx"]);
+  assert.match(dead?.detail ?? "", /referenced only by dead code/);
+});
+
+test("CSS url() and @import protect assets only when the stylesheet is live", (t) => {
+  const root = workspace(t, {
+    "public/live.png": "live",
+    "public/imported.png": "imported",
+    "public/dead.png": "dead",
+    "public/unused.png": "unused",
+    "src/live.tsx": [
+      'import "./live.css";',
+      "export const App = () => null;",
+      "",
+    ].join("\n"),
+    "src/dead.tsx": 'import "./dead.css";\nexport const Dead = () => null;\n',
+    "src/live.css": '@import "./nested.css";\n.a { background: url("/live.png"); }\n',
+    "src/nested.css": '.b { background: url("/imported.png"); }\n',
+    "src/dead.css": '.c { background: url("/dead.png"); }\n',
+  });
+  const input = {
+    files: [
+      { path: "src/live.tsx" },
+      { path: "src/dead.tsx" },
+    ],
+    live: ["src/live.tsx#App"],
+    candidates: ["src/dead.tsx#Dead"],
+    unusedFiles: [],
+    symbols: [
+      { key: "src/live.tsx#App", file: "src/live.tsx", span: { start: 0, end: 10 } },
+      { key: "src/dead.tsx#Dead", file: "src/dead.tsx", span: { start: 0, end: 10 } },
+    ],
+    modules: [
+      { file: "src/live.tsx", specifiers: ["./live.css"] },
+      { file: "src/dead.tsx", specifiers: ["./dead.css"] },
+    ],
+  };
+  const report = analyzeSurface(root, input, { assets: true });
+  assert.deepEqual(report.blockers, []);
+  assert.deepEqual(
+    report.candidates.map((candidate) => candidate.key),
+    ["dead.png", "unused.png"],
+  );
+});
+
+test("dynamic URLs block only their overlapping public scope", (t) => {
+  const root = workspace(t, {
+    "public/docs/a.png": "a",
+    "public/images/b.png": "b",
+    "public/unused.png": "c",
+    "src/app.ts": [
+      "export function App() {",
+      '  const name = "a";',
+      "  return fetch(`/docs/${name}.png`);",
+      "}",
+      'export const logo = "/images/b.png";',
+      "",
+    ].join("\n"),
+  });
+  const scoped = analyzeSurface(
+    root,
+    {
+      files: [{ path: "src/app.ts" }],
+      live: ["src/app.ts#App", "src/app.ts#logo"],
+      candidates: [],
+      unusedFiles: [],
+    },
+    { assets: true },
+  );
+  assert.deepEqual(
+    scoped.blockers.map((blocker) => [blocker.kind, blocker.file]),
+    [["asset-dynamic-url", "src/app.ts"]],
+  );
+  assert.match(scoped.blockers[0].reason, /docs\//);
+  assert.deepEqual(scoped.candidates.map((candidate) => candidate.key), ["unused.png"]);
+
+  writeFileSync(
+    join(root, "src/app.ts"),
+    'export function App(path: string) { return new URL(path, import.meta.url); }\n',
+  );
+  const global = analyzeSurface(root, { files: [{ path: "src/app.ts" }] }, { assets: true });
+  assert.deepEqual(global.candidates, []);
+  assert.equal(global.blockers.length, 1);
+  assert.match(global.blockers[0].reason, /constructed dynamically/);
+});
+
+test("comments and dead-module mentions do not protect an asset", (t) => {
+  const root = workspace(t, {
+    "public/mentioned.png": "x",
+    "src/app.ts": [
+      "// /mentioned.png mentioned.png",
+      'const note = "mentioned.png";',
+      "export const value = note.length;",
+      "",
+    ].join("\n"),
+  });
+  const dead = analyzeSurface(
+    root,
+    {
+      files: [{ path: "src/app.ts" }],
+      live: ["src/app.ts#value"],
+      candidates: [],
+      unusedFiles: ["src/app.ts"],
+    },
+    { assets: true },
+  );
+  assert.deepEqual(dead.candidates.map((candidate) => candidate.key), ["mentioned.png"]);
+  assert.deepEqual(dead.candidates[0].deadReferrers, ["src/app.ts"]);
+});
