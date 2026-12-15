@@ -14,7 +14,7 @@ const failures = [];
 const analysisKeys = [
   "include", "ignore", "tsconfig", "entryPolicy", "testEntries", "includeGenerated",
   "clientBoundaryPolicy", "serverActionPolicy", "publicApi", "generated", "batchPolicy",
-  "entryAdapters",
+  "entryAdapters", "componentProps",
 ];
 const schemaDefault = (key) => {
   const property = schema.properties[key];

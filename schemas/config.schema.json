@@ -142,6 +142,10 @@
     "suppressions": {
       "$ref": "#/$defs/suppressions",
       "description": "Suppression and baseline policy. Defaults: enabled true, requireReason true, baseline null."
+    },
+    "componentProps": {
+      "$ref": "#/$defs/componentProps",
+      "description": "React component-prop diagnostic policy. Defaults: extensionProps [], defaultedAdvisory false."
     }
   },
   "$defs": {
@@ -356,6 +360,24 @@
         "name": { "type": "string", "minLength": 1 },
         "include": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "denyImports": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "componentProps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extensionProps": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "pattern": "^[^*\\s]*(?:\\*[^*\\s]*)?$" },
+          "uniqueItems": true,
+          "default": [],
+          "description": "Prop names or patterns treated as intentional extension points. Supports exact names, one wildcard such as aria-*, and Component:prop qualification."
+        },
+        "defaultedAdvisory": {
+          "type": "boolean",
+          "default": false,
+          "description": "Report optional props with a component default that no known render site supplies as an advisory warning."
+        }
       }
     }
   },

@@ -235,6 +235,8 @@ impl<'a> Builder<'a> {
             });
 
         timed!(timing, "prop_report", {
+            let extension_props = &self.config.component_props.extension_props;
+            let defaulted_advisory = self.config.component_props.defaulted_advisory;
             for summary in summaries.iter() {
                 if summary.parse_status != ParseStatus::Ok || summary.component_contracts.is_empty()
                 {
@@ -285,14 +287,12 @@ impl<'a> Builder<'a> {
                         .flat_map(|site| site.supplied.iter().map(String::as_str))
                         .collect();
                     for prop in &contract.props {
-                        // A prop with a component-defined default is never
-                        // actionable: every render site may omit it safely,
-                        // and reporting it at every component drowns the
-                        // diagnostics that matter.
                         if !prop.optional
                             || !prop.used
-                            || prop.has_default
                             || supplied.contains(prop.name.as_str())
+                            || extension_props.iter().any(|pattern| {
+                                extension_prop_matches(pattern, &contract.component, &prop.name)
+                            })
                         {
                             continue;
                         }
@@ -300,6 +300,24 @@ impl<'a> Builder<'a> {
                             1 => "its only known render site does not supply it".to_string(),
                             count => format!("none of its {count} known render sites supply it"),
                         };
+                        if prop.has_default {
+                            if defaulted_advisory {
+                                diagnostics.push(
+                                    Diagnostic::warning(
+                                        shrike_core::DiagnosticCategory::React,
+                                        true,
+                                        "defaulted_component_prop_unused",
+                                        format!(
+                                            "`{}` defaults optional prop `{}` but {sites}; review whether the override is ever used",
+                                            contract.component, prop.name
+                                        ),
+                                    )
+                                    .in_file(&summary.path)
+                                    .at(prop.span),
+                                );
+                            }
+                            continue;
+                        }
                         diagnostics.push(
                             Diagnostic::warning(
                                 shrike_core::DiagnosticCategory::React,
@@ -443,6 +461,24 @@ impl<'a> Builder<'a> {
             }
         }
         surface
+    }
+}
+
+fn extension_prop_matches(pattern: &str, component: &str, prop: &str) -> bool {
+    let (component_filter, prop_pattern) = match pattern.split_once(':') {
+        Some((component, prop)) => (Some(component), prop),
+        None => (None, pattern),
+    };
+    if component_filter.is_some_and(|expected| expected != component) {
+        return false;
+    }
+    match prop_pattern.split_once('*') {
+        Some((prefix, suffix)) => {
+            prop.len() >= prefix.len() + suffix.len()
+                && prop.starts_with(prefix)
+                && prop.ends_with(suffix)
+        }
+        None => prop_pattern == prop,
     }
 }
 
@@ -1099,5 +1135,184 @@ export { Card as default };
             ),
         ]);
         assert!(absent(&snapshot).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use std::fs;
+
+    use shrike_core::{ComponentPropsPolicy, EngineConfig};
+    use tempfile::tempdir;
+
+    use super::extension_prop_matches;
+    use crate::discovery::analyze_paths;
+    use crate::types::GraphSnapshot;
+
+    fn snapshot_with(
+        files: &[(&str, &str)],
+        component_props: ComponentPropsPolicy,
+    ) -> GraphSnapshot {
+        let directory = tempdir().expect("tempdir");
+        for (path, content) in files {
+            let full = directory.path().join(path);
+            if let Some(parent) = full.parent() {
+                fs::create_dir_all(parent).expect("create parents");
+            }
+            fs::write(full, content).expect("write fixture");
+        }
+        let paths: Vec<String> = files.iter().map(|(path, _)| (*path).to_string()).collect();
+        let config = EngineConfig {
+            component_props,
+            ..EngineConfig::default()
+        };
+        analyze_paths(directory.path(), &config, &paths)
+    }
+
+    fn diagnostic_codes(snapshot: &GraphSnapshot) -> Vec<(&str, &str)> {
+        snapshot
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| {
+                diagnostic.code == "absent_component_prop"
+                    || diagnostic.code == "defaulted_component_prop_unused"
+            })
+            .map(|diagnostic| (diagnostic.code.as_str(), diagnostic.message.as_str()))
+            .collect()
+    }
+
+    const REACT: &str = r#"{"name":"probe","private":true,"main":"src/index.tsx","dependencies":{"react":"^19.0.0"}}"#;
+
+    const CARD: &str = r#"
+export function Card({
+  title,
+  className,
+  flag,
+  emptyMessage = "none",
+}: {
+  title: string;
+  className?: string;
+  flag?: boolean;
+  emptyMessage?: string;
+}) {
+  return <p className={className}>{title}{flag ? emptyMessage : ""}</p>;
+}
+"#;
+
+    fn files() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("package.json", REACT),
+            ("src/Card.tsx", CARD),
+            (
+                "src/index.tsx",
+                "import { Card } from \"./Card\";\nexport const app = <Card title=\"x\" />;\n",
+            ),
+        ]
+    }
+
+    #[test]
+    fn extension_prop_patterns_match_exact_wildcard_and_qualified() {
+        assert!(extension_prop_matches("className", "Card", "className"));
+        assert!(!extension_prop_matches(
+            "className",
+            "Card",
+            "classNameExtra"
+        ));
+        assert!(extension_prop_matches("aria-*", "Card", "aria-label"));
+        assert!(extension_prop_matches("aria-*", "Card", "aria-"));
+        assert!(!extension_prop_matches("aria-*", "Card", "data-label"));
+        assert!(extension_prop_matches("*-slot", "Card", "header-slot"));
+        assert!(!extension_prop_matches(
+            "*-slot",
+            "Card",
+            "header-slot-extra"
+        ));
+        assert!(extension_prop_matches("Card:flag", "Card", "flag"));
+        assert!(!extension_prop_matches("Row:flag", "Card", "flag"));
+        assert!(extension_prop_matches("Card:aria-*", "Card", "aria-hidden"));
+        assert!(!extension_prop_matches("Card:aria-*", "Row", "aria-hidden"));
+        assert!(!extension_prop_matches(
+            "Card:aria-*",
+            "Card",
+            "data-hidden"
+        ));
+    }
+
+    #[test]
+    fn default_config_reports_non_defaulted_absent_props_unchanged() {
+        let snapshot = snapshot_with(&files(), ComponentPropsPolicy::default());
+        let findings = diagnostic_codes(&snapshot);
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(
+            findings
+                .iter()
+                .all(|(code, _)| *code == "absent_component_prop")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|(_, message)| message.contains("`className`"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|(_, message)| message.contains("`flag`"))
+        );
+    }
+
+    #[test]
+    fn configured_extension_props_are_hidden_while_other_absent_props_remain() {
+        let policy = ComponentPropsPolicy {
+            extension_props: vec!["className".into(), "Card:aria-*".into()],
+            defaulted_advisory: false,
+        };
+        let snapshot = snapshot_with(&files(), policy);
+        let findings = diagnostic_codes(&snapshot);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].1.contains("`flag`"));
+        assert!(!findings[0].1.contains("`className`"));
+    }
+
+    #[test]
+    fn defaulted_advisory_reports_never_supplied_defaulted_props_only_when_enabled() {
+        let policy = ComponentPropsPolicy {
+            extension_props: vec!["className".into()],
+            defaulted_advisory: true,
+        };
+        let snapshot = snapshot_with(&files(), policy);
+        let findings = diagnostic_codes(&snapshot);
+        let defaulted: Vec<_> = findings
+            .iter()
+            .filter(|(code, _)| *code == "defaulted_component_prop_unused")
+            .collect();
+        assert_eq!(defaulted.len(), 1, "{findings:?}");
+        assert!(defaulted[0].1.contains("`emptyMessage`"));
+        assert!(
+            snapshot
+                .candidates
+                .iter()
+                .all(|key| !key.contains("emptyMessage"))
+        );
+
+        let supplied = snapshot_with(
+            &[
+                ("package.json", REACT),
+                ("src/Card.tsx", CARD),
+                (
+                    "src/index.tsx",
+                    "import { Card } from \"./Card\";\nexport const app = <Card title=\"x\" className=\"a\" emptyMessage=\"empty\" />;\n",
+                ),
+            ],
+            ComponentPropsPolicy {
+                extension_props: vec!["className".into()],
+                defaulted_advisory: true,
+            },
+        );
+        assert!(
+            diagnostic_codes(&supplied)
+                .iter()
+                .all(|(code, message)| *code != "defaulted_component_prop_unused"
+                    && !message.contains("emptyMessage"))
+        );
     }
 }
