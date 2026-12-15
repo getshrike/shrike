@@ -238,10 +238,79 @@ for (const scenario of manifest("fixtures/surface").scenarios) {
   }
 }
 
+// Route caller analysis. Orphan routes projected from dead-only static callers
+// stay blocked with route and external-caller gaps; build-evidence route
+// candidates and the opt-in route analysis share the same unused-route kind.
+const { analyzeRouteCallers } = await import("../packages/cli/src/route-callers.ts");
+for (const scenario of manifest("fixtures/routes").scenarios) {
+  checked += 1;
+  const label = `routes/${scenario.id}`;
+  try {
+    const rootPath = join(root, scenario.root);
+    const snapshot = await analyze(scenario.root, `routes-${scenario.id}`);
+    const build = JSON.parse(readFileSync(join(rootPath, scenario.build), "utf8"));
+    const routeCallers = await analyzeRouteCallers(rootPath, snapshot);
+    const actualOrphans = routeCallers.orphans.map((orphan) => ({
+      file: orphan.file,
+      route: orphan.route,
+      methods: orphan.methods,
+      deadReferrers: orphan.deadReferrers,
+    }));
+    if (!same(actualOrphans, scenario.expect.orphans)) {
+      fail(label, `orphans ${JSON.stringify(actualOrphans)} !== ${JSON.stringify(scenario.expect.orphans)}`);
+    }
+    const projection = await request("cleanup", {
+      snapshot,
+      options: {
+        includeKinds: [],
+        excludeKinds: [],
+        requireRemovalAssertion: true,
+        guardAndGo: true,
+        routes: true,
+        builtRoutes: [...new Set(build.routes.map((route) => route.route))].sort(),
+        builtRouteFiles: [
+          ...new Set([
+            ...build.files,
+            ...build.routes.flatMap((route) => route.files),
+          ]),
+        ].sort(),
+        orphanRoutes: routeCallers.orphans,
+        routeDiagnostics: routeCallers.diagnostics,
+      },
+    });
+    const candidates = projection.candidates
+      .filter((candidate) => candidate.kind === "unused-route")
+      .map((candidate) => {
+        const gapKinds = candidate.gaps.map((gap) => gap.kind).sort();
+        const routeEvidence = candidate.evidence.find((item) => item.kind === "route-references");
+        return {
+          subject: candidate.subject,
+          kind: candidate.kind,
+          action: candidate.action,
+          confidence: candidate.confidence,
+          gaps: gapKinds,
+          ...(routeEvidence ? { evidence: { "route-references": routeEvidence.detail } } : {}),
+        };
+      });
+    if (!same(candidates, scenario.expect.candidates)) {
+      fail(label, `candidates ${JSON.stringify(candidates)} !== ${JSON.stringify(scenario.expect.candidates)}`);
+    }
+    const diagnosticCodes = [...new Set(projection.diagnostics.map((item) => item.code))].sort();
+    if (!same(diagnosticCodes, scenario.expect.diagnostics)) {
+      fail(label, `diagnostics ${JSON.stringify(diagnosticCodes)} !== ${JSON.stringify(scenario.expect.diagnostics)}`);
+    }
+    if (JSON.stringify(projection).includes(root)) {
+      fail(label, "projection leaks an absolute path");
+    }
+  } catch (error) {
+    fail(label, error instanceof Error ? error.message : String(error));
+  }
+}
+
 rmSync(cacheRoot, { recursive: true, force: true });
 if (failures.length > 0) {
   for (const failure of failures) console.error(`FAIL ${failure}`);
   console.error(`FAIL: ${failures.length} cleanup fixture assertion(s)`);
   process.exit(1);
 }
-console.log(`OK: ${checked} cleanup, guard, coverage, and surface fixtures`);
+console.log(`OK: ${checked} cleanup, guard, coverage, surface, and route fixtures`);

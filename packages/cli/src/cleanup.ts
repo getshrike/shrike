@@ -92,6 +92,8 @@ export interface CleanupOptions {
   routes?: boolean;
   builtRoutes?: string[];
   builtRouteFiles?: string[];
+  orphanRoutes?: OrphanRouteRecord[];
+  routeDiagnostics?: string[];
   dependencies?: DependencyCandidate[];
   misplacedDependencies?: MisplacedDependencyCandidate[];
   flags?: FlagCandidate[];
@@ -119,6 +121,8 @@ export const DEFAULT_CLEANUP_OPTIONS = {
   routes: false,
   builtRoutes: [] as string[],
   builtRouteFiles: [] as string[],
+  orphanRoutes: [] as OrphanRouteRecord[],
+  routeDiagnostics: [] as string[],
   dependencies: [] as DependencyCandidate[],
   misplacedDependencies: [] as MisplacedDependencyCandidate[],
   flags: [] as FlagCandidate[],
@@ -135,6 +139,14 @@ function cleanupOptionsPayload(options: CleanupOptions): Record<string, unknown>
     if (value !== undefined) merged[key] = value;
   }
   return merged;
+}
+
+export interface OrphanRouteRecord {
+  file: string;
+  route: string;
+  methods: string[];
+  deadReferrers: string[];
+  detail: string;
 }
 
 export interface CoverageEvidence {
@@ -337,6 +349,9 @@ export async function projectCleanupForRoot(
   const routeEvidence = withValue === "routes"
     ? await loadRouteEvidence(root, snapshot, config, buildPath)
     : undefined;
+  const routeCallers = withValue === "routes"
+    ? await (await import("./route-callers.ts")).analyzeRouteCallers(root, snapshot)
+    : { orphans: [], diagnostics: [] };
   const surface = await surfaceEvidenceFor(root, snapshot, config, withValue);
   const projection = await projectCleanup(
     snapshot,
@@ -349,6 +364,8 @@ export async function projectCleanupForRoot(
       routes: withValue === "routes",
       builtRoutes: routeEvidence?.routes ?? [],
       builtRouteFiles: routeEvidence?.files ?? [],
+      orphanRoutes: routeCallers.orphans,
+      routeDiagnostics: routeCallers.diagnostics,
       dependencies: dependencyCandidates(dependencies),
       misplacedDependencies: misplacedDependencyCandidates(dependencies),
       flags,
