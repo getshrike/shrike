@@ -123,6 +123,7 @@ just one fixture.
 | Fix | Behavior it established | Evidence | Class |
 | --- | --- | --- | --- |
 | `f116968` CLI version aliases and allow-dirty | `--version` and `-v` print the same report as `version`, and surface cleanup accepts `--allow-dirty` like other clean paths. | `packages/cli/test/version-surface-dirty.test.mjs` | regression |
+| `b56cdf0` plan symbol totals | Plans, batches, human output, commit messages, and PR summaries count real symbols and exclude synthetic `#__module__` markers. | `packages/cli/test/current-state.test.mjs` | regression |
 
 ## Coverage contract
 
