@@ -1,6 +1,7 @@
 import { formatCount, writeHuman } from "./output.ts";
 import { COMMAND_SPECS } from "./commands/spec.ts";
 import { VERSION } from "./version.ts";
+import { countRealSymbols } from "./report/metrics.ts";
 import type { DeltaReport, Plan } from "./cli-types.ts";
 
 export function renderDelta(delta: DeltaReport): void {
@@ -20,7 +21,7 @@ export function renderDelta(delta: DeltaReport): void {
 export function renderPlan(plan: Plan): void {
   writeHuman(`Plan ${plan.id}: ${plan.totals.symbols} symbols, ${plan.totals.files} files, ${plan.totals.lines} lines`);
   for (const batch of plan.batches) {
-    writeHuman(`  ${batch.id}: ${batch.symbols.length} symbols, ${batch.files.length} files, ${batch.lines} lines`);
+    writeHuman(`  ${batch.id}: ${countRealSymbols(batch.symbols)} symbols, ${batch.files.length} files, ${batch.lines} lines`);
   }
   if (plan.blocked.length > 0) writeHuman(`Blocked: ${formatCount(plan.blocked.length, "item")}`);
 }

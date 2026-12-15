@@ -30,6 +30,7 @@ import {
 import { applySymbols, applySymbolsDetailed, contentLineCount, writePatch } from "../apply.ts";
 import { createRemovalAssertion } from "../assertion.ts";
 import { renderPlan } from "../render.ts";
+import { countRealSymbols } from "../report/metrics.ts";
 import type { Plan, Snapshot } from "../cli-types.ts";
 
 export interface CleanupPreparation {
@@ -769,8 +770,8 @@ export async function runCleanup(
             outcome = "rejected";
             continue;
           }
-          commitAll(workingRoot, `shrike: remove ${batch.symbols.length} dead symbols (${batch.id})`);
-          verifiedSymbols += batch.symbols.length;
+          commitAll(workingRoot, `shrike: remove ${countRealSymbols(batch.symbols)} dead symbols (${batch.id})`);
+          verifiedSymbols += countRealSymbols(batch.symbols);
           const committedOutcome = unverified.length > 0 ? unverifiedOutcome(unverified) : "verified";
           if (committedOutcome !== "verified") outcome = committedOutcome;
           const receipt = make({ ...batch, lines: applied.lines }, assertion ? [...applied.compared, assertion.check] : applied.compared, committedOutcome, activePatch, unverified.length > 0 ? unverifiedRejections(batch, unverified) : [], undefined, deletion, assertion?.reference);
@@ -779,7 +780,7 @@ export async function runCleanup(
             if (unverified.length > 0) {
               writeHuman(`Shrike: committed ${batch.id} with unverified checks accepted (${unverified.map((check) => check.name).join(", ")}).`);
             } else {
-              writeHuman(`Verified ${batch.id}: ${batch.symbols.length} symbols, ${batch.files.length} files.`);
+              writeHuman(`Verified ${batch.id}: ${countRealSymbols(batch.symbols)} symbols, ${batch.files.length} files.`);
             }
           }
           continue;
@@ -832,8 +833,8 @@ export async function runCleanup(
               outcome = "rejected";
               continue;
             }
-            commitAll(workingRoot, `shrike: remove ${batch.symbols.length} dead symbols (${batch.id})`);
-            verifiedSymbols += batch.symbols.length;
+            commitAll(workingRoot, `shrike: remove ${countRealSymbols(batch.symbols)} dead symbols (${batch.id})`);
+            verifiedSymbols += countRealSymbols(batch.symbols);
             const retryOutcome = retryUnverified.length > 0 ? unverifiedOutcome(retryUnverified) : "flaky";
             if (retryOutcome === "known-failure" || retryOutcome === "skipped") outcome = retryOutcome;
             const receipt = make({ ...batch, lines: retry.lines }, retry.compared, retryOutcome, retryPatch, retryUnverified.length > 0 ? unverifiedRejections(batch, retryUnverified) : [], undefined, retryDeletion);
@@ -908,13 +909,13 @@ export async function runCleanup(
           outcome = "rejected";
           continue;
         }
-        commitAll(workingRoot, `shrike: remove ${remainder.length} dead symbols (${batch.id})`);
-        verifiedSymbols += remainder.length;
+        commitAll(workingRoot, `shrike: remove ${countRealSymbols(remainder)} dead symbols (${batch.id})`);
+        verifiedSymbols += countRealSymbols(remainder);
         const remainderOutcome = remainderUnverified.length > 0 ? unverifiedOutcome(remainderUnverified) : "verified";
         if (remainderOutcome !== "verified") outcome = remainderOutcome;
         const verifiedReceipt = make({ ...remainderBatch, lines: remainderRun.lines }, remainderRun.compared, remainderOutcome, remainderPatch, remainderUnverified.length > 0 ? unverifiedRejections(remainderBatch, remainderUnverified) : [], undefined, remainderDeletion);
         receipts.push(writeReceipt(root, verifiedReceipt));
-        if (!booleanFlag(args, "quiet") && !booleanFlag(args, "json")) writeHuman(`Verified ${remainder.length} of ${batch.symbols.length} symbols from ${batch.id}.`);
+        if (!booleanFlag(args, "quiet") && !booleanFlag(args, "json")) writeHuman(`Verified ${countRealSymbols(remainder)} of ${countRealSymbols(batch.symbols)} symbols from ${batch.id}.`);
       }
     } catch (error) {
       if (!(error instanceof RevertFailedError)) throw error;
@@ -987,7 +988,7 @@ export function openPullRequest(
   const receipts = receiptPaths.map((path) => readReceipt(path));
   const batches = receipts.map((receipt) => ({
     id: receipt.batch.id,
-    symbols: receipt.batch.symbols.length,
+    symbols: countRealSymbols(receipt.batch.symbols),
     files: receipt.batch.files.length,
     lines: receipt.batch.linesRemoved,
     outcome: receipt.outcome,
