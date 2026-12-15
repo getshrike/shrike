@@ -73,6 +73,7 @@
     "@shrike/reporters": "workspace:*",
     "@shrike/surface": "workspace:*",
     "@shrike/testkit": "workspace:*",
+    "@shrike/ts-runtime": "workspace:*",
     "@shrike/type-aware": "workspace:*",
     "@shrike/verifier": "workspace:*",
     "@types/node": "^24.0.0",

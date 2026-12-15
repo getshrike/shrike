@@ -52,7 +52,7 @@ function isolatedCli(directory) {
   cpSync(join(root, "packages", "cli", "package.json"), join(copy, "package.json"));
   const scope = join(copy, "node_modules", "@shrike");
   mkdirSync(scope, { recursive: true });
-  for (const name of ["agent", "protocol", "receipts", "testkit", "verifier"]) {
+  for (const name of ["agent", "protocol", "receipts", "testkit", "ts-runtime", "verifier"]) {
     symlinkSync(join(root, "packages", name), join(scope, name), "dir");
   }
   return join(copy, "src", "main.ts");
