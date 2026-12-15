@@ -1,0 +1,11 @@
+@theme inline {
+  --color-sidebar-primary: #111;
+  --font-heading: sans-serif;
+  --color-dead: #999;
+}
+
+@layer components {
+  .card {
+    color: var(--color-sidebar-primary);
+  }
+}

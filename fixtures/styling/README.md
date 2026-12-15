@@ -25,3 +25,14 @@ False-positive controls:
   `@keyframes` bodies, is kept; a declaration that shares its line with another
   declaration has no removal span.
 - Global CSS and unparsed component bodies stay advisory.
+
+`js-runtime` covers JavaScript and framework-driven styling usage:
+`next/font` `variable` options define `--font-*` tokens, `classList.add` marks
+`.theme-reveal` used, inline style object keys and `style.setProperty` define
+`--reveal-*`, and `getPropertyValue("--js-read")` reads a token while
+`getPropertyValue("--missing")` produces a broken-reference diagnostic.
+
+`theme` covers Tailwind v4 `@theme inline` tokens and `@layer` rules. Tokens
+consumed by generated utility classes (`bg-sidebar-primary`, `font-heading`)
+or live rule references stay protected; an unreferenced theme token remains an
+advisory finding in global CSS.

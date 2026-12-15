@@ -1,6 +1,6 @@
 //! CSS parsing and reference matching.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use rayon::prelude::*;
 use shrike_core::{FastSet, LineIndex, Span, fast_set, fast_set_with_capacity, hash_bytes};
@@ -31,6 +31,19 @@ struct CssDef {
     span: Span,
     removal_span: Option<Span>,
     module: bool,
+    /// True for a Tailwind v4 `@theme` token definition. Generated utilities
+    /// may consume these without a literal `var()` reference.
+    theme: bool,
+    /// Other custom properties referenced in this definition's value.
+    dependencies: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RuleTokenRef {
+    /// Class names in the rule's selector. Empty means a non-class rule that
+    /// is kept conservatively live.
+    classes: Vec<String>,
+    tokens: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +77,8 @@ struct Parsed {
     token_defs: Vec<CssDef>,
     vars: BTreeSet<String>,
     var_refs: Vec<(String, String, Span)>,
+    rule_token_refs: Vec<RuleTokenRef>,
+    applied_classes: BTreeSet<String>,
     composes: BTreeSet<String>,
     values: Vec<String>,
     animation_dynamic: bool,
@@ -643,6 +658,104 @@ fn next_rule_boundary(source: &str, start: usize, end: usize) -> Option<(usize, 
     None
 }
 
+fn add_apply_classes(body: &str, classes: &mut BTreeSet<String>) {
+    let mut rest = body;
+    while let Some(position) = rest.find("@apply") {
+        let after = &rest[position + "@apply".len()..];
+        let end = after.find([';', '}']).unwrap_or(after.len());
+        for token in after[..end].split_whitespace() {
+            if token == "!important" || token.starts_with('@') {
+                continue;
+            }
+            classes.insert(token.to_string());
+        }
+        rest = &after[end..];
+    }
+}
+
+fn theme_utility_prefixes(family: &str) -> Option<&'static [&'static str]> {
+    match family {
+        "color" => Some(&[
+            "bg",
+            "text",
+            "border",
+            "ring",
+            "outline",
+            "fill",
+            "stroke",
+            "from",
+            "via",
+            "to",
+            "divide",
+            "accent",
+            "caret",
+            "decoration",
+            "placeholder",
+            "shadow",
+            "inset-shadow",
+            "inset-ring",
+            "drop-shadow",
+        ]),
+        "font" => Some(&["font"]),
+        "text" => Some(&["text"]),
+        "tracking" => Some(&["tracking"]),
+        "leading" => Some(&["leading"]),
+        "radius" => Some(&["rounded"]),
+        "shadow" => Some(&["shadow"]),
+        "inset-shadow" => Some(&["inset-shadow"]),
+        "drop-shadow" => Some(&["drop-shadow"]),
+        "blur" => Some(&["blur"]),
+        "perspective" => Some(&["perspective"]),
+        "animate" => Some(&["animate"]),
+        "ease" => Some(&["ease"]),
+        "aspect" => Some(&["aspect"]),
+        _ => None,
+    }
+}
+
+fn class_core(class: &str) -> &str {
+    let last = class.rsplit(':').next().unwrap_or(class);
+    last.trim_start_matches('!').trim_start_matches('-')
+}
+
+fn class_matches_utility(classes: &BTreeSet<String>, utility: &str, suffix: &str) -> bool {
+    let base = if suffix.is_empty() {
+        utility.to_string()
+    } else {
+        format!("{utility}-{suffix}")
+    };
+    let slash = format!("{base}/");
+    classes.iter().any(|class| {
+        let core = class_core(class);
+        core == base || core.starts_with(&slash)
+    })
+}
+
+fn theme_token_live(def: &CssDef, classes: &BTreeSet<String>) -> bool {
+    if !def.theme {
+        return false;
+    }
+    let Some(stem) = def.name.strip_prefix("--") else {
+        return true;
+    };
+    let Some((family, suffix)) = stem.split_once('-') else {
+        // A bare `--spacing`-style namespace token can be consumed by
+        // generated spacing utilities; keep it conservatively live.
+        return true;
+    };
+    if family == "breakpoint" {
+        return classes
+            .iter()
+            .any(|class| class.split(':').any(|variant| variant == suffix));
+    }
+    let Some(prefixes) = theme_utility_prefixes(family) else {
+        return true;
+    };
+    prefixes
+        .iter()
+        .any(|utility| class_matches_utility(classes, utility, suffix))
+}
+
 fn parse_css(input: &CssInput) -> Parsed {
     let source = strip_comments(&input.source);
     let index = LineIndex::new(&input.source);
@@ -731,12 +844,21 @@ fn parse_range(
                             .then(|| whole_rule_span(source, index, segment, open, close))
                             .flatten(),
                         module,
+                        theme: false,
+                        dependencies: Vec::new(),
                     });
                 }
             }
-            for name in var_references(body) {
-                parsed.var_refs.push((name, input.path.clone(), span));
+            let refs = var_references(body);
+            for name in &refs {
+                parsed
+                    .var_refs
+                    .push((name.clone(), input.path.clone(), span));
             }
+            parsed.rule_token_refs.push(RuleTokenRef {
+                classes: Vec::new(),
+                tokens: refs,
+            });
         } else if selector.starts_with("@font-face") {
             let family = declarations(body, open + 1)
                 .into_iter()
@@ -755,13 +877,22 @@ fn parse_range(
                         .then(|| whole_rule_span(source, index, segment, open, close))
                         .flatten(),
                     module,
+                    theme: false,
+                    dependencies: Vec::new(),
                 });
             } else {
                 parsed.font_face_unparsed.push((input.path.clone(), span));
             }
-            for name in var_references(body) {
-                parsed.var_refs.push((name, input.path.clone(), span));
+            let refs = var_references(body);
+            for name in &refs {
+                parsed
+                    .var_refs
+                    .push((name.clone(), input.path.clone(), span));
             }
+            parsed.rule_token_refs.push(RuleTokenRef {
+                classes: Vec::new(),
+                tokens: refs,
+            });
         } else if selector.starts_with("@property") {
             if let Some(raw_name) = selector.split_whitespace().nth(1) {
                 let name = strip_quotes(raw_name).to_string();
@@ -775,13 +906,53 @@ fn parse_range(
                             .then(|| whole_rule_span(source, index, segment, open, close))
                             .flatten(),
                         module,
+                        theme: false,
+                        dependencies: var_references(body),
                     });
                 }
             }
-            for name in var_references(body) {
-                parsed.var_refs.push((name, input.path.clone(), span));
+            let refs = var_references(body);
+            for name in &refs {
+                parsed
+                    .var_refs
+                    .push((name.clone(), input.path.clone(), span));
             }
-        } else if selector.starts_with("@media") || selector.starts_with("@supports") {
+            parsed.rule_token_refs.push(RuleTokenRef {
+                classes: Vec::new(),
+                tokens: refs,
+            });
+        } else if selector.starts_with("@theme") {
+            for decl in declarations(body, open + 1) {
+                let value = &decl.value;
+                parsed.values.push(value.clone());
+                let refs = var_references(value);
+                for name in &refs {
+                    parsed
+                        .var_refs
+                        .push((name.clone(), input.path.clone(), span));
+                }
+                if decl.property.starts_with("--") {
+                    parsed.vars.insert(decl.property.clone());
+                    let declaration_span =
+                        index.span(&input.source, decl.start as u32, decl.end as u32);
+                    parsed.token_defs.push(CssDef {
+                        name: decl.property.clone(),
+                        file: input.path.clone(),
+                        span: declaration_span,
+                        removal_span: declaration_line_span(source, index, decl.start, decl.end),
+                        module,
+                        theme: true,
+                        dependencies: refs,
+                    });
+                }
+            }
+        } else if selector.starts_with("@media")
+            || selector.starts_with("@supports")
+            || selector.starts_with("@layer")
+            || selector.starts_with("@container")
+            || selector.starts_with("@scope")
+            || selector.starts_with("@document")
+        {
             let inner = parse_range(input, source, index, open + 1, close, false);
             parsed.classes.extend(inner.classes);
             parsed.blocks.extend(inner.blocks);
@@ -794,10 +965,63 @@ fn parse_range(
             parsed.token_defs.extend(inner.token_defs);
             parsed.vars.extend(inner.vars);
             parsed.var_refs.extend(inner.var_refs);
+            parsed.rule_token_refs.extend(inner.rule_token_refs);
+            parsed.applied_classes.extend(inner.applied_classes);
             parsed.composes.extend(inner.composes);
             parsed.values.extend(inner.values);
             parsed.animation_dynamic |= inner.animation_dynamic;
             parsed.font_family_dynamic |= inner.font_family_dynamic;
+        } else if selector.starts_with("@utility") {
+            let utility_name = selector
+                .split_whitespace()
+                .nth(1)
+                .map(|name| name.trim_start_matches('.'))
+                .filter(|name| !name.is_empty());
+            let mut rule_tokens = Vec::new();
+            for decl in declarations(body, open + 1) {
+                let value = &decl.value;
+                parsed.values.push(value.clone());
+                let refs = var_references(value);
+                for name in &refs {
+                    rule_tokens.push(name.clone());
+                    parsed
+                        .var_refs
+                        .push((name.clone(), input.path.clone(), span));
+                }
+                if decl.property.starts_with("--") {
+                    parsed.vars.insert(decl.property.clone());
+                    let declaration_span =
+                        index.span(&input.source, decl.start as u32, decl.end as u32);
+                    parsed.token_defs.push(CssDef {
+                        name: decl.property.clone(),
+                        file: input.path.clone(),
+                        span: declaration_span,
+                        removal_span: declaration_line_span(source, index, decl.start, decl.end),
+                        module,
+                        theme: false,
+                        dependencies: refs,
+                    });
+                }
+            }
+            if let Some(name) = utility_name {
+                parsed.classes.push(ClassDef {
+                    name: name.to_string(),
+                    file: input.path.clone(),
+                    span,
+                    removal_span: None,
+                    rule_classes: vec![name.to_string()],
+                    module,
+                });
+                parsed.rule_token_refs.push(RuleTokenRef {
+                    classes: vec![name.to_string()],
+                    tokens: rule_tokens,
+                });
+            } else {
+                parsed.rule_token_refs.push(RuleTokenRef {
+                    classes: Vec::new(),
+                    tokens: rule_tokens,
+                });
+            }
         } else if !selector.starts_with('@') {
             let selector_classes = classes_in_selector(&selector);
             let rule_classes: Vec<String> = selector_classes
@@ -808,6 +1032,8 @@ fn parse_range(
                 segment + (source[segment..open].len() - source[segment..open].trim_start().len());
             let removal_span = (top_level && selector_is_class_only(&selector))
                 .then(|| index.span(&input.source, selector_start as u32, (close + 1) as u32));
+            add_apply_classes(body, &mut parsed.applied_classes);
+            let mut rule_tokens = Vec::new();
             for (name, local) in &selector_classes {
                 parsed.classes.push(ClassDef {
                     name: name.clone(),
@@ -859,6 +1085,7 @@ fn parse_range(
                         parsed.composes.insert(name);
                     }
                 }
+                let refs = var_references(value);
                 if property.starts_with("--") {
                     parsed.vars.insert(property.clone());
                     let declaration_span =
@@ -869,12 +1096,21 @@ fn parse_range(
                         span: declaration_span,
                         removal_span: declaration_line_span(source, index, decl.start, decl.end),
                         module,
+                        theme: false,
+                        dependencies: refs.clone(),
                     });
                 }
-                for name in var_references(value) {
-                    parsed.var_refs.push((name, input.path.clone(), span));
+                for name in &refs {
+                    rule_tokens.push(name.clone());
+                    parsed
+                        .var_refs
+                        .push((name.clone(), input.path.clone(), span));
                 }
             }
+            parsed.rule_token_refs.push(RuleTokenRef {
+                classes: rule_classes.clone(),
+                tokens: rule_tokens,
+            });
             parsed.blocks.push(Block {
                 selector,
                 body: body.to_string(),
@@ -887,9 +1123,16 @@ fn parse_range(
             // as text so the reference checks fail closed instead of deleting
             // a definition this parser does not understand.
             parsed.values.push(body.to_string());
-            for name in var_references(body) {
-                parsed.var_refs.push((name, input.path.clone(), span));
+            let refs = var_references(body);
+            for name in &refs {
+                parsed
+                    .var_refs
+                    .push((name.clone(), input.path.clone(), span));
             }
+            parsed.rule_token_refs.push(RuleTokenRef {
+                classes: Vec::new(),
+                tokens: refs,
+            });
         }
         cursor = close + 1;
         segment = cursor;
@@ -897,47 +1140,316 @@ fn parse_range(
     parsed
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 struct Usage {
     classes: BTreeSet<String>,
     module_members: BTreeSet<String>,
     dynamic: bool,
     unparsed_component: bool,
+    /// CSS custom properties written from JavaScript (`setProperty`,
+    /// `next/font` variables, and string-literal object keys).
+    custom_property_definitions: BTreeSet<String>,
+    /// Literal JavaScript reads through `getPropertyValue("--x")`.
+    custom_property_reads: Vec<(String, String, Span)>,
+    /// Custom properties referenced inside class strings, for example
+    /// arbitrary Tailwind values such as `bg-[var(--brand)]`.
+    custom_property_uses: BTreeSet<String>,
+    /// A dynamic property name could inject any custom property, so token
+    /// deletions and broken-property reports fail closed.
+    property_dynamic: bool,
 }
 
-fn string_literals(source: &str) -> Vec<String> {
-    let mut values = Vec::new();
-    let mut index = 0;
-    while index < source.len() {
-        let ch = source[index..].chars().next().unwrap_or('\0');
-        if ch == '\'' || ch == '"' || ch == '`' {
-            let quote = ch;
-            let mut cursor = index + ch.len_utf8();
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TokenKind {
+    Ident(String),
+    Literal { value: String, dynamic: bool },
+    Number,
+    Punct(char),
+}
+
+#[derive(Clone, Debug)]
+struct Token {
+    kind: TokenKind,
+    start: usize,
+    end: usize,
+}
+
+/// Skip a quoted JavaScript string, returning the byte offset just past it.
+fn skip_js_quoted(source: &str, start: usize, quote: u8) -> usize {
+    let bytes = source.as_bytes();
+    let mut index = start + 1;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' {
+            index += 2;
+            continue;
+        }
+        if bytes[index] == quote {
+            return index + 1;
+        }
+        if bytes[index] == b'\n' && quote != b'`' {
+            return index;
+        }
+        index += 1;
+    }
+    index
+}
+
+/// A small lexer that removes comments and exposes string literals so the
+/// styling scanner never mistakes a method name inside a comment or string for
+/// source usage.
+fn tokenize_js(source: &str) -> Vec<Token> {
+    let bytes = source.as_bytes();
+    let mut tokens = Vec::new();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte.is_ascii_whitespace() {
+            index += 1;
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+            index += 2;
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            index += 2;
+            while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
+                index += 1;
+            }
+            index = (index + 2).min(bytes.len());
+            continue;
+        }
+        if byte == b'\'' || byte == b'"' || byte == b'`' {
+            let quote = byte;
+            let start = index;
+            index += 1;
             let mut value = String::new();
-            while let Some(next) = source[cursor..].chars().next() {
-                cursor += next.len_utf8();
-                if next == '\\' {
-                    if let Some(escaped) = source[cursor..].chars().next() {
-                        value.push(escaped);
-                        cursor += escaped.len_utf8();
+            let mut dynamic = false;
+            while index < bytes.len() {
+                let current = bytes[index];
+                if current == b'\\' {
+                    index += 1;
+                    if let Some(ch) = source[index..].chars().next() {
+                        value.push(match ch {
+                            'n' => '\n',
+                            'r' => '\r',
+                            't' => '\t',
+                            other => other,
+                        });
+                        index += ch.len_utf8();
                     }
                     continue;
                 }
-                if next == quote {
+                if quote == b'`' && current == b'$' && bytes.get(index + 1) == Some(&b'{') {
+                    dynamic = true;
+                    index += 2;
+                    let mut depth = 1usize;
+                    while index < bytes.len() && depth > 0 {
+                        match bytes[index] {
+                            b'\'' | b'"' | b'`' => {
+                                let inner = bytes[index];
+                                index = skip_js_quoted(source, index, inner);
+                            }
+                            b'/' if bytes.get(index + 1) == Some(&b'/') => {
+                                index += 2;
+                                while index < bytes.len() && bytes[index] != b'\n' {
+                                    index += 1;
+                                }
+                            }
+                            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                                index += 2;
+                                while index + 1 < bytes.len()
+                                    && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+                                {
+                                    index += 1;
+                                }
+                                index = (index + 2).min(bytes.len());
+                            }
+                            b'{' => {
+                                depth += 1;
+                                index += 1;
+                            }
+                            b'}' => {
+                                depth -= 1;
+                                index += 1;
+                            }
+                            _ => index += 1,
+                        }
+                    }
+                    continue;
+                }
+                if current == quote {
+                    index += 1;
                     break;
                 }
-                if next == '\n' {
-                    break;
-                }
-                value.push(next);
+                let ch = source[index..].chars().next().unwrap_or('\0');
+                value.push(ch);
+                index += ch.len_utf8();
             }
-            values.push(value);
-            index = cursor;
-        } else {
-            index += ch.len_utf8();
+            tokens.push(Token {
+                kind: TokenKind::Literal { value, dynamic },
+                start,
+                end: index,
+            });
+            continue;
+        }
+        if byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$' {
+            let start = index;
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric()
+                    || bytes[index] == b'_'
+                    || bytes[index] == b'$')
+            {
+                index += 1;
+            }
+            tokens.push(Token {
+                kind: TokenKind::Ident(source[start..index].to_string()),
+                start,
+                end: index,
+            });
+            continue;
+        }
+        if byte.is_ascii_digit() {
+            let start = index;
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric()
+                    || bytes[index] == b'.'
+                    || bytes[index] == b'_')
+            {
+                index += 1;
+            }
+            tokens.push(Token {
+                kind: TokenKind::Number,
+                start,
+                end: index,
+            });
+            continue;
+        }
+        let ch = source[index..].chars().next().unwrap_or('\0');
+        let width = ch.len_utf8();
+        tokens.push(Token {
+            kind: TokenKind::Punct(ch),
+            start: index,
+            end: index + width,
+        });
+        index += width;
+    }
+    tokens
+}
+
+fn token_is_punct(token: Option<&Token>, expected: char) -> bool {
+    matches!(token, Some(Token { kind: TokenKind::Punct(ch), .. }) if *ch == expected)
+}
+
+fn token_is_ident(token: Option<&Token>, expected: &str) -> bool {
+    matches!(token, Some(Token { kind: TokenKind::Ident(name), .. }) if name == expected)
+}
+
+fn matching_token(
+    tokens: &[Token],
+    open: usize,
+    open_char: char,
+    close_char: char,
+) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(open) {
+        if let TokenKind::Punct(ch) = token.kind {
+            if ch == open_char {
+                depth += 1;
+            } else if ch == close_char {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
         }
     }
-    values
+    None
+}
+
+fn token_arguments(tokens: &[Token], open: usize, close: usize) -> Vec<(usize, usize)> {
+    if open + 1 >= close {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    let mut start = open + 1;
+    let mut depth = 0usize;
+    let mut index = open + 1;
+    while index < close {
+        if let TokenKind::Punct(ch) = tokens[index].kind {
+            match ch {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    ranges.push((start, index));
+                    start = index + 1;
+                }
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    ranges.push((start, close));
+    ranges
+}
+
+/// A literal argument must contain exactly one non-interpolated string token.
+fn static_argument_token(tokens: &[Token], range: (usize, usize)) -> Option<(String, Span)> {
+    if range.1 != range.0 + 1 {
+        return None;
+    }
+    let token = tokens.get(range.0)?;
+    match &token.kind {
+        TokenKind::Literal {
+            value,
+            dynamic: false,
+        } => {
+            let span = Span::new(
+                u32::try_from(token.start).unwrap_or(0),
+                u32::try_from(token.end).unwrap_or(0),
+                1,
+                1,
+            );
+            Some((value.clone(), span))
+        }
+        _ => None,
+    }
+}
+
+fn method_call_arguments(tokens: &[Token], method: &str) -> Vec<(usize, usize)> {
+    let mut calls = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        if !token_is_punct(Some(token), '.') {
+            continue;
+        }
+        if !token_is_ident(tokens.get(index + 1), method) {
+            continue;
+        }
+        let mut cursor = index + 2;
+        if token_is_punct(tokens.get(cursor), '?') && token_is_punct(tokens.get(cursor + 1), '.') {
+            cursor += 2;
+        }
+        if !token_is_punct(tokens.get(cursor), '(') {
+            continue;
+        }
+        if let Some(close) = matching_token(tokens, cursor, '(', ')') {
+            calls.push((cursor, close));
+        }
+    }
+    calls
+}
+
+fn is_custom_property_name(name: &str) -> bool {
+    name.starts_with("--")
+        && name.len() > 2
+        && name[2..]
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || !ch.is_ascii())
 }
 
 fn add_class_tokens(usage: &mut Usage, value: &str) {
@@ -945,6 +1457,222 @@ fn add_class_tokens(usage: &mut Usage, value: &str) {
         if !token.is_empty() && !token.contains('$') && !token.contains('{') {
             usage.classes.insert(token.to_string());
         }
+        for name in var_references(token) {
+            usage.custom_property_uses.insert(name);
+        }
+    }
+}
+
+fn add_class_list_call(
+    usage: &mut Usage,
+    tokens: &[Token],
+    method: &str,
+    open: usize,
+    close: usize,
+) {
+    for (argument_index, range) in token_arguments(tokens, open, close).into_iter().enumerate() {
+        if method == "toggle" && argument_index > 0 {
+            // `toggle(token, force)` takes a boolean condition, not a class.
+            continue;
+        }
+        if let Some((value, _)) = static_argument_token(tokens, range) {
+            add_class_tokens(usage, &value);
+        } else {
+            let empty = range.1 <= range.0;
+            if method == "toggle" && argument_index == 0 && empty {
+                continue;
+            }
+            usage.dynamic = true;
+        }
+    }
+}
+
+fn add_static_strings_in_range(usage: &mut Usage, tokens: &[Token], start: usize, end: usize) {
+    for token in &tokens[start..end.min(tokens.len())] {
+        if let TokenKind::Literal { value, dynamic } = &token.kind {
+            add_class_tokens(usage, value);
+            if *dynamic {
+                usage.dynamic = true;
+            }
+            for name in var_references(value) {
+                usage.custom_property_uses.insert(name);
+            }
+        }
+    }
+}
+
+fn next_font_bindings(tokens: &[Token]) -> (BTreeSet<String>, BTreeSet<String>, bool) {
+    let mut bindings = BTreeSet::new();
+    let mut namespaces = BTreeSet::new();
+    let mut direct_require = false;
+    for (position, token) in tokens.iter().enumerate() {
+        if token_is_ident(Some(token), "import") {
+            if token_is_punct(tokens.get(position + 1), '(')
+                || token_is_punct(tokens.get(position + 1), '.')
+            {
+                continue;
+            }
+            let mut cursor = position + 1;
+            let mut depth = 0usize;
+            let mut from = None;
+            while cursor < tokens.len() {
+                match tokens[cursor].kind {
+                    TokenKind::Punct(';') if depth == 0 => break,
+                    TokenKind::Punct('{') => depth += 1,
+                    TokenKind::Punct('}') => depth = depth.saturating_sub(1),
+                    TokenKind::Ident(ref name) if name == "from" && depth == 0 => {
+                        from = Some(cursor);
+                        break;
+                    }
+                    _ => {}
+                }
+                cursor += 1;
+            }
+            let Some(from) = from else { continue };
+            let Some(Token {
+                kind:
+                    TokenKind::Literal {
+                        value,
+                        dynamic: false,
+                    },
+                ..
+            }) = tokens.get(from + 1)
+            else {
+                continue;
+            };
+            if value != "next/font/google" && value != "next/font/local" {
+                continue;
+            }
+            let mut cursor = position + 1;
+            while cursor < from {
+                match &tokens[cursor].kind {
+                    TokenKind::Punct('{') => {
+                        cursor += 1;
+                        while cursor < from && !token_is_punct(tokens.get(cursor), '}') {
+                            if token_is_punct(tokens.get(cursor), ',')
+                                || token_is_ident(tokens.get(cursor), "type")
+                            {
+                                cursor += 1;
+                                continue;
+                            }
+                            if let TokenKind::Ident(name) = &tokens[cursor].kind {
+                                cursor += 1;
+                                if token_is_ident(tokens.get(cursor), "as") {
+                                    cursor += 1;
+                                    if let Some(Token {
+                                        kind: TokenKind::Ident(alias),
+                                        ..
+                                    }) = tokens.get(cursor)
+                                    {
+                                        bindings.insert(alias.clone());
+                                        cursor += 1;
+                                    }
+                                } else {
+                                    bindings.insert(name.clone());
+                                }
+                            } else {
+                                cursor += 1;
+                            }
+                        }
+                        cursor += 1;
+                    }
+                    TokenKind::Punct('*') => {
+                        if token_is_ident(tokens.get(cursor + 1), "as") {
+                            if let Some(Token {
+                                kind: TokenKind::Ident(namespace),
+                                ..
+                            }) = tokens.get(cursor + 2)
+                            {
+                                namespaces.insert(namespace.clone());
+                            }
+                            cursor += 3;
+                        } else {
+                            cursor += 1;
+                        }
+                    }
+                    TokenKind::Ident(name) if name != "type" => {
+                        bindings.insert(name.clone());
+                        cursor += 1;
+                    }
+                    _ => cursor += 1,
+                }
+            }
+            continue;
+        }
+        let TokenKind::Literal {
+            value,
+            dynamic: false,
+        } = &token.kind
+        else {
+            continue;
+        };
+        if value != "next/font/google" && value != "next/font/local" {
+            continue;
+        }
+        if !token_is_punct(tokens.get(position.wrapping_sub(1)), '(')
+            || !token_is_ident(tokens.get(position.wrapping_sub(2)), "require")
+        {
+            continue;
+        }
+        if token_is_punct(tokens.get(position + 1), ')')
+            && token_is_punct(tokens.get(position + 2), '(')
+        {
+            direct_require = true;
+        }
+        // `const Inter = require(...)` / `const { Inter } = require(...)`.
+        if token_is_punct(tokens.get(position.wrapping_sub(3)), '=') {
+            let binding = position.wrapping_sub(4);
+            if let Some(Token {
+                kind: TokenKind::Ident(name),
+                ..
+            }) = tokens.get(binding)
+            {
+                bindings.insert(name.clone());
+            } else if token_is_punct(tokens.get(binding), '}') {
+                let mut cursor = binding;
+                while cursor > 0 && !token_is_punct(tokens.get(cursor), '{') {
+                    if let Some(Token {
+                        kind: TokenKind::Ident(name),
+                        ..
+                    }) = tokens.get(cursor)
+                        && name != "type"
+                        && name != "as"
+                    {
+                        bindings.insert(name.clone());
+                    }
+                    cursor -= 1;
+                }
+            }
+        }
+    }
+    (bindings, namespaces, direct_require)
+}
+
+fn collect_next_font_variables(
+    tokens: &[Token],
+    start: usize,
+    end: usize,
+    variables: &mut BTreeSet<String>,
+) {
+    let mut cursor = start;
+    while cursor < end.min(tokens.len()) {
+        let is_variable_key = token_is_ident(tokens.get(cursor), "variable")
+            || matches!(&tokens[cursor].kind, TokenKind::Literal { value, dynamic: false } if value == "variable");
+        if is_variable_key
+            && token_is_punct(tokens.get(cursor + 1), ':')
+            && let Some(Token {
+                kind:
+                    TokenKind::Literal {
+                        value,
+                        dynamic: false,
+                    },
+                ..
+            }) = tokens.get(cursor + 2)
+            && is_custom_property_name(value)
+        {
+            variables.insert(value.clone());
+        }
+        cursor += 1;
     }
 }
 
@@ -960,85 +1688,339 @@ fn scan_source(input: &CssInput) -> Usage {
         usage.unparsed_component = true;
         return usage;
     }
-    // className / class attributes.
-    for marker in ["className=", "class=", "class:"] {
-        let mut rest = source.as_str();
-        while let Some(position) = rest.find(marker) {
-            rest = &rest[position + marker.len()..];
-            let trimmed = rest.trim_start();
-            if let Some(quote) = trimmed.chars().next() {
-                if quote == '"' || quote == '\'' {
-                    if let Some(end) = trimmed[1..].find(quote) {
-                        add_class_tokens(&mut usage, &trimmed[1..1 + end]);
-                    }
-                } else if quote == '{' {
-                    // A static template or string inside braces.
-                    let inner = &trimmed[1..];
-                    if let Some(end) = inner.find('}') {
-                        for value in string_literals(&inner[..end]) {
-                            add_class_tokens(&mut usage, &value);
-                        }
-                    }
+    let tokens = tokenize_js(source);
+    let index = LineIndex::new(source);
+
+    // `className="a b"`, `className={'a'}`, `className={cn('a', 'b')}`.
+    for (position, token) in tokens.iter().enumerate() {
+        let Some(name) = (match &token.kind {
+            TokenKind::Ident(name) => Some(name.as_str()),
+            _ => None,
+        }) else {
+            continue;
+        };
+        if !matches!(name, "className" | "class") {
+            continue;
+        }
+        if token_is_punct(tokens.get(position.wrapping_sub(1)), '.') {
+            continue;
+        }
+        if !token_is_punct(tokens.get(position + 1), '=') {
+            continue;
+        }
+        let value_position = position + 2;
+        match tokens.get(value_position).map(|token| &token.kind) {
+            Some(TokenKind::Literal { value, dynamic }) => {
+                add_class_tokens(&mut usage, value);
+                if *dynamic {
+                    usage.dynamic = true;
                 }
             }
-        }
-    }
-    // CSS Module member access.
-    for marker in ["styles.", "classes."] {
-        let mut rest = source.as_str();
-        while let Some(position) = rest.find(marker) {
-            rest = &rest[position + marker.len()..];
-            let name: String = rest
-                .chars()
-                .take_while(|ch| ch.is_alphanumeric() || *ch == '_' || *ch == '-')
-                .collect();
-            if !name.is_empty() {
-                usage.module_members.insert(name);
-            }
-        }
-    }
-    // `styles["name"]` is static; `styles[key]` is dynamic.
-    for marker in ["styles[", "classes["] {
-        let mut rest = source.as_str();
-        while let Some(position) = rest.find(marker) {
-            rest = &rest[position + marker.len()..];
-            let trimmed = rest.trim_start();
-            let quote = trimmed.chars().next();
-            if quote == Some('"') || quote == Some('\'') {
-                if let Some(end) = trimmed[1..].find(quote.unwrap_or('\'')) {
-                    usage.module_members.insert(trimmed[1..1 + end].to_string());
+            Some(TokenKind::Punct('{')) => {
+                if let Some(close) = matching_token(&tokens, value_position, '{', '}') {
+                    add_static_strings_in_range(&mut usage, &tokens, value_position + 1, close);
                 }
+            }
+            _ => {}
+        }
+    }
+
+    // CSS Module member access: `styles.name`, `classes["name"]`.
+    for (position, token) in tokens.iter().enumerate() {
+        let TokenKind::Ident(name) = &token.kind else {
+            continue;
+        };
+        if name != "styles" && name != "classes" {
+            continue;
+        }
+        if token_is_punct(tokens.get(position.wrapping_sub(1)), '.') {
+            // `object.styles.foo` is still a member access on the object
+            // named `styles`; keep the previous behavior and scan it.
+        }
+        if token_is_punct(tokens.get(position + 1), '.') {
+            if let Some(Token {
+                kind: TokenKind::Ident(member),
+                ..
+            }) = tokens.get(position + 2)
+            {
+                usage.module_members.insert(member.clone());
+            }
+        } else if token_is_punct(tokens.get(position + 1), '[')
+            && let Some(close) = matching_token(&tokens, position + 1, '[', ']')
+        {
+            if let Some((member, _)) = static_argument_token(&tokens, (position + 2, close)) {
+                usage.module_members.insert(member);
             } else {
                 usage.dynamic = true;
             }
         }
     }
-    // clsx/cn/classnames string arguments.
-    for marker in ["clsx(", "cn(", "classnames("] {
-        let mut rest = source.as_str();
-        while let Some(position) = rest.find(marker) {
-            rest = &rest[position + marker.len()..];
-            let mut depth = 1;
-            let mut end = 0;
-            for (offset, ch) in rest.char_indices() {
-                if ch == '(' {
-                    depth += 1;
-                } else if ch == ')' {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = offset;
-                        break;
-                    }
-                }
-            }
-            if end > 0 {
-                for value in string_literals(&rest[..end]) {
-                    add_class_tokens(&mut usage, &value);
-                }
-                rest = &rest[end..];
+
+    // String-literal `var(--x)` values in source (inline styles/arbitrary
+    // Tailwind values such as `bg-[var(--brand)]`). Comments and non-literal
+    // text are already excluded by the tokenizer.
+    for token in &tokens {
+        if let TokenKind::Literal { value, .. } = &token.kind {
+            for name in var_references(value) {
+                usage.custom_property_uses.insert(name);
             }
         }
     }
+
+    // clsx/cn/classnames string arguments.
+    for (position, token) in tokens.iter().enumerate() {
+        let TokenKind::Ident(name) = &token.kind else {
+            continue;
+        };
+        if !matches!(name.as_str(), "clsx" | "cn" | "classnames") {
+            continue;
+        }
+        let mut cursor = position + 1;
+        if token_is_punct(tokens.get(cursor), '?') && token_is_punct(tokens.get(cursor + 1), '.') {
+            cursor += 2;
+        }
+        if !token_is_punct(tokens.get(cursor), '(') {
+            continue;
+        }
+        if let Some(close) = matching_token(&tokens, cursor, '(', ')') {
+            add_static_strings_in_range(&mut usage, &tokens, cursor + 1, close);
+        }
+    }
+
+    let (next_font_bindings, next_font_namespaces, has_direct_next_font_require) =
+        next_font_bindings(&tokens);
+    let mut next_font_variables = BTreeSet::new();
+    for (position, token) in tokens.iter().enumerate() {
+        let TokenKind::Ident(name) = &token.kind else {
+            continue;
+        };
+        let mut cursor = position + 1;
+        let is_font_call = if next_font_bindings.contains(name) {
+            true
+        } else if next_font_namespaces.contains(name) {
+            if token_is_punct(tokens.get(cursor), '.')
+                && matches!(
+                    tokens.get(cursor + 1),
+                    Some(Token {
+                        kind: TokenKind::Ident(_),
+                        ..
+                    })
+                )
+            {
+                cursor += 2;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !is_font_call {
+            continue;
+        }
+        if token_is_punct(tokens.get(cursor), '?') && token_is_punct(tokens.get(cursor + 1), '.') {
+            cursor += 2;
+        }
+        if !token_is_punct(tokens.get(cursor), '(') {
+            continue;
+        }
+        if let Some(close) = matching_token(&tokens, cursor, '(', ')') {
+            collect_next_font_variables(&tokens, cursor + 1, close, &mut next_font_variables);
+        }
+    }
+    if has_direct_next_font_require {
+        for (position, token) in tokens.iter().enumerate() {
+            if !matches!(
+                &token.kind,
+                TokenKind::Literal { value, dynamic: false }
+                    if value == "next/font/google" || value == "next/font/local"
+            ) || !token_is_punct(tokens.get(position.wrapping_sub(1)), '(')
+                || !token_is_ident(tokens.get(position.wrapping_sub(2)), "require")
+            {
+                continue;
+            }
+            let Some(require_close) = matching_token(&tokens, position - 1, '(', ')') else {
+                continue;
+            };
+            if token_is_punct(tokens.get(require_close + 1), '(')
+                && let Some(close) = matching_token(&tokens, require_close + 1, '(', ')')
+            {
+                collect_next_font_variables(
+                    &tokens,
+                    require_close + 2,
+                    close,
+                    &mut next_font_variables,
+                );
+            }
+        }
+    }
+
+    for (position, token) in tokens.iter().enumerate() {
+        // `style={{ [property]: value }}`: a computed style key could write
+        // any custom property, so property liveness fails closed.
+        if token_is_ident(Some(token), "style")
+            && token_is_punct(tokens.get(position + 1), '=')
+            && token_is_punct(tokens.get(position + 2), '{')
+            && let Some(close) = matching_token(&tokens, position + 2, '{', '}')
+        {
+            let mut cursor = position + 3;
+            while cursor < close {
+                if token_is_punct(tokens.get(cursor), '{')
+                    && let Some(inner_close) = matching_token(&tokens, cursor, '{', '}')
+                {
+                    let mut inner = cursor + 1;
+                    while inner < inner_close {
+                        if token_is_punct(tokens.get(inner), '[')
+                            && let Some(bracket_close) = matching_token(&tokens, inner, '[', ']')
+                            && token_is_punct(tokens.get(bracket_close + 1), ':')
+                            && static_argument_token(&tokens, (inner + 1, bracket_close)).is_none()
+                        {
+                            usage.property_dynamic = true;
+                        }
+                        inner += 1;
+                    }
+                    cursor = inner_close;
+                }
+                cursor += 1;
+            }
+        }
+        // Object-literal string keys `{ "--reveal-x": value }`.
+        if let TokenKind::Literal {
+            value,
+            dynamic: false,
+        } = &token.kind
+            && is_custom_property_name(value)
+            && token_is_punct(tokens.get(position + 1), ':')
+            && (position == 0
+                || token_is_punct(tokens.get(position - 1), '{')
+                || token_is_punct(tokens.get(position - 1), ','))
+        {
+            usage.custom_property_definitions.insert(value.clone());
+        }
+        // A next/font call option `variable: "--font-inter"`.
+        if (token_is_ident(Some(token), "variable")
+            || matches!(&token.kind, TokenKind::Literal { value, dynamic: false } if value == "variable"))
+            && token_is_punct(tokens.get(position + 1), ':')
+            && let Some(Token {
+                kind:
+                    TokenKind::Literal {
+                        value,
+                        dynamic: false,
+                    },
+                ..
+            }) = tokens.get(position + 2)
+            && is_custom_property_name(value)
+            && next_font_variables.contains(value)
+        {
+            usage.custom_property_definitions.insert(value.clone());
+        }
+        // `el.style["--x"] = ...` assignments.
+        if token_is_punct(Some(token), '.')
+            && token_is_ident(tokens.get(position + 1), "style")
+            && token_is_punct(tokens.get(position + 2), '[')
+            && let Some(close) = matching_token(&tokens, position + 2, '[', ']')
+            && token_is_punct(tokens.get(close + 1), '=')
+            && !token_is_punct(tokens.get(close + 2), '=')
+        {
+            match static_argument_token(&tokens, (position + 3, close)) {
+                Some((value, _)) if is_custom_property_name(&value) => {
+                    usage.custom_property_definitions.insert(value);
+                }
+                _ => usage.property_dynamic = true,
+            }
+        }
+    }
+
+    // `classList.add/remove/toggle/replace/contains("...")`.
+    for marker in ["classList"] {
+        for (position, token) in tokens.iter().enumerate() {
+            if !token_is_ident(Some(token), marker) {
+                continue;
+            }
+            // Require member access `.classList` or optional `?.classList`.
+            if !token_is_punct(tokens.get(position.wrapping_sub(1)), '.') {
+                continue;
+            }
+            let mut cursor = position + 1;
+            if token_is_punct(tokens.get(cursor), '?')
+                && token_is_punct(tokens.get(cursor + 1), '.')
+            {
+                cursor += 2;
+            } else if token_is_punct(tokens.get(cursor), '.') {
+                cursor += 1;
+            } else {
+                continue;
+            }
+            let Some(Token {
+                kind: TokenKind::Ident(method),
+                ..
+            }) = tokens.get(cursor)
+            else {
+                continue;
+            };
+            if !matches!(
+                method.as_str(),
+                "add" | "remove" | "toggle" | "replace" | "contains"
+            ) {
+                continue;
+            }
+            cursor += 1;
+            if token_is_punct(tokens.get(cursor), '?')
+                && token_is_punct(tokens.get(cursor + 1), '.')
+            {
+                cursor += 2;
+            }
+            if !token_is_punct(tokens.get(cursor), '(') {
+                continue;
+            }
+            if let Some(close) = matching_token(&tokens, cursor, '(', ')') {
+                add_class_list_call(&mut usage, &tokens, method, cursor, close);
+            }
+        }
+    }
+
+    // `style.setProperty("--x", ...)`: literals define custom properties,
+    // dynamic names fail closed because they may target any custom property.
+    for (open, close) in method_call_arguments(&tokens, "setProperty") {
+        let arguments = token_arguments(&tokens, open, close);
+        let Some(first) = arguments.first() else {
+            usage.property_dynamic = true;
+            continue;
+        };
+        match static_argument_token(&tokens, *first) {
+            Some((value, _)) if is_custom_property_name(&value) => {
+                usage.custom_property_definitions.insert(value);
+            }
+            Some(_) => {}
+            None => usage.property_dynamic = true,
+        }
+    }
+
+    // `getComputedStyle(element).getPropertyValue("--x")` and direct
+    // declaration reads. Dynamic property expressions are intentionally
+    // ignored rather than reported.
+    for (open, close) in method_call_arguments(&tokens, "getPropertyValue") {
+        let arguments = token_arguments(&tokens, open, close);
+        let Some(first) = arguments.first() else {
+            continue;
+        };
+        match static_argument_token(&tokens, *first) {
+            Some((value, raw_span)) if is_custom_property_name(&value) => {
+                let start = raw_span.start;
+                let end = raw_span.end;
+                let span = index.span(source, start, end);
+                usage
+                    .custom_property_reads
+                    .push((value, input.path.clone(), span));
+            }
+            Some(_) => {}
+            None => {
+                // A computed property name could read any custom property.
+                usage.property_dynamic = true;
+            }
+        }
+    }
+
     usage
 }
 
@@ -1134,6 +2116,7 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
     let mut token_defs = Vec::new();
     let mut vars: BTreeSet<String> = BTreeSet::new();
     let mut var_refs = Vec::new();
+    let mut rule_token_refs: Vec<RuleTokenRef> = Vec::new();
     let mut values = Vec::new();
     let mut source_texts: Vec<&str> = Vec::new();
     let mut animation_dynamic = false;
@@ -1185,6 +2168,9 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
             ScannedCssInput::CssParsed(mut parsed) => {
                 saw_css = true;
                 usage.classes.extend(std::mem::take(&mut parsed.composes));
+                usage
+                    .classes
+                    .extend(std::mem::take(&mut parsed.applied_classes));
                 classes.extend(parsed.classes);
                 blocks.extend(parsed.blocks);
                 keyframes.extend(parsed.keyframes);
@@ -1196,6 +2182,7 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
                 token_defs.extend(parsed.token_defs);
                 vars.extend(parsed.vars);
                 var_refs.extend(parsed.var_refs);
+                rule_token_refs.extend(parsed.rule_token_refs);
                 values.extend(parsed.values);
                 animation_dynamic |= parsed.animation_dynamic;
                 font_family_dynamic |= parsed.font_family_dynamic;
@@ -1217,6 +2204,16 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
                 usage.classes.extend(file_usage.classes);
                 usage.module_members.extend(file_usage.module_members);
                 usage.dynamic |= file_usage.dynamic;
+                usage
+                    .custom_property_definitions
+                    .extend(file_usage.custom_property_definitions);
+                usage
+                    .custom_property_reads
+                    .extend(file_usage.custom_property_reads);
+                usage
+                    .custom_property_uses
+                    .extend(file_usage.custom_property_uses);
+                usage.property_dynamic |= file_usage.property_dynamic;
                 source_texts.push(source);
             }
         }
@@ -1332,36 +2329,58 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
         },
     );
 
-    let mut var_ref_set: FastSet<&str> = fast_set_with_capacity(var_refs.len());
-    for (name, _, _) in &var_refs {
-        var_ref_set.insert(name.as_str());
+    let mut known_vars = vars.clone();
+    known_vars.extend(usage.custom_property_definitions.iter().cloned());
+
+    // Token liveness is a small dependency graph: live rules and JS reads or
+    // writes seed tokens, then token -> token `var()` dependencies propagate.
+    // Raw source substring matching is intentionally gone: text in comments,
+    // strings, or dead selectors must not keep a token alive.
+    let mut live_tokens: BTreeSet<String> = BTreeSet::new();
+    for def in &token_defs {
+        if def.theme && (dynamic || theme_token_live(def, &usage.classes)) {
+            live_tokens.insert(def.name.clone());
+        }
     }
-    let var_sources: Vec<&str> = if token_defs.is_empty() {
-        Vec::new()
-    } else {
-        source_texts
-            .par_iter()
-            .copied()
-            .filter(|text| text.contains("--"))
-            .collect()
-    };
+    live_tokens.extend(usage.custom_property_definitions.iter().cloned());
+    live_tokens.extend(usage.custom_property_uses.iter().cloned());
+    for (name, _, _) in &usage.custom_property_reads {
+        live_tokens.insert(name.clone());
+    }
+    for rule in &rule_token_refs {
+        let rule_live = rule.classes.is_empty()
+            || rule.classes.iter().any(|class| {
+                used_classes.contains(class.as_str()) || used_members.contains(class.as_str())
+            });
+        if rule_live {
+            live_tokens.extend(rule.tokens.iter().cloned());
+        }
+    }
+    let mut token_dependencies: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for def in &token_defs {
+        token_dependencies
+            .entry(def.name.clone())
+            .or_default()
+            .extend(def.dependencies.iter().cloned());
+    }
+    let mut queue: VecDeque<String> = live_tokens.iter().cloned().collect();
+    while let Some(name) = queue.pop_front() {
+        if let Some(dependencies) = token_dependencies.get(&name) {
+            for dependency in dependencies {
+                if live_tokens.insert(dependency.clone()) {
+                    queue.push_back(dependency.clone());
+                }
+            }
+        }
+    }
+    let token_dynamic = dynamic || usage.property_dynamic;
     let unused_tokens = unused_css_items(
         &token_defs,
         global_scope,
         options.allow_unused,
-        dynamic,
+        token_dynamic,
         "unreferenced-custom-property",
-        |def| {
-            if var_ref_set.contains(def.name.as_str()) {
-                return true;
-            }
-            let candidates = if def.name.contains("--") {
-                &var_sources
-            } else {
-                &source_texts
-            };
-            candidates.iter().any(|text| text.contains(&def.name))
-        },
+        |def| live_tokens.contains(&def.name),
     );
 
     let mut duplicate_blocks = Vec::new();
@@ -1427,13 +2446,24 @@ pub fn analyze(inputs: &[CssInput], options: &StyleOptions, graph_hash: &str) ->
         }
     }
     for (name, file, span) in &var_refs {
-        if !vars.contains(name) {
+        if !usage.property_dynamic && !known_vars.contains(name) {
             broken_references.push(BrokenReference {
                 kind: "custom-property".to_string(),
                 name: name.clone(),
                 file: file.clone(),
                 span: *span,
                 detail: "var() references a custom property that is not defined".to_string(),
+            });
+        }
+    }
+    for (name, file, span) in &usage.custom_property_reads {
+        if !usage.property_dynamic && !known_vars.contains(name) {
+            broken_references.push(BrokenReference {
+                kind: "custom-property".to_string(),
+                name: name.clone(),
+                file: file.clone(),
+                span: *span,
+                detail: "JavaScript reads a custom property that is not defined".to_string(),
             });
         }
     }

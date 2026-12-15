@@ -235,6 +235,202 @@ try {
     `unexpected dynamic font-face plan: ${JSON.stringify(dynamicFontsPlan)}`,
   );
   console.log("ok dynamic animation and font values fail closed for keyframes and font faces");
+
+  // JS-provided classes/custom properties, next/font variables, JS reads, and
+  // token liveness: protected usage must suppress warnings/removals while
+  // genuinely unreferenced classes and tokens stay reportable.
+  const jsDirectory = mkdtempSync(join(tmpdir(), "shrike-css-js-"));
+  try {
+    git(jsDirectory, ["init", "-q", "-b", "main"]);
+    git(jsDirectory, ["config", "user.email", "e2e@shrike.local"]);
+    git(jsDirectory, ["config", "user.name", "E2E"]);
+    write(jsDirectory, "package.json", `${JSON.stringify({
+      name: "css-js-e2e",
+      private: true,
+      type: "module",
+    }, null, 2)}\n`);
+    write(jsDirectory, "shrike.config.ts", [
+      'import type { ShrikeConfig } from "getshrike/config";',
+      "const config: Partial<ShrikeConfig> = {",
+      '  include: ["**/*.ts", "**/*.tsx", "**/*.css"],',
+      '  checks: [{ name: "noop", command: "true" }],',
+      "};",
+      "export default config;",
+      "",
+    ].join("\n"));
+    write(jsDirectory, "src/runtime.module.css", [
+      ".theme-reveal {",
+      "  color: red;",
+      "}",
+      ".used {",
+      "  font-family: var(--font-inter);",
+      "  color: var(--reveal-x);",
+      "  border-color: var(--reveal-y);",
+      "}",
+      ".dead-rule {",
+      "  color: var(--dead-token);",
+      "}",
+      ".unused {",
+      "  color: blue;",
+      "}",
+      "/* --unused-token is mentioned in a comment */",
+      ":root {",
+      "  --reveal-x: red;",
+      "  --js-read: green;",
+      "  --unused-token: black;",
+      "  --dead-token: gray;",
+      "}",
+      "",
+    ].join("\n"));
+    write(jsDirectory, "src/app.tsx", [
+      'import { Inter } from "next/font/google";',
+      'import styles from "./runtime.module.css";',
+      "",
+      'const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });',
+      'const note = "--unused-token";',
+      'document.documentElement.classList.add("theme-reveal");',
+      'document.documentElement.style.setProperty("--reveal-y", "blue");',
+      'const read = getComputedStyle(document.documentElement).getPropertyValue("--js-read");',
+      'const missing = getComputedStyle(document.documentElement).getPropertyValue("--missing");',
+      "",
+      "export const App = () => (",
+      '  <div className={styles.used} data-note={note} style={{ "--reveal-x": read, fontFamily: inter.style.fontFamily }}>',
+      "    {missing}",
+      "  </div>",
+      ");",
+      "",
+    ].join("\n"));
+    git(jsDirectory, ["add", "-A"]);
+    git(jsDirectory, ["commit", "-q", "-m", "js runtime styling"]);
+
+    const style = run(jsDirectory, ["style", "--json"]);
+    assert.equal(style.status, 1, `style exit: ${style.stderr} ${style.stdout}`);
+    const styleReport = JSON.parse(style.stdout);
+    assert.deepEqual(
+      styleReport.unusedClasses.map((entry) => entry.name).sort(),
+      ["dead-rule", "unused"],
+      `unexpected unused classes: ${JSON.stringify(styleReport.unusedClasses)}`,
+    );
+    assert.ok(
+      styleReport.unusedClasses.every((entry) => entry.deletable && entry.reason === "unreferenced-class"),
+      `unexpected class deletability: ${JSON.stringify(styleReport.unusedClasses)}`,
+    );
+    assert.deepEqual(
+      styleReport.unusedTokens.map((entry) => entry.name).sort(),
+      ["--dead-token", "--unused-token"],
+      `unexpected unused tokens: ${JSON.stringify(styleReport.unusedTokens)}`,
+    );
+    assert.ok(
+      styleReport.unusedTokens.every((entry) => entry.deletable && entry.reason === "unreferenced-custom-property"),
+      `unexpected token deletability: ${JSON.stringify(styleReport.unusedTokens)}`,
+    );
+    assert.deepEqual(
+      styleReport.brokenReferences.map((entry) => entry.name),
+      ["--missing"],
+      `unexpected broken references: ${JSON.stringify(styleReport.brokenReferences)}`,
+    );
+    assert.deepEqual(styleReport.diagnostics, []);
+
+    const jsTokenDry = run(jsDirectory, ["clean", "--css-token", "--dry-run", "--json"]);
+    assert.equal(jsTokenDry.status, 1, `js token dry-run exit: ${jsTokenDry.stderr}`);
+    const jsTokenPlan = JSON.parse(jsTokenDry.stdout);
+    assert.equal(jsTokenPlan.action, "remove-css-token");
+    assert.deepEqual(
+      jsTokenPlan.removals.map((removal) => removal.subject).sort(),
+      ["src/runtime.module.css#--dead-token", "src/runtime.module.css#--unused-token"],
+      `unexpected JS token removals: ${JSON.stringify(jsTokenPlan)}`,
+    );
+    const jsTokenApplied = run(jsDirectory, ["clean", "--css-token", "--json"]);
+    assert.equal(jsTokenApplied.status, 0, `js token apply exit: ${jsTokenApplied.stderr} ${jsTokenApplied.stdout}`);
+    const jsTokenOutput = JSON.parse(jsTokenApplied.stdout);
+    assert.equal(jsTokenOutput.outcome, "verified");
+    const jsTokenBranches = git(jsDirectory, ["branch", "--list", "shrike/cleanup-css-token-*"])
+      .split("\n")
+      .map((line) => line.trim().replace(/^\* /, ""))
+      .filter(Boolean);
+    assert.equal(jsTokenBranches.length, 1, "expected one JS token-removal branch");
+    const jsTokenSource = git(jsDirectory, ["show", `${jsTokenBranches[0]}:src/runtime.module.css`]);
+    assert.ok(!jsTokenSource.includes("--unused-token:"), "the unreferenced custom property survived");
+    assert.ok(!jsTokenSource.includes("--dead-token:"), "the dead-rule-only custom property survived");
+    assert.ok(jsTokenSource.includes("--unused-token is mentioned in a comment"), "unrelated comments must stay");
+    assert.ok(jsTokenSource.includes("--js-read"), "a JS-read custom property must stay");
+    assert.ok(jsTokenSource.includes("--reveal-x"), "a JS-written custom property must stay");
+
+    const jsClassDry = run(jsDirectory, ["clean", "--css", "--dry-run", "--json"]);
+    assert.equal(jsClassDry.status, 1, `js class dry-run exit: ${jsClassDry.stderr}`);
+    const jsClassPlan = JSON.parse(jsClassDry.stdout);
+    assert.equal(jsClassPlan.action, "remove-css-class");
+    assert.deepEqual(
+      jsClassPlan.removals.map((removal) => removal.subject).sort(),
+      ["src/runtime.module.css#.dead-rule", "src/runtime.module.css#.unused"],
+      `unexpected JS class removals: ${JSON.stringify(jsClassPlan)}`,
+    );
+    const jsClassApplied = run(jsDirectory, ["clean", "--css", "--json"]);
+    assert.equal(jsClassApplied.status, 0, `js class apply exit: ${jsClassApplied.stderr} ${jsClassApplied.stdout}`);
+    const jsClassOutput = JSON.parse(jsClassApplied.stdout);
+    assert.equal(jsClassOutput.outcome, "verified");
+    const jsClassBranches = git(jsDirectory, ["branch", "--list", "shrike/cleanup-css-????????????"])
+      .split("\n")
+      .map((line) => line.trim().replace(/^\* /, ""))
+      .filter(Boolean);
+    assert.equal(jsClassBranches.length, 1, "expected one JS class-removal branch");
+    const jsClassSource = git(jsDirectory, ["show", `${jsClassBranches[0]}:src/runtime.module.css`]);
+    assert.ok(!jsClassSource.includes(".unused"), "the unused class survived");
+    assert.ok(!jsClassSource.includes(".dead-rule"), "the dead class with a token reference survived");
+    assert.ok(jsClassSource.includes(".theme-reveal"), "a classList-toggled class must stay");
+    assert.ok(jsClassSource.includes(".used"), "a live class must stay");
+    console.log("ok JS classes, next/font, custom-property writes/reads, and token liveness");
+
+    write(jsDirectory, "src/dynamic-runtime.ts", [
+      "export function toggle(el: HTMLElement, name: string): string | null {",
+      "  el.classList.toggle(name);",
+      '  el.style.setProperty(name, "red");',
+      "  return getComputedStyle(el).getPropertyValue(name);",
+      "}",
+      "",
+    ].join("\n"));
+    git(jsDirectory, ["add", "-A"]);
+    git(jsDirectory, ["commit", "-q", "-m", "dynamic runtime styling"]);
+
+    const dynamicStyle = run(jsDirectory, ["style", "--json"]);
+    assert.equal(dynamicStyle.status, 0, `dynamic style exit: ${dynamicStyle.stderr} ${dynamicStyle.stdout}`);
+    const dynamicStyleReport = JSON.parse(dynamicStyle.stdout);
+    assert.ok(
+      dynamicStyleReport.unusedClasses.length > 0
+        && dynamicStyleReport.unusedClasses.every((entry) => !entry.deletable && entry.reason === "dynamic-class-name"),
+      `dynamic classes must stay advisory: ${JSON.stringify(dynamicStyleReport.unusedClasses)}`,
+    );
+    assert.deepEqual(
+      dynamicStyleReport.unusedTokens.map((entry) => `${entry.name}:${entry.deletable}:${entry.reason}`).sort(),
+      [
+        "--dead-token:false:dynamic-usage",
+        "--unused-token:false:dynamic-usage",
+      ],
+      `dynamic tokens must stay advisory: ${JSON.stringify(dynamicStyleReport.unusedTokens)}`,
+    );
+    assert.deepEqual(dynamicStyleReport.brokenReferences, []);
+
+    const dynamicTokens = run(jsDirectory, ["clean", "--css-token", "--dry-run", "--json"]);
+    assert.equal(dynamicTokens.status, 0, `dynamic token dry-run exit: ${dynamicTokens.stderr}`);
+    const dynamicTokensPlan = JSON.parse(dynamicTokens.stdout);
+    assert.deepEqual(dynamicTokensPlan.removals, [], "dynamic property access must block token removals");
+    assert.ok(
+      dynamicTokensPlan.skipped.includes("src/runtime.module.css#--unused-token"),
+      `dynamic token plan: ${JSON.stringify(dynamicTokensPlan)}`,
+    );
+
+    const dynamicClasses = run(jsDirectory, ["clean", "--css", "--dry-run", "--json"]);
+    assert.equal(dynamicClasses.status, 0, `dynamic class dry-run exit: ${dynamicClasses.stderr}`);
+    const dynamicClassesPlan = JSON.parse(dynamicClasses.stdout);
+    assert.deepEqual(dynamicClassesPlan.removals, [], "dynamic class access must block class removals");
+    assert.ok(
+      dynamicClassesPlan.skipped.includes("src/runtime.module.css#.unused"),
+      `dynamic class plan: ${JSON.stringify(dynamicClassesPlan)}`,
+    );
+    console.log("ok dynamic classList and style property access fail closed");
+  } finally {
+    rmSync(jsDirectory, { recursive: true, force: true });
+  }
 } finally {
   rmSync(directory, { recursive: true, force: true });
 }

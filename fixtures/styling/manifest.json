@@ -4,7 +4,10 @@
   "scenarios": [
     {
       "id": "module",
-      "options": { "scope": "module", "allowUnused": false },
+      "options": {
+        "scope": "module",
+        "allowUnused": false
+      },
       "expect": {
         "summary.classes": 2,
         "summary.unused": 1,
@@ -12,12 +15,24 @@
         "summary.unusedKeyframes": 1,
         "summary.unusedFontFaces": 1,
         "summary.unusedTokens": 1,
-        "unusedClasses": ["unused"],
-        "unusedKeyframes": ["unused-fade"],
-        "unusedFontFaces": ["Unused Font"],
-        "unusedTokens": ["--unused-token"],
-        "deletable": { "unused": true },
-        "reasons": { "unused": "unreferenced-class" },
+        "unusedClasses": [
+          "unused"
+        ],
+        "unusedKeyframes": [
+          "unused-fade"
+        ],
+        "unusedFontFaces": [
+          "Unused Font"
+        ],
+        "unusedTokens": [
+          "--unused-token"
+        ],
+        "deletable": {
+          "unused": true
+        },
+        "reasons": {
+          "unused": "unreferenced-class"
+        },
         "itemDeletable": {
           "unused-fade": true,
           "Unused Font": true,
@@ -33,41 +48,137 @@
     },
     {
       "id": "global",
-      "options": { "scope": "global", "allowUnused": false },
+      "options": {
+        "scope": "global",
+        "allowUnused": false
+      },
       "expect": {
         "summary.classes": 2,
         "summary.unused": 1,
-        "unusedClasses": ["unused"],
-        "deletable": { "unused": false },
-        "reasons": { "unused": "global-css-advisory" },
+        "unusedClasses": [
+          "unused"
+        ],
+        "deletable": {
+          "unused": false
+        },
+        "reasons": {
+          "unused": "global-css-advisory"
+        },
         "diagnostics": []
       }
     },
     {
       "id": "global-allow-unused",
       "path": "global",
-      "options": { "scope": "global", "allowUnused": true },
+      "options": {
+        "scope": "global",
+        "allowUnused": true
+      },
       "expect": {
         "summary.classes": 2,
         "summary.unused": 1,
-        "unusedClasses": ["unused"],
-        "deletable": { "unused": true },
-        "reasons": { "unused": "unreferenced-class" },
+        "unusedClasses": [
+          "unused"
+        ],
+        "deletable": {
+          "unused": true
+        },
+        "reasons": {
+          "unused": "unreferenced-class"
+        },
         "diagnostics": []
       }
     },
     {
       "id": "dynamic",
-      "options": { "scope": "module", "allowUnused": false },
+      "options": {
+        "scope": "module",
+        "allowUnused": false
+      },
       "expect": {
         "summary.classes": 2,
         "summary.unused": 2,
         "summary.unusedKeyframes": 0,
         "summary.unusedFontFaces": 0,
         "summary.unusedTokens": 0,
-        "unusedClasses": ["unused", "used"],
-        "deletable": { "unused": false, "used": false },
-        "reasons": { "unused": "dynamic-class-name", "used": "dynamic-class-name" },
+        "unusedClasses": [
+          "unused",
+          "used"
+        ],
+        "deletable": {
+          "unused": false,
+          "used": false
+        },
+        "reasons": {
+          "unused": "dynamic-class-name",
+          "used": "dynamic-class-name"
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "js-runtime",
+      "options": {
+        "scope": "module",
+        "allowUnused": false
+      },
+      "expect": {
+        "summary.classes": 3,
+        "summary.unused": 1,
+        "summary.unusedTokens": 1,
+        "unusedClasses": [
+          "unused"
+        ],
+        "unusedTokens": [
+          "--unused-token"
+        ],
+        "deletable": {
+          "unused": true
+        },
+        "reasons": {
+          "unused": "unreferenced-class"
+        },
+        "itemDeletable": {
+          "--unused-token": true
+        },
+        "itemReasons": {
+          "--unused-token": "unreferenced-custom-property"
+        },
+        "brokenReferences": [
+          "--missing"
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "theme",
+      "options": {
+        "scope": "global",
+        "allowUnused": false
+      },
+      "expect": {
+        "summary.classes": 1,
+        "summary.unused": 1,
+        "summary.unusedTokens": 1,
+        "summary.brokenReferences": 0,
+        "unusedClasses": [
+          "card"
+        ],
+        "unusedTokens": [
+          "--color-dead"
+        ],
+        "deletable": {
+          "card": false
+        },
+        "reasons": {
+          "card": "global-css-advisory"
+        },
+        "itemDeletable": {
+          "--color-dead": false
+        },
+        "itemReasons": {
+          "--color-dead": "global-css-advisory"
+        },
         "diagnostics": []
       }
     }
