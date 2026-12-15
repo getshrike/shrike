@@ -36,6 +36,16 @@ export interface RemovableFile {
   symbols: SymbolRecord[];
 }
 
+export function isRealSymbolKey(key: string): boolean {
+  return !key.endsWith("#__module__");
+}
+
+export function countRealSymbols(keys: readonly string[]): number {
+  let count = 0;
+  for (const key of keys) if (isRealSymbolKey(key)) count += 1;
+  return count;
+}
+
 export function mergeIntervals(intervals: readonly Interval[]): Interval[] {
   const sorted = [...intervals]
     .filter((interval) => Number.isInteger(interval.start) && Number.isInteger(interval.end))
@@ -82,7 +92,7 @@ export function removableFileLines(
 ): Map<string, RemovableFile> {
   const symbolsByFile = new Map<string, SymbolRecord[]>();
   for (const symbol of snapshot.symbols) {
-    if (!symbolKeys.has(symbol.key) || symbol.key.endsWith("#__module__")) continue;
+    if (!symbolKeys.has(symbol.key) || !isRealSymbolKey(symbol.key)) continue;
     const list = symbolsByFile.get(symbol.file);
     if (list) list.push(symbol);
     else symbolsByFile.set(symbol.file, [symbol]);
@@ -144,7 +154,7 @@ export function computeMetric(
   let uncountedRemovableSymbols = 0;
   const symbols = byKey ?? new Map(snapshot.symbols.map((symbol) => [symbol.key, symbol]));
   for (const key of symbolKeys) {
-    if (key.endsWith("#__module__")) continue;
+    if (!isRealSymbolKey(key)) continue;
     removableSymbols += 1;
     const symbol = symbols.get(key);
     if (!symbol) {

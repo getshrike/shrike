@@ -12,7 +12,7 @@ import { headCommit, isDirty } from "./git.ts";
 import { analyze, attachBuildEvidence } from "./session.ts";
 import { isEligibleFile } from "./eligibility.ts";
 import { groupDirectory } from "./report/groups.ts";
-import { intervalLength, mergeIntervals, type Interval } from "./report/metrics.ts";
+import { countRealSymbols, intervalLength, mergeIntervals, type Interval } from "./report/metrics.ts";
 import { stringFlag, type ParsedArgs } from "./args.ts";
 import type { BuildEvidenceInfo, Plan, Snapshot, SymbolRecord } from "./cli-types.ts";
 
@@ -248,7 +248,7 @@ export function recountCurrentPlan(
     batch.lines = lines;
   }
   result.totals = {
-    symbols: result.batches.reduce((total, batch) => total + batch.symbols.length, 0),
+    symbols: result.batches.reduce((total, batch) => total + countRealSymbols(batch.symbols), 0),
     files: result.batches.reduce((total, batch) => total + batch.files.length, 0),
     lines: result.batches.reduce((total, batch) => total + batch.lines, 0),
   };
