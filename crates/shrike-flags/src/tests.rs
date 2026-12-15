@@ -430,3 +430,51 @@ fn a_dynamic_or_rest_destructuring_key_blocks_retirement() {
         );
     }
 }
+
+#[test]
+fn internally_read_constant_is_not_defined_never_read() {
+    let source = "const BAYER = [1, 2, 3];\nexport function palette(index: number) { return BAYER[index]; }\n";
+    let report = report(&[input("src/a.ts", source)]);
+    assert!(
+        report
+            .flags
+            .iter()
+            .all(|flag| !flag.retirement.contains(&"defined-never-read".to_string())),
+        "{:?}",
+        report.flags
+    );
+}
+
+#[test]
+fn constant_read_by_sibling_initializer_is_not_defined_never_read() {
+    let source = "const BASE = true;\nconst COPY = BASE;\nexport { COPY };\n";
+    let report = report(&[input("src/a.ts", source)]);
+    assert!(
+        report
+            .flags
+            .iter()
+            .all(|flag| !flag.retirement.contains(&"defined-never-read".to_string())),
+        "{:?}",
+        report.flags
+    );
+}
+
+#[test]
+fn same_named_declaration_read_in_one_file_does_not_report_other_file() {
+    let inputs = [
+        input(
+            "src/a.ts",
+            "const FEATURE = false;\nexport const value = FEATURE;\n",
+        ),
+        input("src/b.ts", "const FEATURE = false;\n"),
+    ];
+    let report = report(&inputs);
+    assert!(
+        report
+            .flags
+            .iter()
+            .all(|flag| !flag.retirement.contains(&"defined-never-read".to_string())),
+        "{:?}",
+        report.flags
+    );
+}
