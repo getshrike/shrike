@@ -17,7 +17,9 @@ function writeSummary(text) {
 `);
 }
 function baseRef(configured, env = process.env) {
-  return configured || env.GITHUB_BASE_REF || "origin/main";
+  if (configured) return configured;
+  if (env.GITHUB_BASE_REF) return `origin/${env.GITHUB_BASE_REF}`;
+  return "origin/main";
 }
 function eventPayload() {
   const path = process.env.GITHUB_EVENT_PATH;
