@@ -360,6 +360,39 @@ class Counter {
 }
 
 #[test]
+fn private_field_reads_credit_the_declaring_class() {
+    let source = r#"
+class Clock {
+  #now = 0;
+  #tick() { return ++this.#now; }
+  start() { this.#tick(); return this.#now; }
+}
+"#;
+    let parsed = summary(source, "src/clock.ts");
+    let class = parsed
+        .classes
+        .iter()
+        .find(|class| class.name == "Clock")
+        .expect("clock class");
+    assert!(
+        class
+            .self_instance_reads
+            .iter()
+            .any(|name| name == "#now"),
+        "this.#now must credit the #now declaration: {:?}",
+        class.self_instance_reads
+    );
+    assert!(
+        class
+            .self_instance_reads
+            .iter()
+            .any(|name| name == "#tick"),
+        "this.#tick() must credit the #tick declaration: {:?}",
+        class.self_instance_reads
+    );
+}
+
+#[test]
 fn parameter_properties_include_readonly_and_defaulted_parameters() {
     let source = r#"
 class Service {
