@@ -237,7 +237,7 @@ export async function buildCleanupReport(
   const pair = await analyzePair(root, args, {
     extraFlags: [
       "verbose", "quiet", "no-tui", "width", "cleanup", "with", "tests", "routes", "build",
-      "workspace", "fail-on-parse-error", "fail-on-baseline-growth",
+      "workspace", "fail-on-parse-error", "fail-on-baseline-growth", "format", "baseline",
     ],
   });
   try {

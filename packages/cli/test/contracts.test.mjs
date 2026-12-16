@@ -741,6 +741,19 @@ test("prune runs the configured standard tier and records the test check", { ski
   }
 });
 
+test("report --format sarif accepts --base (branch scope keeps format/baseline flags)", { skip: !hasEngine }, () => {
+  const directory = makeOrphanRepo("report-sarif-base");
+  try {
+    const result = run(directory, ["report", "--format", "sarif", "--base", "main", "--allow-dirty"]);
+    assert.notEqual(result.status, 2, `${result.stderr}\n${result.stdout}`);
+    const sarif = JSON.parse(result.stdout);
+    assert.equal(sarif.version, "2.1.0");
+    assert.equal(sarif.runs[0].tool.driver.name, "Shrike");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("prune --pr opens no pull request when no batch verifies", { skip: !hasEngine }, () => {
   const directory = makeOrphanRepo("pr-no-verified", {
     checks: [{ name: "typecheck", command: "node -e \"process.exit(1)\"", timeoutMs: 60000 }],
