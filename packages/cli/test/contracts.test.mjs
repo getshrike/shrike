@@ -736,6 +736,8 @@ test("prune runs the configured standard tier and records the test check", { ski
       ["typecheck", "lint", "test"],
     );
     assert.equal(receipt.outcome, "verified");
+    const subject = git(directory, ["log", "-1", "--format=%s", output.branch]).trim();
+    assert.match(subject, /^shrike: remove 1 dead symbol \(batch_[0-9a-f]+\)$/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
