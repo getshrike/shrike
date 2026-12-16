@@ -30,7 +30,11 @@ export function writeSummary(text: string): void {
  * `origin/main` is only a fallback when neither is set.
  */
 export function baseRef(configured: string, env: NodeJS.ProcessEnv = process.env): string {
-  return configured || env.GITHUB_BASE_REF || "origin/main";
+  if (configured) return configured;
+  // GITHUB_BASE_REF is a bare branch name; a PR checkout has no local branch
+  // by that name, so address the remote-tracking ref the fetch creates.
+  if (env.GITHUB_BASE_REF) return `origin/${env.GITHUB_BASE_REF}`;
+  return "origin/main";
 }
 
 interface PullRequestEvent {

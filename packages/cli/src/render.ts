@@ -131,6 +131,9 @@ Usage:
                     [--path <workflow-path>] [--base <ref>] [--max-items <n>]
 
 Writes .github/workflows/shrike.yml. The default is advisory (fail-on: never)
-with contents: read. --gate makes newly dead code blocking and adds
-pull-requests: write for the PR comment. It never prunes or uses secrets.`);
+with contents: read, comparing against the pull request's base branch.
+--gate makes newly dead code blocking and adds pull-requests: write plus
+the automatic GITHUB_TOKEN for the sticky PR comment. The CLI installs into
+an isolated prefix (never your dependency tree), pinned to this version.
+It never prunes.`);
 }
