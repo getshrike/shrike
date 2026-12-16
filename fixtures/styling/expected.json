@@ -60,6 +60,36 @@
       }
     },
     {
+      "id": "js-runtime",
+      "expect": {
+        "summary.classes": 3,
+        "summary.unused": 1,
+        "summary.unusedTokens": 1,
+        "unusedClasses": [
+          "unused"
+        ],
+        "unusedTokens": [
+          "--unused-token"
+        ],
+        "deletable": {
+          "unused": true
+        },
+        "reasons": {
+          "unused": "unreferenced-class"
+        },
+        "itemDeletable": {
+          "--unused-token": true
+        },
+        "itemReasons": {
+          "--unused-token": "unreferenced-custom-property"
+        },
+        "brokenReferences": [
+          "--missing"
+        ],
+        "diagnostics": []
+      }
+    },
+    {
       "id": "module",
       "expect": {
         "summary.classes": 2,
@@ -95,6 +125,34 @@
           "unused-fade": "unreferenced-keyframes",
           "Unused Font": "unreferenced-font-face",
           "--unused-token": "unreferenced-custom-property"
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "theme",
+      "expect": {
+        "summary.classes": 1,
+        "summary.unused": 1,
+        "summary.unusedTokens": 1,
+        "summary.brokenReferences": 0,
+        "unusedClasses": [
+          "card"
+        ],
+        "unusedTokens": [
+          "--color-dead"
+        ],
+        "deletable": {
+          "card": false
+        },
+        "reasons": {
+          "card": "global-css-advisory"
+        },
+        "itemDeletable": {
+          "--color-dead": false
+        },
+        "itemReasons": {
+          "--color-dead": "global-css-advisory"
         },
         "diagnostics": []
       }

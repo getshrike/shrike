@@ -134,6 +134,13 @@ for (const fixture of ["health", "architecture", "flags", "styling"]) {
         }
         continue;
       }
+      if (path === "brokenReferences") {
+        const actual = sorted(report.brokenReferences.map((item) => item.name));
+        if (!same(actual, sorted(expected))) {
+          failures.push(`${fixture}/${scenario.id}: brokenReferences ${actual.join(",")} !== ${sorted(expected).join(",")}`);
+        }
+        continue;
+      }
       if (path === "deletable" || path === "reasons") {
         for (const [name, value] of Object.entries(expected)) {
           const item = report.unusedClasses.find((entry) => entry.name === name);

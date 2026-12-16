@@ -305,7 +305,7 @@ authorize a deletion on their own. The verifier remains the only authority.
 | Health (`shrike health`) | Cyclomatic complexity, CRAP, and churn hotspots | off |
 | Architecture (`shrike arch`) | SCC cycles and zone-boundary violations | off |
 | Flags (`shrike flags`) | Feature-flag reads, providers, retirement reasons, and optional age; reads are AST-resolved, including env/config object destructuring, so comments and strings never count | off |
-| Styling (`shrike style`) | Unused CSS Module classes, keyframes, font faces, custom-property tokens, duplicate blocks, broken references; `composes` and `:global`/`:local` scopes are respected | off |
+| Styling (`shrike style`) | Unused CSS Module classes, keyframes, font faces, custom-property tokens, duplicate blocks, broken references, and JS-side token liveness; `next/font`, `classList`, style objects, `setProperty`, `getPropertyValue`, Tailwind `@theme`/`@layer`, `composes`, and `:global`/`:local` scopes are respected | off |
 | Security (`shrike security`) | AST source-to-sink candidates and blind spots; never auto-fixes | off |
 | Similarity (`shrike similar`) | Optional AST-shingle pairs with MinHash/LSH proposal, cached by input hash | off |
 | Mutation (`shrike mutation`) | Surviving AST-span mutants against a baseline; skips vendor, generated, side-effectful, and public files by default | off |
@@ -335,6 +335,17 @@ with commit counts from host-side `git log` (window: `--hotspot-days`, default
 Coverage joins runtime or test data to symbols. A symbol that is uncovered but
 still reachable from an entry gets an advisory `cold-code` entry; coverage is
 positive evidence of liveness and never creates a deletion candidate.
+
+`shrike style` treats literal JavaScript styling usage as evidence: `next/font`
+`variable` options define `--font-*` custom properties, literal
+`classList.add`/`remove`/`toggle`/`replace`/`contains` tokens mark classes used,
+style object keys and `style.setProperty` define custom properties, and
+`getPropertyValue("--x")` reads are checked against CSS, JavaScript, framework,
+and Tailwind `@theme` definitions. Dynamic class names or computed property
+names fail closed as blockers; comments and plain strings are ignored, and
+token liveness follows live CSS rules, JS reads/writes, and generated Tailwind
+utility families rather than raw source text. Global CSS stays advisory unless
+`--css-scope global --allow-unused` explicitly opts in.
 
 `shrike flags --flag-age` adds `ageDays` from host-side `git blame`.
 `--max-age-days N` implies `--flag-age` and keeps only flags at least `N` days

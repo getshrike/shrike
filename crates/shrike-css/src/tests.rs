@@ -358,7 +358,10 @@ fn token_used_from_script_or_font_face_is_not_unused() {
             "module",
             "ok",
         ),
-        source("src/a.tsx", "const color = 'var(--brand)';\n"),
+        source(
+            "src/a.tsx",
+            "const color = getComputedStyle(document.documentElement).getPropertyValue('--brand');\n",
+        ),
     ]);
     assert_eq!(report.summary.unused_tokens, 0);
 }
@@ -449,8 +452,302 @@ fn unknown_at_rule_var_reference_keeps_token() {
 #[test]
 fn nested_var_fallback_keeps_both_tokens() {
     let css = ":root {\n  --outer: 1px;\n  --inner: 2px;\n}\n.a { border-color: var(--outer, var(--inner)); }\n";
-    let report = report(&[CssInput::new("src/a.module.css", css, "module", "ok")]);
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "export const A = () => <div className=\"a\" />;\n",
+        ),
+    ]);
     assert_eq!(report.summary.unused_tokens, 0);
+}
+
+#[test]
+fn token_referenced_only_from_dead_rule_is_unused() {
+    let css = ":root {\n  --dead: 1px;\n}\n.dead { color: var(--dead); }\n";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "export const A = () => <div className=\"live\" />;\n",
+        ),
+    ]);
+    assert_eq!(report.summary.unused_tokens, 1);
+    assert_eq!(report.unused_tokens[0].name, "--dead");
+    assert!(report.unused_tokens[0].deletable);
+}
+
+#[test]
+fn next_font_variable_defines_custom_property() {
+    let css = ":root { --font-inter: sans-serif; }\n.title { font-family: var(--font-inter); }\n";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/layout.tsx",
+            "import { Inter } from 'next/font/google';\nconst inter = Inter({ variable: '--font-inter', subsets: ['latin'] });\nexport const Root = () => <div className={inter.variable} />;\n",
+        ),
+    ]);
+    assert_eq!(report.summary.broken_references, 0);
+    assert_eq!(
+        report
+            .unused_classes
+            .iter()
+            .filter(|c| c.name == "title")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn next_font_google_and_local_variables_define_custom_properties_without_css_definitions() {
+    let css = ".title { font-family: var(--font-inter); }
+.subtitle { font-family: var(--font-local); }
+";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/Google.tsx",
+            "import { Inter as SiteFont } from 'next/font/google';\nconst inter = SiteFont({ variable: '--font-inter', subsets: ['latin'] });\nexport const Root = () => <div className={inter.variable} />;\n",
+        ),
+        source(
+            "src/Local.tsx",
+            "import localFont from 'next/font/local';\nconst local = localFont({ src: './site.woff2', variable: '--font-local' });\nexport const Local = () => <div className={local.variable} />;\n",
+        ),
+    ]);
+    assert_eq!(
+        report.summary.broken_references, 0,
+        "{:?}",
+        report.broken_references
+    );
+}
+
+#[test]
+fn unrelated_variable_options_do_not_define_custom_properties() {
+    let css = ".title { color: var(--not-a-font); }
+";
+    let first = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "import { Inter } from 'next/font/google';\nconst inter = Inter({ variable: '--font-inter' });\nconst options = { variable: '--not-a-font' };\nexport const A = () => <div className={inter.variable} />;\n",
+        ),
+    ]);
+    assert_eq!(first.summary.broken_references, 1);
+    assert_eq!(first.broken_references[0].kind, "custom-property");
+    assert_eq!(first.broken_references[0].name, "--not-a-font");
+
+    let unrelated_import = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "import { helper } from './font';\nconst options = helper({ variable: '--not-a-font' });\n",
+        ),
+    ]);
+    assert_eq!(unrelated_import.summary.broken_references, 1);
+    assert_eq!(unrelated_import.broken_references[0].name, "--not-a-font");
+}
+
+#[test]
+fn undefined_var_reference_is_reported_while_local_font_definitions_are_known() {
+    let css = ".used { color: var(--missing); background: var(--font-inter); }\n";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/layout.tsx",
+            "import { Inter } from 'next/font/google';\nconst inter = Inter({ variable: '--font-inter' });\nexport const Layout = () => <div className=\"used\" />;\n",
+        ),
+    ]);
+    assert_eq!(report.broken_references.len(), 1);
+    assert_eq!(report.broken_references[0].kind, "custom-property");
+    assert_eq!(report.broken_references[0].name, "--missing");
+}
+
+#[test]
+fn js_comments_and_strings_do_not_mark_classes_or_tokens_used() {
+    let css = ":root { --ghost-token: red; }\n.theme-reveal { color: var(--ghost-token); }\n.ghost-class { color: blue; }\n";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "// document.documentElement.classList.add('theme-reveal');\nconst text = \"document.body.style.setProperty('--ghost-token', 'red')\";\nconst mention = 'ghost-class';\nvoid text; void mention;\n",
+        ),
+    ]);
+    assert_eq!(report.unused_classes.len(), 2);
+    assert!(report.unused_classes.iter().all(|class| class.deletable));
+    assert_eq!(report.unused_tokens.len(), 1);
+    assert_eq!(report.unused_tokens[0].name, "--ghost-token");
+    assert!(report.unused_tokens[0].deletable);
+}
+
+#[test]
+fn dynamic_computed_style_keys_and_property_reads_fail_closed() {
+    let css = ":root { --token: red; }\n.used { color: red; }\n";
+    let computed = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "export const A = ({ prop, value }: { prop: string; value: string }) => <div className=\"used\" style={{ [prop]: value }} />;\n",
+        ),
+    ]);
+    assert_eq!(computed.unused_tokens.len(), 1);
+    assert!(!computed.unused_tokens[0].deletable);
+    assert_eq!(computed.unused_tokens[0].reason, "dynamic-usage");
+
+    let read = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "export function read(name: string) { return getComputedStyle(document.body).getPropertyValue(name); }\n",
+        ),
+    ]);
+    assert_eq!(read.broken_references.len(), 0);
+    assert_eq!(read.unused_tokens.len(), 1);
+    assert!(!read.unused_tokens[0].deletable);
+    assert_eq!(read.unused_tokens[0].reason, "dynamic-usage");
+}
+
+#[test]
+fn class_list_toggle_force_argument_is_not_dynamic() {
+    let css = ".theme-reveal { color: red; }\n.unused { color: blue; }\n";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "document.documentElement.classList.toggle('theme-reveal', enabled);\n",
+        ),
+    ]);
+    assert!(
+        report
+            .unused_classes
+            .iter()
+            .all(|class| class.name != "theme-reveal")
+    );
+    assert!(
+        report
+            .unused_classes
+            .iter()
+            .any(|class| class.name == "unused" && class.deletable)
+    );
+}
+
+#[test]
+fn class_list_literal_marks_class_used_and_dynamic_blocks() {
+    let css = ".theme-reveal { color: red; }\n.unused { color: blue; }\n";
+    let static_report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "document.documentElement.classList.add('theme-reveal');\n",
+        ),
+    ]);
+    assert!(
+        static_report
+            .unused_classes
+            .iter()
+            .all(|class| class.name != "theme-reveal")
+    );
+    assert!(
+        static_report
+            .unused_classes
+            .iter()
+            .any(|class| class.name == "unused" && class.deletable)
+    );
+
+    let dynamic = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "const name = 'theme-reveal'; document.documentElement.classList.add(name);\n",
+        ),
+    ]);
+    assert!(dynamic.unused_classes.iter().all(|class| !class.deletable));
+    assert_eq!(dynamic.unused_classes.len(), 2);
+}
+
+#[test]
+fn style_custom_property_writes_and_reads() {
+    let css = ":root { --reveal-x: red; --reveal-y: blue; --unused: green; }\n";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "export const A = () => <div style={{ '--reveal-x': value }} />;\ndocument.body.style.setProperty('--reveal-y', 'blue');\nconst x = getComputedStyle(document.body).getPropertyValue('--missing');\n",
+        ),
+    ]);
+    assert_eq!(report.broken_references.len(), 1);
+    assert_eq!(report.broken_references[0].kind, "custom-property");
+    assert_eq!(report.broken_references[0].name, "--missing");
+    assert_eq!(report.broken_references[0].file, "src/a.tsx");
+    assert_eq!(report.summary.unused_tokens, 1);
+    assert_eq!(report.unused_tokens[0].name, "--unused");
+}
+
+#[test]
+fn dynamic_style_property_write_fails_closed() {
+    let css = ":root { --token: red; }\n.a { color: var(--token); }\n";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "element.style.setProperty(prop, value);\nconst x = getComputedStyle(el).getPropertyValue(dynamicName);\n",
+        ),
+    ]);
+    assert_eq!(report.broken_references.len(), 0);
+    assert!(report.unused_tokens.iter().all(|item| !item.deletable));
+    assert!(
+        report
+            .unused_tokens
+            .iter()
+            .all(|item| item.reason == "dynamic-usage")
+    );
+}
+
+#[test]
+fn theme_and_layer_tokens_follow_generated_utilities() {
+    let css = "@theme inline {\n  --color-sidebar-primary: #111;\n  --font-heading: sans-serif;\n  --color-dead: #999;\n}\n@layer components {\n  .card { color: var(--color-sidebar-primary); }\n}\n";
+    let report = report(&[
+        CssInput::new("src/app.css", css, "global", "ok"),
+        source(
+            "src/a.tsx",
+            "export const A = () => <div className=\"bg-sidebar-primary font-heading\" />;\n",
+        ),
+    ]);
+    let names: Vec<&str> = report
+        .unused_tokens
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
+    assert!(!names.contains(&"--color-sidebar-primary"), "{names:?}");
+    assert!(!names.contains(&"--font-heading"), "{names:?}");
+    assert_eq!(
+        report
+            .unused_tokens
+            .iter()
+            .filter(|item| item.name == "--color-dead")
+            .count(),
+        1
+    );
+    // Global CSS stays advisory even when the token is unreferenced.
+    assert!(report.unused_tokens.iter().all(|item| !item.deletable));
+}
+
+#[test]
+fn token_text_in_comment_or_string_does_not_keep_it_live() {
+    let css = "/* --ghost */\n:root { --ghost: red; --real: blue; }\n";
+    let report = report(&[
+        CssInput::new("src/a.module.css", css, "module", "ok"),
+        source(
+            "src/a.tsx",
+            "const fake = '--ghost';\nconst real = getComputedStyle(document.body).getPropertyValue('--real');\n",
+        ),
+    ]);
+    let names: Vec<&str> = report
+        .unused_tokens
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
+    assert!(names.contains(&"--ghost"));
+    assert!(!names.contains(&"--real"));
 }
 
 #[test]

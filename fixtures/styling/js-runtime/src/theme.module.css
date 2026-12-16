@@ -1,0 +1,21 @@
+.theme-reveal {
+  color: red;
+}
+
+.used {
+  color: var(--theme-token);
+  font-family: var(--font-inter);
+}
+
+.unused {
+  color: blue;
+}
+
+:root {
+  --reveal-x: red;
+  --reveal-y: blue;
+  --font-inter: sans-serif;
+  --theme-token: teal;
+  --js-read: green;
+  --unused-token: black;
+}
