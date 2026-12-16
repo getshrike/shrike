@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "1.0",
+  "scenarios": [
+    {
+      "id": "basic",
+      "root": "fixtures/routes/basic",
+      "build": "build-evidence.json",
+      "expect": {
+        "candidates": [
+          {
+            "subject": "app/orphan/page.tsx",
+            "kind": "unused-route",
+            "action": "remove-route",
+            "confidence": "blocked",
+            "gaps": ["route", "route-build-diff"]
+          }
+        ],
+        "diagnostics": [],
+        "orphans": []
+      }
+    },
+    {
+      "id": "orphans",
+      "root": "fixtures/routes/orphans",
+      "build": "build-evidence.json",
+      "expect": {
+        "candidates": [
+          {
+            "subject": "app/api/views/route.ts",
+            "kind": "unused-route",
+            "action": "remove-route",
+            "confidence": "blocked",
+            "gaps": ["external-caller", "route"],
+            "evidence": {
+              "route-references": "the route /api/views (GET, POST) has only dead static callers: src/dead.ts; referenced only from dead code: src/dead.ts"
+            }
+          }
+        ],
+        "diagnostics": ["route-callers-incomplete"],
+        "orphans": [
+          {
+            "file": "app/api/views/route.ts",
+            "route": "/api/views",
+            "methods": ["GET", "POST"],
+            "deadReferrers": ["src/dead.ts"]
+          }
+        ]
+      }
+    }
+  ]
+}

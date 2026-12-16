@@ -119,6 +119,12 @@ pub struct CleanupOptions {
     pub built_routes: Vec<String>,
     /// Route and file paths from a full build evidence export.
     pub built_route_files: Vec<String>,
+    /// Framework routes whose only static in-repo callers are dead code. The
+    /// host computes these from the graph and source AST; the projection keeps
+    /// them report-only with a route gap and never deletes them automatically.
+    pub orphan_routes: Vec<OrphanRouteCandidate>,
+    /// Human-readable route-caller analysis reasons that failed closed.
+    pub route_diagnostics: Vec<String>,
     /// Unused dependency records computed by the host from package manifests.
     pub dependencies: Vec<DependencyCandidate>,
     /// Dependencies the host found in the wrong manifest section.
@@ -159,6 +165,8 @@ impl Default for CleanupOptions {
             routes: false,
             built_routes: Vec::new(),
             built_route_files: Vec::new(),
+            orphan_routes: Vec::new(),
+            route_diagnostics: Vec::new(),
             dependencies: Vec::new(),
             misplaced_dependencies: Vec::new(),
             flags: Vec::new(),
@@ -169,6 +177,23 @@ impl Default for CleanupOptions {
             surface_diagnostics: Vec::new(),
         }
     }
+}
+
+/// One framework route whose static in-repo callers are all dead.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrphanRouteCandidate {
+    /// Route module file, relative to the repository root.
+    pub file: String,
+    /// Normalized route URL pattern, for example `/api/views`.
+    pub route: String,
+    /// Exported HTTP methods for an App Router route handler. Empty when the
+    /// framework exposes a default handler or the route is a page.
+    pub methods: Vec<String>,
+    /// Files whose static references to the route are all dead.
+    pub dead_referrers: Vec<String>,
+    /// Deterministic human-readable evidence.
+    pub detail: String,
 }
 
 /// One unused string-surface declaration found by the host.
@@ -955,6 +980,95 @@ fn project_routes(
     }
 }
 
+/// Report framework routes whose explicit in-repo callers are all dead.
+///
+/// A route can be called by external clients that never appear in the graph,
+/// so this projection is report-only even when every static caller is dead:
+/// the candidate carries a blocking `route` gap and an `external-caller` gap.
+fn project_orphan_routes(
+    index: &mut CleanupIndex<'_>,
+    options: &CleanupOptions,
+    candidates: &mut Vec<CleanupCandidate>,
+) {
+    if !options.routes {
+        return;
+    }
+    for orphan in &options.orphan_routes {
+        let Some(&file) = index.files.get(orphan.file.as_str()) else {
+            continue;
+        };
+        if candidates.iter().any(|candidate| {
+            candidate.kind == CleanupKind::UnusedRoute && candidate.subject == orphan.file
+        }) {
+            continue;
+        }
+        let methods = if orphan.methods.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", orphan.methods.join(", "))
+        };
+        let referrers = if orphan.dead_referrers.is_empty() {
+            "dead code".to_string()
+        } else {
+            orphan.dead_referrers.join(", ")
+        };
+        let gaps = vec![
+            EvidenceGap::new(
+                "route",
+                "a route is a public URL surface, so removal is a product decision",
+                "confirm the route is retired, remove it with a reviewed change, and diff the route manifest",
+            ),
+            EvidenceGap::new(
+                "external-caller",
+                "external clients or webhooks may call the route without an in-repo reference",
+                "confirm no runtime caller depends on the route before retiring it",
+            ),
+        ];
+        let evidence = vec![
+            Evidence::supporting(
+                "route-references",
+                "host",
+                "complete",
+                format!(
+                    "the route {}{} has only dead static callers: {}; {}",
+                    orphan.route, methods, referrers, orphan.detail
+                ),
+            ),
+            Evidence::supporting(
+                "entry",
+                "engine",
+                "complete",
+                "the route module is a framework entry; liveness alone cannot prove it is unreachable",
+            ),
+            Evidence::supporting(
+                "reference-search",
+                "host",
+                "partial",
+                "static URL references were searched; dynamic references fail closed",
+            ),
+        ];
+        let impact = Impact {
+            symbols: 1,
+            files: 1,
+            routes: 1,
+            ..Impact::from_lines(file.lines.max(1))
+        };
+        let verification = index.verification_for(&file.path, options.require_removal_assertion);
+        candidates.push(CleanupCandidate::new(
+            CleanupKind::UnusedRoute,
+            orphan.file.clone(),
+            "remove-route",
+            evidence,
+            gaps,
+            CandidateDetails {
+                impact,
+                risk: risk(file.public_api, false),
+                verification,
+            },
+        ));
+    }
+}
+
 /// Project host-side string-surface records.
 ///
 /// The reference search can prove that no analyzed file reads a key, but it
@@ -1145,6 +1259,7 @@ fn project_with_index(index: &mut CleanupIndex<'_>, options: &CleanupOptions) ->
     }
     if kind_allowed(CleanupKind::UnusedRoute, options) {
         project_routes(index, options, &mut candidates);
+        project_orphan_routes(index, options, &mut candidates);
     }
     // A whole-file candidate subsumes the exports and members in that file.
     // Keep them only when the whole-file candidate is blocked, so a symbol
@@ -1543,6 +1658,14 @@ fn project_with_index(index: &mut CleanupIndex<'_>, options: &CleanupOptions) ->
                     message.clone(),
                 )
             })
+            .chain(options.route_diagnostics.iter().map(|message| {
+                shrike_core::Diagnostic::warning(
+                    shrike_core::DiagnosticCategory::Routing,
+                    true,
+                    "route-callers-incomplete",
+                    message.clone(),
+                )
+            }))
             .collect(),
     }
 }
@@ -2419,6 +2542,41 @@ mod tests {
         assert_eq!(routes[0].action, "remove-route");
         assert_eq!(routes[0].confidence, Confidence::Blocked);
         assert!(routes[0].gaps.iter().any(|gap| gap.kind == "route"));
+    }
+
+    #[test]
+    fn orphan_route_with_dead_only_callers_is_reported_advisory() {
+        let options = CleanupOptions {
+            routes: true,
+            built_routes: vec!["/kept".into()],
+            built_route_files: vec!["app/kept/page.tsx".into()],
+            orphan_routes: vec![OrphanRouteCandidate {
+                file: "app/kept/page.tsx".into(),
+                route: "/kept".into(),
+                methods: vec!["GET".into()],
+                dead_referrers: vec!["src/views.tsx".into()],
+                detail: "referenced only from dead code: src/views.tsx".into(),
+            }],
+            route_diagnostics: vec!["route-callers-incomplete: src/api.ts: dynamic prefix".into()],
+            ..CleanupOptions::default()
+        };
+        let projection = project(&routes_snapshot(), &options);
+        let route = projection
+            .candidates
+            .iter()
+            .find(|candidate| candidate.subject == "app/kept/page.tsx")
+            .expect("orphan route candidate");
+        assert_eq!(route.kind, CleanupKind::UnusedRoute);
+        assert_eq!(route.confidence, Confidence::Blocked);
+        assert!(route.gaps.iter().any(|gap| gap.kind == "route"));
+        assert!(route.gaps.iter().any(|gap| gap.kind == "external-caller"));
+        assert!(route.evidence.iter().any(|item| {
+            item.kind == "route-references" && item.detail.contains("src/views.tsx")
+        }));
+        assert!(projection.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "route-callers-incomplete"
+                && diagnostic.category == shrike_core::DiagnosticCategory::Routing
+        }));
     }
 
     #[test]

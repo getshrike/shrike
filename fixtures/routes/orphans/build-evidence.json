@@ -1,0 +1,18 @@
+{
+  "source": "next analyze export",
+  "version": "16.4.0",
+  "files": [
+    "app/api/dynamic/status/route.ts",
+    "app/api/external/route.ts",
+    "app/api/live/route.ts",
+    "app/api/views/route.ts",
+    "app/page.tsx"
+  ],
+  "routes": [
+    { "route": "/", "files": ["app/page.tsx"], "symbols": [] },
+    { "route": "/api/dynamic/status", "files": ["app/api/dynamic/status/route.ts"], "symbols": [] },
+    { "route": "/api/external", "files": ["app/api/external/route.ts"], "symbols": [] },
+    { "route": "/api/live", "files": ["app/api/live/route.ts"], "symbols": [] },
+    { "route": "/api/views", "files": ["app/api/views/route.ts"], "symbols": [] }
+  ]
+}

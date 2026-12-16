@@ -51,3 +51,28 @@ test("routes are report-only and need a full build manifest", { skip: !hasEngine
   assert.equal(clean.status, 2);
   assert.match(clean.stderr, /routes are report-only/);
 });
+
+test("dead-only route callers are reported advisory with dynamic blockers", { skip: !hasEngine }, () => {
+  const orphanFixture = join(root, "fixtures", "routes", "orphans");
+  const report = spawnSync(process.execPath, [cli, "report", "--with", "routes", "--build", "build-evidence.json", "--json"], {
+    cwd: orphanFixture,
+    encoding: "utf8",
+    env: { ...process.env, SHRIKE_ENGINE: engine },
+  });
+  assert.equal(report.status, 1, report.stderr);
+  const parsed = JSON.parse(report.stdout);
+  const routes = parsed.candidates.filter((candidate) => candidate.kind === "unused-route");
+  assert.deepEqual(routes.map((candidate) => ({
+    subject: candidate.subject,
+    confidence: candidate.confidence,
+    gaps: candidate.gaps.map((gap) => gap.kind).sort(),
+    deadReferrers: candidate.evidence.find((item) => item.kind === "route-references")?.detail,
+  })), [{
+    subject: "app/api/views/route.ts",
+    confidence: "blocked",
+    gaps: ["external-caller", "route"],
+    deadReferrers: "the route /api/views (GET, POST) has only dead static callers: src/dead.ts; referenced only from dead code: src/dead.ts",
+  }]);
+  assert.ok(parsed.diagnostics.groups.some((group) => group.code === "route-callers-incomplete"));
+  assert.equal(parsed.diagnostics.actionable > 0, true);
+});

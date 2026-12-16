@@ -209,10 +209,18 @@ unused files, or code that is live solely because a test imports it. The
 candidates stay `Probable` and a framework entry protects stories and fixtures.
 
 `--with routes` compares source route entries with a full build route manifest
-(`--build <path>` or `build.snapshot`). It is report-only: a missing route is a
-`blocked` candidate with a `route` gap, `plan` keeps it out of every batch, and
-`clean` rejects the flag. Partial, stale, or route-less build evidence fails
-closed.
+(`--build <path>` or `build.snapshot`) and analyzes static in-repo callers.
+It is report-only: a missing route is a `blocked` candidate with a `route` gap,
+`plan` keeps it out of every batch, and `clean` rejects the flag. Partial,
+stale, or route-less build evidence fails closed. A framework route whose
+explicit static callers are all dead is reported as a blocked `unused-route`
+with `route` and `external-caller` gaps, including the dead referrers and
+exported HTTP methods. Routes with no in-repo caller, live callers, or dynamic
+caller prefixes are protected; dynamic references produce a
+`route-callers-incomplete` diagnostic and fail closed for the matching scope.
+`basePath` in `next.config.*` is stripped when matching URLs. External API
+clients and webhooks are never visible to static analysis, so removal always
+needs a reviewed decision.
 
 `--with surface` runs the static string-surface search for env declarations,
 translation keys, config keys, and `public/` assets. Use `--with env`, `i18n`,
