@@ -770,7 +770,7 @@ export async function runCleanup(
             outcome = "rejected";
             continue;
           }
-          commitAll(workingRoot, `shrike: remove ${countRealSymbols(batch.symbols)} dead symbols (${batch.id})`);
+          commitAll(workingRoot, `shrike: remove ${formatCount(countRealSymbols(batch.symbols), "dead symbol")} (${batch.id})`);
           verifiedSymbols += countRealSymbols(batch.symbols);
           const committedOutcome = unverified.length > 0 ? unverifiedOutcome(unverified) : "verified";
           if (committedOutcome !== "verified") outcome = committedOutcome;
@@ -833,7 +833,7 @@ export async function runCleanup(
               outcome = "rejected";
               continue;
             }
-            commitAll(workingRoot, `shrike: remove ${countRealSymbols(batch.symbols)} dead symbols (${batch.id})`);
+            commitAll(workingRoot, `shrike: remove ${formatCount(countRealSymbols(batch.symbols), "dead symbol")} (${batch.id})`);
             verifiedSymbols += countRealSymbols(batch.symbols);
             const retryOutcome = retryUnverified.length > 0 ? unverifiedOutcome(retryUnverified) : "flaky";
             if (retryOutcome === "known-failure" || retryOutcome === "skipped") outcome = retryOutcome;
@@ -909,7 +909,7 @@ export async function runCleanup(
           outcome = "rejected";
           continue;
         }
-        commitAll(workingRoot, `shrike: remove ${countRealSymbols(remainder)} dead symbols (${batch.id})`);
+        commitAll(workingRoot, `shrike: remove ${formatCount(countRealSymbols(remainder), "dead symbol")} (${batch.id})`);
         verifiedSymbols += countRealSymbols(remainder);
         const remainderOutcome = remainderUnverified.length > 0 ? unverifiedOutcome(remainderUnverified) : "verified";
         if (remainderOutcome !== "verified") outcome = remainderOutcome;
@@ -943,6 +943,16 @@ export async function runCleanup(
       return ExitCode.REVERT_FAILED;
     }
     let pullRequest: string | null = null;
+    if (booleanFlag(args, "pr") && verifiedSymbols === 0) {
+      // A cleanup PR with zero verified deletions would present the parent
+      // change's own diff as "cleanup". Never open one; say why instead.
+      writeStderr(
+        "Shrike: no batches verified; not opening a cleanup PR. " +
+        "Receipts record the rejected batches and their blocking checks.",
+      );
+      if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory, verifiedSymbols, rejectedBatches, checks: checks.map((check) => check.name) });
+      return hadRejection ? ExitCode.VERIFICATION_FAILED : ExitCode.COULD_NOT_RUN;
+    }
     if (booleanFlag(args, "pr")) {
       pullRequest = openPullRequest(root, branch, plan, receipts, config);
       if (!pullRequest) {
@@ -1010,7 +1020,7 @@ export function openPullRequest(
     receipts,
   });
   const title = config.pr.title === "Shrike: verified cleanup"
-    ? `Shrike: remove ${plan.totals.symbols} dead symbols`
+    ? `Shrike: remove ${formatCount(plan.totals.symbols, "dead symbol")}`
     : config.pr.title;
   // A remote-tracking ref can outlive a deleted branch, so ask the remote
   // instead of trusting `origin/<branch>`.
@@ -1048,6 +1058,9 @@ export function openPullRequest(
   const url = gh.stdout.trim();
   if (config.pr.labels.length > 0) {
     for (const label of config.pr.labels) {
+      // `gh pr edit --add-label` fails when the label does not exist yet;
+      // create-or-update it first so a fresh repository needs no manual setup.
+      spawnSync("gh", ["label", "create", label, "--force"], { cwd: root, encoding: "utf8" });
       const result = spawnSync("gh", ["pr", "edit", url, "--add-label", label], { cwd: root, encoding: "utf8" });
       if (result.status !== 0) writeStderr(`Could not add label ${label} to ${url}.`);
     }

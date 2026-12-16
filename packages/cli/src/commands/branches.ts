@@ -9,7 +9,7 @@ import { loadConfig, type VerificationTier } from "../config.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
-import { writeHuman, writeJson } from "../output.ts";
+import { formatCount, writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
 import { byteSpanToUtf16, plannedSpans, validByteSpan } from "../removal-plan.ts";
 import { detectRepositoryChecks } from "@shrike/verifier";
@@ -209,7 +209,7 @@ export async function branchesCleanup(root: string, args: ParsedArgs): Promise<n
     })),
     gaps: [],
     rejectionReason: "dead-branch removal regressed a check",
-    commitMessage: `shrike: remove ${removals.length} dead branches (${batchId})`,
+    commitMessage: `shrike: remove ${formatCount(removals.length, "dead branch", "dead branches")} (${batchId})`,
   });
   if (result.outcome === "rejected") {
     if (booleanFlag(args, "json")) {

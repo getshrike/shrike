@@ -19,8 +19,8 @@ use oxc_ast::ast::{
 };
 use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk::{
-    walk_class, walk_computed_member_expression, walk_function, walk_static_member_expression,
-    walk_variable_declarator,
+    walk_class, walk_computed_member_expression, walk_function, walk_private_field_expression,
+    walk_static_member_expression, walk_variable_declarator,
 };
 use oxc_span::GetSpan;
 use shrike_core::{LineIndex, Span};
@@ -578,6 +578,20 @@ impl<'a> Visit<'a> for SelfReads {
             _ => {}
         }
         walk_static_member_expression(self, member);
+    }
+
+    fn visit_private_field_expression(
+        &mut self,
+        member: &oxc_ast::ast::PrivateFieldExpression<'a>,
+    ) {
+        // `this.#field` is a PrivateFieldExpression, not a static member
+        // expression. Without this arm its reads are never credited, so every
+        // #private member looks unread (declarations are recorded as `#name`).
+        if matches!(member.object, Expression::ThisExpression(_)) {
+            self.record(&format!("#{}", member.field.name));
+            return;
+        }
+        walk_private_field_expression(self, member);
     }
 
     fn visit_computed_member_expression(

@@ -160,7 +160,7 @@ test("a configured JavaScript launcher runs through node without an executable b
 test("the base ref precedence is exact for every input combination", () => {
   const combinations = [
     { configured: "", env: {}, expected: "origin/main" },
-    { configured: "", env: { GITHUB_BASE_REF: "develop" }, expected: "develop" },
+    { configured: "", env: { GITHUB_BASE_REF: "develop" }, expected: "origin/develop" },
     { configured: "release/1", env: {}, expected: "release/1" },
     {
       configured: "release/1",

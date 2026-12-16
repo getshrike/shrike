@@ -736,6 +736,36 @@ test("prune runs the configured standard tier and records the test check", { ski
       ["typecheck", "lint", "test"],
     );
     assert.equal(receipt.outcome, "verified");
+    const subject = git(directory, ["log", "-1", "--format=%s", output.branch]).trim();
+    assert.match(subject, /^shrike: remove 1 dead symbol \(batch_[0-9a-f]+\)$/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("report --format sarif accepts --base (branch scope keeps format/baseline flags)", { skip: !hasEngine }, () => {
+  const directory = makeOrphanRepo("report-sarif-base");
+  try {
+    const result = run(directory, ["report", "--format", "sarif", "--base", "main", "--allow-dirty"]);
+    assert.notEqual(result.status, 2, `${result.stderr}\n${result.stdout}`);
+    const sarif = JSON.parse(result.stdout);
+    assert.equal(sarif.version, "2.1.0");
+    assert.equal(sarif.runs[0].tool.driver.name, "Shrike");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("prune --pr opens no pull request when no batch verifies", { skip: !hasEngine }, () => {
+  const directory = makeOrphanRepo("pr-no-verified", {
+    checks: [{ name: "typecheck", command: "node -e \"process.exit(1)\"", timeoutMs: 60000 }],
+  });
+  try {
+    const result = run(directory, ["prune", "--base", "main", "--pr", "--json"]);
+    assert.equal(result.status, 3, `${result.stderr}\n${result.stdout}`);
+    assert.match(result.stderr, /no batches verified; not opening a cleanup PR/);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.verifiedSymbols, 0);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -1000,6 +1030,26 @@ test("init scaffolds a direct local tsc command and prints the next step", () =>
     assert.equal(json.status, 0, json.stderr);
     assert.equal(JSON.parse(json.stdout).next, "shrike clean --all --in-place");
     assert.match(JSON.parse(json.stdout).note, /Skip scan\/plan\/dry-run\/explain audits/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("init scaffolds the direct tsc command for a declared-but-not-installed typescript", () => {
+  const directory = makeRepo("init-declared-tsc");
+  try {
+    write(directory, "package.json", JSON.stringify({
+      name: "init-declared-tsc",
+      private: true,
+      type: "module",
+      scripts: { typecheck: "tsc --noEmit" },
+      devDependencies: { typescript: "^5.9.3" },
+    }));
+    const result = run(directory, ["init"]);
+    assert.equal(result.status, 0, result.stderr);
+    const config = readFileSync(join(directory, "shrike.config.ts"), "utf8");
+    assert.match(config, /command: "node node_modules\/typescript\/bin\/tsc --noEmit"/);
+    assert.doesNotMatch(config, /pnpm run typecheck/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -28,19 +28,28 @@ export function versionCommand(args: ParsedArgs): number {
 }
 
 /**
- * When the project's typecheck script is exactly `tsc --noEmit` and a local
- * TypeScript install exists, scaffold the direct node invocation instead of
- * the package-manager wrapper: agents working in scratch trees (where
- * `node_modules/.bin` links may be absent) hand-edit the scaffold to this
- * form today, and the direct command is what they converge on.
+ * When the project's typecheck script is exactly `tsc --noEmit` and
+ * TypeScript is installed (or declared in the manifest), scaffold the direct
+ * node invocation instead of the package-manager wrapper: agents working in
+ * scratch trees (where `node_modules/.bin` links may be absent) hand-edit
+ * the scaffold to this form today, and the direct command is what they
+ * converge on. It also runs on stock CI runners with no package manager
+ * installed beyond the project's own install step.
  */
 function directTypecheckCommand(root: string): string | null {
-  if (!existsSync(join(root, "node_modules", "typescript", "bin", "tsc"))) return null;
   try {
     const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
       scripts?: Record<string, string>;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
     };
     if ((manifest.scripts?.typecheck ?? "").trim() !== "tsc --noEmit") return null;
+    // Installed, or merely declared: either way the direct invocation works
+    // wherever dependencies are installed (including CI), unlike a
+    // package-manager wrapper (`pnpm run …`) whose binary may not exist on
+    // a stock runner. This is the form agents converge on by hand-editing.
+    const declared = "typescript" in (manifest.devDependencies ?? {}) || "typescript" in (manifest.dependencies ?? {});
+    if (!declared && !existsSync(join(root, "node_modules", "typescript", "bin", "tsc"))) return null;
   } catch {
     return null;
   }

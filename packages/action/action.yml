@@ -1,8 +1,8 @@
 name: "Shrike verified cleanup"
-description: "Report newly dead code caused by a pull request, or open a verified cleanup PR."
+description: "Report newly dead code caused by a pull request, emit SARIF findings, or open a verified cleanup PR."
 inputs:
   mode:
-    description: "delta (read-only) or prune (verified cleanup PR)"
+    description: "delta (read-only orphan delta), report (SARIF for code scanning), or prune (verified cleanup PR)"
     required: false
     default: "delta"
   base:
@@ -10,18 +10,26 @@ inputs:
     required: false
     default: ""
   max-items:
-    description: "Fail when the delta exceeds this many items (0 disables)"
+    description: "Fail when the newly dead symbol count exceeds this many items (0 disables)"
     required: false
     default: "0"
   fail-on:
-    description: "Fail delta mode on any newly dead item (`newly-dead`) or only when max-items is exceeded (`never`)"
+    description: "Fail on any newly dead item (`newly-dead`) or only when max-items is exceeded (`never`). Incomparable snapshots also fail in newly-dead mode."
     required: false
     default: "never"
+  token:
+    description: "Token for the sticky PR comment (gate delta), SARIF upload (report), or gh PR creation (prune). Leave empty to disable those writes."
+    required: false
+    default: ""
 outputs:
   count:
-    description: "Number of newly dead items"
+    description: "Number of newly dead symbols (delta) or SARIF results (report)"
+  files:
+    description: "Number of newly dead files (delta mode)"
   delta-path:
     description: "Path to the JSON delta artifact"
+  sarif-path:
+    description: "Path to the SARIF report artifact (report mode)"
   outcome:
     description: "Prune outcome"
   receipts:

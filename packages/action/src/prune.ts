@@ -21,16 +21,22 @@ export function commitEnv(root: string): NodeJS.ProcessEnv {
   return { ...process.env, ...BOT_IDENTITY };
 }
 
-export function runPrune(root: string, base: string): number {
+export function runPrune(root: string, base: string, token = ""): number {
   if (isForkPullRequest()) {
     process.stderr.write("shrike: refusing prune on a fork pull request (write token is not trusted)\n");
     return 2;
   }
   const cli = resolveCli(root);
+  // `gh` refuses to run in Actions without GH_TOKEN/GITHUB_TOKEN in its env.
+  // The workflow token arrives via the `token` input so prune can create its
+  // cleanup PR; without it the CLI's own guidance explains the manual step.
+  const env = token
+    ? { ...commitEnv(root), GH_TOKEN: token, GITHUB_TOKEN: token }
+    : commitEnv(root);
   const result = spawnSync(cli.command, [...cli.args, "prune", "--base", base, "--json", "--pr"], {
     cwd: root,
     encoding: "utf8",
-    env: commitEnv(root),
+    env,
   });
   const stdout = result.stdout ?? "";
   const stderr = result.stderr ?? "";

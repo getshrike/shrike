@@ -11,7 +11,7 @@ import {
 import { ExitCode, UsageError } from "../errors.ts";
 import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
-import { writeHuman, writeJson } from "../output.ts";
+import { formatCount, writeHuman, writeJson } from "../output.ts";
 import {
   blockingChecks, compareChecks, parseTier, rejectionsFor, runCurrentStateAction,
 } from "../receipts.ts";
@@ -226,7 +226,7 @@ export async function depsCleanup(root: string, args: ParsedArgs): Promise<numbe
     },
     evidence: [], gaps: [],
     rejectionReason: "dependency removal regressed a check",
-    commitMessage: `shrike: remove ${removals.length} unused dependencies (${batchId})`,
+    commitMessage: `shrike: remove ${formatCount(removals.length, "unused dependency", "unused dependencies")} (${batchId})`,
     afterApply: async (workingRoot) => {
       const lockfileResult = await runChecks(
         [{ ...lockfile, cwd: workingRoot }], { cwd: workingRoot },
@@ -334,7 +334,7 @@ export async function moveDepsCleanup(root: string, args: ParsedArgs): Promise<n
     },
     evidence: [], gaps: [],
     rejectionReason: "dependency move regressed a check",
-    commitMessage: `shrike: move ${moves.length} dependencies (${batchId})`,
+    commitMessage: `shrike: move ${formatCount(moves.length, "dependency", "dependencies")} (${batchId})`,
     afterApply: async (workingRoot) => {
       const lockfileResult = await runChecks(
         [{ ...lockfile, cwd: workingRoot }], { cwd: workingRoot },
