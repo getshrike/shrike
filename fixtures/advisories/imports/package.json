@@ -1,0 +1,6 @@
+{
+  "name": "advisory-imports-fixture",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts"
+}

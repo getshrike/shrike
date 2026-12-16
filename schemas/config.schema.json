@@ -313,6 +313,54 @@
             },
             "timeoutMs": { "type": "integer", "minimum": 1, "default": 60000 }
           }
+        },
+        "imports": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Opt-in import-path consistency advisories. Reports non-canonical local spellings only when a configured tsconfig paths or components.json alias gives a clear canonical spelling.",
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "ignore": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "uniqueItems": true,
+              "default": [],
+              "description": "Repository-relative globs of resolved targets or source files to skip."
+            }
+          }
+        },
+        "heuristics": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Deferred advisory heuristics (WP-14..18). Every probe is off by default and is never a cleanup candidate, deletion authority, or default scan finding.",
+          "properties": {
+            "propertyLiveness": { "type": "boolean", "default": false },
+            "parallelKeyedLiterals": { "type": "boolean", "default": false },
+            "parallelKeyedLiteralMinKeys": { "type": "integer", "minimum": 2, "default": 3 },
+            "fakeExternalStore": { "type": "boolean", "default": false },
+            "duplicateConstants": { "type": "boolean", "default": false },
+            "duplicateConstantMinLength": { "type": "integer", "minimum": 1, "default": 20 },
+            "duplicateConstantMinOccurrences": { "type": "integer", "minimum": 2, "default": 3 },
+            "duplicateConstantIgnore": {
+              "type": "array",
+              "items": { "type": "string" },
+              "uniqueItems": true,
+              "default": []
+            },
+            "shadowedTailwindUtilities": { "type": "boolean", "default": false },
+            "shadowedTailwindIgnore": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "uniqueItems": true,
+              "default": []
+            },
+            "ignore": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "uniqueItems": true,
+              "default": []
+            }
+          }
         }
       }
     },

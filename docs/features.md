@@ -75,6 +75,8 @@ Categories used by the CLI:
 | `types` | `unused_enum_member`, `unused_class_member`, `unused_namespace_member`, `duplicate_export` |
 | `build-evidence` | evidence completeness and status problems |
 | `parse` / `unresolved-import` / `asset-import` | parse failures and unresolved or non-code imports |
+| `imports` | opt-in `inconsistent_import_path` (same local target imported through multiple spellings when a clear configured alias exists) |
+| `advisory` | opt-in informational probes from `analysis.heuristics`; see [heuristics.md](heuristics.md) |
 | `other` | hygiene advisories such as `whitespace_filename` (a path segment padded with whitespace) |
 
 `absent_component_props` fires once per (component, prop), only when every
@@ -86,6 +88,28 @@ omit everywhere and are not reported by default. Configure
 Set `componentProps.defaultedAdvisory: true` to surface never-supplied
 defaulted optional props as the separate advisory
 `defaulted_component_prop_unused`; it never creates a deletion candidate.
+
+### Opt-in advisory analyses
+
+`analysis.imports.enabled` turns on the host-side import-path consistency
+diagnostic (`inconsistent_import_path`). For each resolved local module
+target, Shrike groups live imports and re-exports by specifier and reports a
+non-canonical spelling only when the same target is reached through more than
+one spelling and a unique canonical alias exists. Canonical selection prefers
+`components.json` aliases, then a unique wildcard `tsconfig.json`/`jsconfig.json`
+`paths` entry, then a unique exact mapping; ambiguous mappings, all-identical
+spellings, public-API re-export barrels, unresolved packages, and dynamic
+specifiers produce no finding. `analysis.imports.ignore` skips source or target
+globs. The diagnostic is informational and never changes import placement or
+deletion candidates.
+
+`analysis.heuristics` contains opt-in quality lints (`propertyLiveness`,
+`parallelKeyedLiterals`, `fakeExternalStore`, `duplicateConstants`, and
+`shadowedTailwindUtilities`). They are disabled by default, exposed as advisory
+diagnostics only, and never enter cleanup or default scan findings; see
+[heuristics.md](heuristics.md) for their exact blockers and thresholds. Both
+opt-in families appear in `scan --json` and `report --json` under `advisories`
+and in the diagnostics summary.
 
 ### Delta triggers
 

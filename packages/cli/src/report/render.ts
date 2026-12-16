@@ -388,6 +388,24 @@ function diagnosticsLines(report: CleanupReport, width: number, verbose: boolean
   return lines;
 }
 
+function advisoryLines(report: CleanupReport, width: number): string[] {
+  const advisories = report.advisories;
+  if (!advisories || advisories.length === 0) return [];
+  const lines = [
+    `  Advisories (opt-in, informational)  ${formatInteger(advisories.length)}`,
+  ];
+  for (const item of advisories) {
+    const location = item.file
+      ? `${item.file}${item.span ? `:${item.span.line}:${item.span.column}` : ""}`
+      : "";
+    lines.push(truncateEnd(
+      `    ${location ? `${location}  ` : ""}[${item.code}] ${item.message}`,
+      width,
+    ));
+  }
+  return lines;
+}
+
 export function firstWhySymbol(report: CleanupReport): string | null {
   for (const group of report.groups) {
     for (const item of group.items) {
@@ -438,6 +456,7 @@ export function renderReport(report: CleanupReport, options: RenderOptions): str
     sections.push(protectedLines(report, width, verbose));
     if (verbose) sections.push(dependencyLines(report, width));
     sections.push(diagnosticsLines(report, width, verbose));
+    sections.push(advisoryLines(report, width));
   }
   const empty = !hasRemovable(report);
   sections.push(nextLines(report, width, empty, quiet));
