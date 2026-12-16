@@ -2798,8 +2798,9 @@ fn run_batches(
                 commit_all(
                     &state.working_root,
                     &format!(
-                        "shrike: remove {} dead symbols ({})",
+                        "shrike: remove {} dead symbol{} ({})",
                         batch.symbols.len(),
+                        if batch.symbols.len() == 1 { "" } else { "s" },
                         batch.id
                     ),
                 )?;
@@ -2972,8 +2973,9 @@ fn run_batches(
                     commit_all(
                         &state.working_root,
                         &format!(
-                            "shrike: remove {} dead symbols ({})",
+                            "shrike: remove {} dead symbol{} ({})",
                             batch.symbols.len(),
+                            if batch.symbols.len() == 1 { "" } else { "s" },
                             batch.id
                         ),
                     )?;
@@ -3216,8 +3218,9 @@ fn run_batches(
             commit_all(
                 &state.working_root,
                 &format!(
-                    "shrike: remove {} dead symbols ({})",
+                    "shrike: remove {} dead symbol{} ({})",
                     remainder.len(),
+                    if remainder.len() == 1 { "" } else { "s" },
                     batch.id
                 ),
             )?;

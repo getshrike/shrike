@@ -10,7 +10,7 @@ import { ExitCode, UsageError } from "../errors.ts";
 import { requestEngine } from "../engine.ts";
 import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
-import { writeHuman, writeJson } from "../output.ts";
+import { formatCount, writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
 import { plannedSpans, spanText, validByteSpan } from "../removal-plan.ts";
 import { detectRepositoryChecks } from "@shrike/verifier";
@@ -357,7 +357,7 @@ export async function cssCleanup(
       reason: "Shrike does not invent a screenshot diff; configured build and route checks are the verification",
     }],
     rejectionReason: `CSS ${noun} removal regressed a check`,
-    commitMessage: `shrike: remove ${removals.length} unused ${noun} definition(s) (${batchId})`,
+    commitMessage: `shrike: remove ${removals.length} unused ${noun} definition${removals.length === 1 ? "" : "s"} (${batchId})`,
   });
   if (result.outcome === "rejected") {
     if (booleanFlag(args, "json")) {

@@ -9,7 +9,7 @@ import { projectCleanup } from "../cleanup.ts";
 import { ExitCode, UsageError } from "../errors.ts";
 import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
-import { writeHuman, writeJson } from "../output.ts";
+import { formatCount, writeHuman, writeJson } from "../output.ts";
 import { orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
 import { plannedSpans } from "../removal-plan.ts";
 import { detectRepositoryChecks } from "@shrike/verifier";
@@ -198,7 +198,7 @@ export async function membersCleanup(root: string, args: ParsedArgs): Promise<nu
       .flatMap((candidate) => candidate.gaps)
       .map((gap) => ({ kind: gap.kind, reason: gap.reason })),
     rejectionReason: "member removal regressed a check",
-    commitMessage: `shrike: remove ${removals.length} unused members (${batchId})`,
+    commitMessage: `shrike: remove ${formatCount(removals.length, "unused member")} (${batchId})`,
   });
   if (result.outcome === "rejected") {
     if (booleanFlag(args, "json")) {

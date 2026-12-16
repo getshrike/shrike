@@ -10,7 +10,7 @@ import { ExitCode, UsageError } from "../errors.ts";
 import { requestEngine } from "../engine.ts";
 import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
-import { writeHuman, writeJson } from "../output.ts";
+import { formatCount, writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
 import { plannedSpans, spanText, validByteSpan } from "../removal-plan.ts";
 import { detectRepositoryChecks } from "@shrike/verifier";
@@ -218,7 +218,7 @@ export async function flagsCleanup(root: string, args: ParsedArgs): Promise<numb
       reason: "Shrike does not evaluate provider SDK flags; only a local literal constant with no other reference is actionable",
     }],
     rejectionReason: "flag-branch removal regressed a check",
-    commitMessage: `shrike: remove ${removals.length} dead flag branches (${batchId})`,
+    commitMessage: `shrike: remove ${formatCount(removals.length, "dead flag branch", "dead flag branches")} (${batchId})`,
   });
   if (result.outcome === "rejected") {
     if (booleanFlag(args, "json")) {

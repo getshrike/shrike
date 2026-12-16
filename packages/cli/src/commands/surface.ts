@@ -10,7 +10,7 @@ import { surfaceOptionsFor } from "../cleanup.ts";
 import { CliError, ExitCode, UsageError } from "../errors.ts";
 import { headCommit, isDirty } from "../git.ts";
 import { analyze } from "../session.ts";
-import { writeHuman, writeJson } from "../output.ts";
+import { formatCount, writeHuman, writeJson } from "../output.ts";
 import { compareText, orderedChecks, parseTier, runCurrentStateAction } from "../receipts.ts";
 import { detectRepositoryChecks, type PlannedSpan } from "@shrike/verifier";
 import {
@@ -188,7 +188,7 @@ export async function surfaceCleanup(
       reason: "a string-surface key can be read outside the analyzed source; the explicit opt-in and configured checks are the policy decision",
     }],
     rejectionReason: "surface removal regressed a check",
-    commitMessage: `shrike: remove ${removals.length} surface key(s) (${batchId})`,
+    commitMessage: `shrike: remove ${formatCount(removals.length, "surface key")} (${batchId})`,
     afterApply: (workingRoot) => removals
       .filter((removal) => removal.binary && existsSync(join(workingRoot, removal.file)))
       .map((removal) => ({
