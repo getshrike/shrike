@@ -246,7 +246,7 @@ jobs:
             sha=$(gh api "${ref}/tags/${sha}" --jq .object.sha)
           fi
           if gh api "${ref}/ref/tags/${major}" >/dev/null 2>&1; then
-            gh api -X PATCH "${ref}/refs/tags/${major}" -f sha="$sha" -f force=true --silent
+            gh api -X PATCH "${ref}/refs/tags/${major}" -F sha="$sha" -F force=true --silent
           else
             gh api -X POST "${ref}/refs" -f ref="refs/tags/${major}" -f sha="$sha" --silent
           fi
