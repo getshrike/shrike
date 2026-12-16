@@ -2,7 +2,9 @@ name: release
 
 on:
   push:
-    tags: ["v*"]
+    # Semver tags only: the moving v<major> tag (maintained by major-tag
+    # below) must never trigger a release run.
+    tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       version:
