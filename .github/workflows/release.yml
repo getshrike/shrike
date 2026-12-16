@@ -219,6 +219,37 @@ jobs:
           files: dist/release/*
           fail_on_unmatched_files: true
 
+  major-tag:
+    # Move the bare `v<major>` tag to the stable release commit so workflows
+    # can pin `getshrike/shrike/packages/action@v1` (the previously documented
+    # ref 404'd because nothing maintained the major tag).
+    needs: [version, release]
+    if: needs.version.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Point v<major> at the release commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          major="v${VERSION%%.*}"
+          ref="repos/${GITHUB_REPOSITORY}/git"
+          sha=$(gh api "${ref}/ref/tags/v${VERSION}" --jq .object.sha)
+          type=$(gh api "${ref}/ref/tags/v${VERSION}" --jq .object.type)
+          if [ "$type" = "tag" ]; then
+            sha=$(gh api "${ref}/tags/${sha}" --jq .object.sha)
+          fi
+          if gh api "${ref}/ref/tags/${major}" >/dev/null 2>&1; then
+            gh api -X PATCH "${ref}/refs/tags/${major}" -f sha="$sha" -f force=true --silent
+          else
+            gh api -X POST "${ref}/refs" -f ref="refs/tags/${major}" -f sha="$sha" --silent
+          fi
+          echo "Moved ${major} to ${sha}"
+
   publish:
     needs: [version, release]
     if: github.event_name == 'push' || inputs.publish
