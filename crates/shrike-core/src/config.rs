@@ -69,6 +69,18 @@ pub enum ServerActionPolicy {
     Protect,
 }
 
+/// React component-prop diagnostic policy. Defaults preserve the historical
+/// rule: no extension props and no defaulted-prop advisory.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ComponentPropsPolicy {
+    /// Exact names, wildcard patterns such as `aria-*`, or qualified
+    /// `Component:prop` patterns exempt from `absent_component_prop`.
+    pub extension_props: Vec<String>,
+    /// Report never-supplied defaulted optional props as an advisory warning.
+    pub defaulted_advisory: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EngineConfig {
@@ -97,6 +109,8 @@ pub struct EngineConfig {
     pub batch_policy: BatchPolicy,
     /// Framework adapters to enable. Unknown names are ignored with a warning.
     pub entry_adapters: Vec<String>,
+    /// Component-prop extension policy and defaulted-prop advisory.
+    pub component_props: ComponentPropsPolicy,
 }
 
 impl Default for EngineConfig {
@@ -151,6 +165,7 @@ impl Default for EngineConfig {
                 "tests".into(),
                 "configs".into(),
             ],
+            component_props: ComponentPropsPolicy::default(),
         }
     }
 }
@@ -172,6 +187,18 @@ impl EngineConfig {
         }
         if self.tsconfig.as_deref().is_some_and(str::is_empty) {
             return Err("tsconfig must be a path or null".into());
+        }
+        for pattern in &self.component_props.extension_props {
+            if pattern.is_empty() || pattern.chars().any(char::is_whitespace) {
+                return Err(format!(
+                    "componentProps.extensionProps entry {pattern:?} must be non-empty without whitespace"
+                ));
+            }
+            if pattern.matches('*').count() > 1 {
+                return Err(format!(
+                    "componentProps.extensionProps entry {pattern:?} may contain at most one wildcard"
+                ));
+            }
         }
         Ok(())
     }
@@ -227,6 +254,35 @@ mod tests {
         assert_eq!(config.client_boundary_policy, ClientBoundaryPolicy::Graph);
         assert_eq!(config.server_action_policy, ServerActionPolicy::Graph);
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn validates_component_prop_extension_patterns() {
+        let mut config = EngineConfig::default();
+        config.component_props.extension_props =
+            vec!["className".into(), "aria-*".into(), "Card:data-*".into()];
+        assert!(config.validate().is_ok());
+
+        for invalid in ["", "aria *", "aria-**", "Card:*foo*"] {
+            let mut config = EngineConfig::default();
+            config.component_props.extension_props = vec![invalid.into()];
+            assert!(
+                config.validate().is_err(),
+                "pattern {invalid:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn config_hash_changes_with_component_prop_policy() {
+        let base = EngineConfig::default();
+        let mut extension = base.clone();
+        extension.component_props.extension_props = vec!["className".into()];
+        assert_ne!(base.config_hash(), extension.config_hash());
+        let mut advisory = base.clone();
+        advisory.component_props.defaulted_advisory = true;
+        assert_ne!(base.config_hash(), advisory.config_hash());
+        assert_ne!(extension.config_hash(), advisory.config_hash());
     }
 
     #[test]

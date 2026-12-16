@@ -101,6 +101,11 @@ export interface TypeAwareConfig {
   timeoutMs: number;
 }
 
+export interface ComponentPropsConfig {
+  extensionProps: string[];
+  defaultedAdvisory: boolean;
+}
+
 export interface AnalysisConfig {
   duplication: DuplicationConfig;
   health: HealthConfig;
@@ -161,6 +166,7 @@ export interface ShrikeConfig {
     allowOversized: boolean;
   };
   entryAdapters: string[];
+  componentProps: ComponentPropsConfig;
   checks: CheckConfig[];
   pr: PrConfig;
   verification: VerificationConfig;
@@ -205,6 +211,10 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
   generated: [],
   batchPolicy: { maxSymbols: 250, maxFiles: 100, maxLiveGraphPercent: 5, allowOversized: false },
   entryAdapters: ["next-app", "next-pages", "react", "packages", "tests", "configs"],
+  componentProps: {
+    extensionProps: [],
+    defaultedAdvisory: false,
+  },
   checks: [],
   pr: {
     draft: true,
@@ -298,6 +308,7 @@ export function mergeConfig(input: Partial<ShrikeConfig> = {}): ShrikeConfig {
     ...input,
     schemaVersion: input.schemaVersion ?? DEFAULT_CONFIG.schemaVersion,
     batchPolicy: { ...DEFAULT_CONFIG.batchPolicy, ...(input.batchPolicy ?? {}) },
+    componentProps: { ...DEFAULT_CONFIG.componentProps, ...(input.componentProps ?? {}) },
     pr: { ...DEFAULT_CONFIG.pr, ...(input.pr ?? {}) },
     verification: { ...DEFAULT_CONFIG.verification, ...(input.verification ?? {}) },
     build: { ...DEFAULT_CONFIG.build, ...(input.build ?? {}) },
@@ -435,16 +446,50 @@ async function loadExecutableConfig(path: string, root: string): Promise<Partial
   }
 }
 
+/**
+ * Validate host-side config constraints that the schema cannot enforce before
+ * the engine sees the payload. The Rust engine repeats these checks for direct
+ * protocol callers; failing here gives the user a config exit code and a path
+ * to the offending entry instead of an engine-unavailable envelope.
+ */
+export function validateComponentProps(config: ShrikeConfig): void {
+  const patterns = config.componentProps?.extensionProps;
+  if (!Array.isArray(patterns)) {
+    throw new ConfigError("config.componentProps.extensionProps must be an array of strings");
+  }
+  if (typeof config.componentProps.defaultedAdvisory !== "boolean") {
+    throw new ConfigError("config.componentProps.defaultedAdvisory must be a boolean");
+  }
+  for (const pattern of patterns) {
+    if (typeof pattern !== "string" || pattern.length === 0 || /\s/.test(pattern)) {
+      throw new ConfigError(
+        `config.componentProps.extensionProps entry ${JSON.stringify(pattern)} must be non-empty without whitespace`,
+      );
+    }
+    if ((pattern.match(/\*/g) ?? []).length > 1) {
+      throw new ConfigError(
+        `config.componentProps.extensionProps entry ${JSON.stringify(pattern)} may contain at most one wildcard`,
+      );
+    }
+  }
+}
+
+function validatedConfig(input: Partial<ShrikeConfig>): ShrikeConfig {
+  const config = mergeConfig(input);
+  validateComponentProps(config);
+  return config;
+}
+
 export async function loadConfig(root: string): Promise<ShrikeConfig> {
   const path = findConfigPath(root);
-  if (!path) return mergeConfig();
+  if (!path) return validatedConfig({});
   if (path.endsWith(".json")) {
     try {
       const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
         throw new ConfigError(`config must be an object: ${path}`);
       }
-      return mergeConfig(parsed as Partial<ShrikeConfig>);
+      return validatedConfig(parsed as Partial<ShrikeConfig>);
     } catch (error) {
       if (error instanceof ConfigError) throw error;
       throw new ConfigError(
@@ -452,7 +497,7 @@ export async function loadConfig(root: string): Promise<ShrikeConfig> {
       );
     }
   }
-  return mergeConfig(await loadExecutableConfig(path, root));
+  return validatedConfig(await loadExecutableConfig(path, root));
 }
 
 /** The payload shape accepted by the Rust engine's analyze/scan commands. */

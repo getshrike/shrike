@@ -80,12 +80,12 @@ Categories used by the CLI:
 `absent_component_props` fires once per (component, prop), only when every
 known render site omits the prop and the component defines no default for it
 (a destructured default such as `flag = false`); defaulted props are safe to
-omit everywhere and are not reported.
-
-`absent_component_props` fires once per (component, prop), only when every
-known render site omits the prop and the component defines no default for it
-(a destructured default such as `flag = false`); defaulted props are safe to
-omit everywhere and are not reported.
+omit everywhere and are not reported by default. Configure
+`componentProps.extensionProps` (exact names, one wildcard such as `aria-*`, or
+`Component:prop`) to exempt intentional extension props such as `className`.
+Set `componentProps.defaultedAdvisory: true` to surface never-supplied
+defaulted optional props as the separate advisory
+`defaulted_component_prop_unused`; it never creates a deletion candidate.
 
 ### Delta triggers
 
