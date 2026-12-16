@@ -2,7 +2,7 @@
 title: "Gate newly dead code in TypeScript pull requests"
 description: "Compare the merge base with a pull request branch so CI reports fresh orphaned code without blocking on the repository's older dead-code backlog."
 pubDate: 2026-12-05
-author: "Shrike contributors"
+author: "Mark Louie Alvarez"
 ---
 
 A TypeScript repository can carry unused code for years. A full scan helps show that backlog, but making every pull request fix it at once turns cleanup into a migration project. A pull request check can ask a narrower question: did this branch make code unreachable?

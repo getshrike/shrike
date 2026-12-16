@@ -2,7 +2,7 @@
 title: "How to delete dead code with Shrike"
 description: "Preview a Shrike plan, choose branch or current-state cleanup, verify each batch against a baseline, and review the receipt for what changed."
 pubDate: 2026-12-05
-author: "Shrike contributors"
+author: "Mark Louie Alvarez"
 ---
 
 Shrike deletes dead code in checked batches. First choose whether to remove code this branch made unreachable or review removable code across the current tree. Preview the plan, confirm that the base ref and project checks are ready, then run cleanup in a worktree. Shrike keeps batches whose checks pass and records each result in a receipt.
