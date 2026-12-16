@@ -118,6 +118,12 @@ just one fixture.
 
 | `6998111`/`88ea89c` installed-skill dirtiness | A clean whose only extra dirtiness is the installed agent skill under `.agents/skills/shrike/` (plus the uncommitted config) runs verified instead of refusing a dirty tree; unrelated dirty source still refuses. | `clean --all accepts an uncommitted shrike config` plants `.agents/skills/shrike/SKILL.md` uncommitted and asserts `outcome: verified`; `prune refuses a dirty working tree before creating a worktree` pins the refusal for source dirtiness | regression |
 
+## 1.8.0 fixes
+
+| Fix | Behavior it established | Evidence | Class |
+| --- | --- | --- | --- |
+| `f116968` CLI version aliases and allow-dirty | `--version` and `-v` print the same report as `version`, and surface cleanup accepts `--allow-dirty` like other clean paths. | `packages/cli/test/version-surface-dirty.test.mjs` | regression |
+
 ## Coverage contract
 
 Every behavior fix above has named evidence. Rows marked `property` or

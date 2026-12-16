@@ -7,7 +7,12 @@ import { printCiHelp, printCleanupHelp, printCommandHelp, printHelp, printInstal
 import { commandRow } from "./commands/spec.ts";
 
 async function main(argv: string[]): Promise<number> {
-  const command = argv[0];
+  let command = argv[0];
+  let commandArgs = argv.slice(1);
+  if (command === "--version" || command === "-v") {
+    command = "version";
+    commandArgs = argv.slice(1);
+  }
   if (!command) {
     const { shouldUseTui } = await import("./tui/gate.ts");
     if (shouldUseTui({
@@ -40,7 +45,7 @@ async function main(argv: string[]): Promise<number> {
     return ExitCode.OK;
   }
   const row = commandRow(command);
-  const args = parseArgs(argv.slice(1), commandBooleanFlags(command));
+  const args = parseArgs(commandArgs, commandBooleanFlags(command));
   if (booleanFlag(args, "help")) {
     if (row?.[3] === "clean") printCleanupHelp();
     else if (row?.[3] === "install") printInstallHelp();
