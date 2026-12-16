@@ -770,7 +770,7 @@ export async function runCleanup(
             outcome = "rejected";
             continue;
           }
-          commitAll(workingRoot, `shrike: remove ${countRealSymbols(batch.symbols)} dead symbols (${batch.id})`);
+          commitAll(workingRoot, `shrike: remove ${formatCount(countRealSymbols(batch.symbols), "dead symbol")} (${batch.id})`);
           verifiedSymbols += countRealSymbols(batch.symbols);
           const committedOutcome = unverified.length > 0 ? unverifiedOutcome(unverified) : "verified";
           if (committedOutcome !== "verified") outcome = committedOutcome;
@@ -833,7 +833,7 @@ export async function runCleanup(
               outcome = "rejected";
               continue;
             }
-            commitAll(workingRoot, `shrike: remove ${countRealSymbols(batch.symbols)} dead symbols (${batch.id})`);
+            commitAll(workingRoot, `shrike: remove ${formatCount(countRealSymbols(batch.symbols), "dead symbol")} (${batch.id})`);
             verifiedSymbols += countRealSymbols(batch.symbols);
             const retryOutcome = retryUnverified.length > 0 ? unverifiedOutcome(retryUnverified) : "flaky";
             if (retryOutcome === "known-failure" || retryOutcome === "skipped") outcome = retryOutcome;
@@ -909,7 +909,7 @@ export async function runCleanup(
           outcome = "rejected";
           continue;
         }
-        commitAll(workingRoot, `shrike: remove ${countRealSymbols(remainder)} dead symbols (${batch.id})`);
+        commitAll(workingRoot, `shrike: remove ${formatCount(countRealSymbols(remainder), "dead symbol")} (${batch.id})`);
         verifiedSymbols += countRealSymbols(remainder);
         const remainderOutcome = remainderUnverified.length > 0 ? unverifiedOutcome(remainderUnverified) : "verified";
         if (remainderOutcome !== "verified") outcome = remainderOutcome;
@@ -1020,7 +1020,7 @@ export function openPullRequest(
     receipts,
   });
   const title = config.pr.title === "Shrike: verified cleanup"
-    ? `Shrike: remove ${plan.totals.symbols} dead symbols`
+    ? `Shrike: remove ${formatCount(plan.totals.symbols, "dead symbol")}`
     : config.pr.title;
   // A remote-tracking ref can outlive a deleted branch, so ask the remote
   // instead of trusting `origin/<branch>`.
