@@ -25,7 +25,6 @@
         ],
         "retirement": {
           "EMPTY_BRANCH": [
-            "defined-never-read",
             "empty-branch",
             "literal-constant"
           ]
@@ -68,13 +67,49 @@
         ],
         "retirement": {
           "LEGACY": [
-            "defined-never-read",
             "identical-branches",
             "literal-constant"
           ]
         },
         "branchCounts": {
           "LEGACY": 1
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "internal",
+      "expect": {
+        "summary.flags": 2,
+        "summary.dynamicFiles": 0,
+        "flags": [
+          "READ_INTERNALLY",
+          "UNREAD_FLAG"
+        ],
+        "retirement": {
+          "READ_INTERNALLY": [
+            "literal-constant"
+          ],
+          "UNREAD_FLAG": [
+            "defined-never-read",
+            "literal-constant"
+          ]
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "same-name",
+      "expect": {
+        "summary.flags": 1,
+        "summary.dynamicFiles": 0,
+        "flags": [
+          "FEATURE"
+        ],
+        "retirement": {
+          "FEATURE": [
+            "literal-constant"
+          ]
         },
         "diagnostics": []
       }
@@ -90,7 +125,6 @@
         ],
         "retirement": {
           "checkoutV2": [
-            "defined-never-read",
             "literal-constant"
           ]
         },

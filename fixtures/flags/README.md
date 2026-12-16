@@ -17,3 +17,10 @@ rewrite, not a deletion.
 guard contains a symbol the reachability pass already proved dead gains the
 `guards-dead-code` reason from the engine annotation; a flag that merely sits
 inside a dead function does not.
+
+`internal` has one bool constant read inside its module and one genuinely
+unread constant. Only the unread constant carries `defined-never-read`;
+the internally read constant stays in the report as a known literal only.
+`same-name` declares the same constant name in two files where only one file
+reads it; the name is not reported as `defined-never-read` because the
+focused file analysis must keep same-name declarations distinct.

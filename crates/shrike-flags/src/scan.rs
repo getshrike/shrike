@@ -49,12 +49,16 @@ struct DeclarationFact {
     name: String,
     value: Option<bool>,
     exported: bool,
+    key: VarKey,
+    span: OxcSpan,
+    internally_referenced: bool,
 }
 
 #[derive(Clone)]
 struct Declaration {
     value: Option<bool>,
     exported: bool,
+    internally_referenced: bool,
 }
 
 fn add_site(
@@ -290,6 +294,9 @@ impl<'a> Visit<'a> for FactCollector<'_> {
                 name: identifier.name.to_string(),
                 value,
                 exported,
+                key: key.clone(),
+                span: declarator.span,
+                internally_referenced: false,
             });
             if exported {
                 self.exported_keys.insert(key.clone());
@@ -479,6 +486,14 @@ fn scan_file(input: &FlagInput) -> Option<FileFacts> {
             empty: BTreeSet::new(),
         };
         branches.visit_program(program);
+        for declaration in &mut facts.declarations {
+            declaration.internally_referenced =
+                facts.references.get(&declaration.key).is_some_and(|spans| {
+                    spans.iter().any(|span| {
+                        !(declaration.span.start <= span.start && span.end <= declaration.span.end)
+                    })
+                });
+        }
         FileFacts {
             reads: facts.reads,
             declarations: facts.declarations,
@@ -494,7 +509,7 @@ fn scan_file(input: &FlagInput) -> Option<FileFacts> {
 #[must_use]
 pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -> FlagsReport {
     let mut flags: BTreeMap<String, FlagRecord> = BTreeMap::new();
-    let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
+    let mut declarations: BTreeMap<String, Vec<Declaration>> = BTreeMap::new();
     let mut branches: BTreeMap<String, Vec<FlagBranch>> = BTreeMap::new();
     let mut identical: BTreeSet<String> = BTreeSet::new();
     let mut empty: BTreeSet<String> = BTreeSet::new();
@@ -519,13 +534,14 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
             );
         }
         for declaration in facts.declarations {
-            declarations.insert(
-                declaration.name,
-                Declaration {
+            declarations
+                .entry(declaration.name)
+                .or_default()
+                .push(Declaration {
                     value: declaration.value,
                     exported: declaration.exported,
-                },
-            );
+                    internally_referenced: declaration.internally_referenced,
+                });
         }
         for (name, mut branch) in facts.branches {
             branch.file = input.path.clone();
@@ -547,6 +563,13 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
         .collect();
 
     let dynamic_anywhere = !dynamic_files.is_empty();
+    let declaration_value = |declarations: &[Declaration]| -> Option<bool> {
+        let first = declarations.first()?.value?;
+        declarations
+            .iter()
+            .all(|declaration| declaration.value == Some(first))
+            .then_some(first)
+    };
     for (name, record) in &mut flags {
         record.read_sites.sort_by(|left, right| {
             left.file
@@ -560,8 +583,8 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
             record.dynamic = true;
             continue;
         }
-        if let Some(declaration) = declarations.get(name)
-            && let Some(value) = declaration.value
+        if let Some(declarations) = declarations.get(name)
+            && let Some(value) = declaration_value(declarations)
         {
             record.state = if value { "on" } else { "off" }.to_string();
             record.retirement.push("literal-constant".to_string());
@@ -581,17 +604,37 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
         record.retirement.dedup();
     }
 
-    // A declaration with no read is retirable only when it is not exported.
-    for (name, declaration) in &declarations {
-        if flags.contains_key(name) {
+    // A declaration with no provider read and no module-internal reference is
+    // retirable only when it is not exported. Output stays name-keyed, so a
+    // name declared in multiple files is reported only when every declaration
+    // is unreferenced and unexported.
+    for (name, found_declarations) in &declarations {
+        if flags.contains_key(name) || dynamic_anywhere {
             continue;
         }
-        if declaration.exported || dynamic_anywhere {
+        if found_declarations
+            .iter()
+            .any(|declaration| declaration.exported)
+        {
             continue;
         }
-        let mut retirement = vec!["defined-never-read".to_string()];
-        if declaration.value.is_some() {
+        let value = declaration_value(found_declarations);
+        let internally_referenced = found_declarations
+            .iter()
+            .any(|declaration| declaration.internally_referenced);
+        let mut retirement = Vec::new();
+        if internally_referenced {
+            // A module-internal read keeps the declaration in the report as a
+            // known constant, but it is never `defined-never-read`.
+            if value.is_none() {
+                continue;
+            }
             retirement.push("literal-constant".to_string());
+        } else {
+            retirement.push("defined-never-read".to_string());
+            if value.is_some() {
+                retirement.push("literal-constant".to_string());
+            }
         }
         retirement.sort();
         flags.insert(
@@ -599,7 +642,7 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
             FlagRecord {
                 name: name.clone(),
                 provider: "config".to_string(),
-                state: declaration.value.map_or_else(
+                state: value.map_or_else(
                     || "unknown".to_string(),
                     |value| if value { "on" } else { "off" }.to_string(),
                 ),
@@ -630,7 +673,7 @@ pub fn analyze(inputs: &[FlagInput], options: &FlagsOptions, graph_hash: &str) -
         }
         let value = declarations
             .get(&name)
-            .and_then(|declaration| declaration.value);
+            .and_then(|declarations| declaration_value(declarations));
         flags.insert(
             name.clone(),
             FlagRecord {

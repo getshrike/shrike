@@ -4,72 +4,161 @@
   "scenarios": [
     {
       "id": "static",
-      "options": { "providers": [], "maxAgeDays": null },
+      "options": {
+        "providers": [],
+        "maxAgeDays": null
+      },
       "expect": {
         "summary.flags": 1,
         "summary.retirable": 1,
         "summary.dynamicFiles": 0,
-        "flags": ["checkoutV2"],
+        "flags": [
+          "checkoutV2"
+        ],
         "retirement": {
-          "checkoutV2": ["defined-never-read", "literal-constant"]
+          "checkoutV2": [
+            "literal-constant"
+          ]
         },
-        "branchCounts": { "checkoutV2": 1 },
+        "branchCounts": {
+          "checkoutV2": 1
+        },
         "diagnostics": []
       }
     },
     {
       "id": "dynamic",
-      "options": { "providers": [], "maxAgeDays": null },
+      "options": {
+        "providers": [],
+        "maxAgeDays": null
+      },
       "expect": {
         "summary.flags": 0,
         "summary.retirable": 0,
         "summary.dynamicFiles": 1,
         "flags": [],
-        "diagnostics": ["dynamic_flag_access"]
+        "diagnostics": [
+          "dynamic_flag_access"
+        ]
       }
     },
     {
       "id": "env",
-      "options": { "providers": [], "maxAgeDays": null },
+      "options": {
+        "providers": [],
+        "maxAgeDays": null
+      },
       "expect": {
         "summary.flags": 2,
         "summary.retirable": 2,
         "summary.dynamicFiles": 0,
-        "flags": ["MODE", "REGION"],
+        "flags": [
+          "MODE",
+          "REGION"
+        ],
         "retirement": {
-          "MODE": ["single-read-site"],
-          "REGION": ["single-read-site"]
+          "MODE": [
+            "single-read-site"
+          ],
+          "REGION": [
+            "single-read-site"
+          ]
         },
         "diagnostics": []
       }
     },
     {
       "id": "identical",
-      "options": { "providers": [], "maxAgeDays": null },
+      "options": {
+        "providers": [],
+        "maxAgeDays": null
+      },
       "expect": {
         "summary.flags": 1,
         "summary.retirable": 1,
         "summary.dynamicFiles": 0,
-        "flags": ["LEGACY"],
+        "flags": [
+          "LEGACY"
+        ],
         "retirement": {
-          "LEGACY": ["defined-never-read", "identical-branches", "literal-constant"]
+          "LEGACY": [
+            "identical-branches",
+            "literal-constant"
+          ]
         },
-        "branchCounts": { "LEGACY": 1 },
+        "branchCounts": {
+          "LEGACY": 1
+        },
         "diagnostics": []
       }
     },
     {
       "id": "empty",
-      "options": { "providers": [], "maxAgeDays": null },
+      "options": {
+        "providers": [],
+        "maxAgeDays": null
+      },
       "expect": {
         "summary.flags": 1,
         "summary.retirable": 1,
         "summary.dynamicFiles": 0,
-        "flags": ["EMPTY_BRANCH"],
+        "flags": [
+          "EMPTY_BRANCH"
+        ],
         "retirement": {
-          "EMPTY_BRANCH": ["defined-never-read", "empty-branch", "literal-constant"]
+          "EMPTY_BRANCH": [
+            "empty-branch",
+            "literal-constant"
+          ]
         },
-        "branchCounts": { "EMPTY_BRANCH": 1 },
+        "branchCounts": {
+          "EMPTY_BRANCH": 1
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "internal",
+      "options": {
+        "providers": [],
+        "maxAgeDays": null
+      },
+      "expect": {
+        "summary.flags": 2,
+        "summary.dynamicFiles": 0,
+        "flags": [
+          "READ_INTERNALLY",
+          "UNREAD_FLAG"
+        ],
+        "retirement": {
+          "READ_INTERNALLY": [
+            "literal-constant"
+          ],
+          "UNREAD_FLAG": [
+            "defined-never-read",
+            "literal-constant"
+          ]
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "id": "same-name",
+      "options": {
+        "providers": [],
+        "maxAgeDays": null
+      },
+      "expect": {
+        "summary.flags": 1,
+        "summary.dynamicFiles": 0,
+        "flags": [
+          "FEATURE"
+        ],
+        "retirement": {
+          "FEATURE": [
+            "literal-constant"
+          ]
+        },
         "diagnostics": []
       }
     }
