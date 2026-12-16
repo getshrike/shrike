@@ -2,7 +2,7 @@
 title: "AI coding agents and dead code: check the path they replace"
 description: "When an AI agent replaces a TypeScript route, an old module can lose its last importer. Research finds unused-code issues, but not dead-module rates."
 pubDate: 2026-12-05
-author: "Shrike contributors"
+author: "Mark Louie Alvarez"
 ---
 
 An agent replaces a TypeScript route with a new screen. The tests pass. The route no longer imports `LegacySettings`, but that file and its helpers are still in `src/`. The pull request diff shows what changed. It does not show what code the change made unreachable elsewhere.
