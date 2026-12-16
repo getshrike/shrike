@@ -40,8 +40,11 @@ No pointer addresses, hash-map iteration order, or timestamps enter a key.
 
 - Records: `FileRecord` (path, content hash, parse status, module kind, package,
   generated flag, lines), `SymbolRecord` (key, name, kind, file, span, exported,
-  entry, public API, generated, type-only, lines), `ModuleRecord`, `EntryRecord`,
-  `EdgeRecord`, `UnknownRecord`, `WitnessRecord`, `ProofRecord`, `Span`.
+  entry, public API, generated, type-only, lines), `ModuleRecord` (specifiers,
+  resolved targets, unresolved and external specifiers, and type-only
+  references, including runtime re-export and export-all sources),
+  `EntryRecord`, `EdgeRecord`, `UnknownRecord`, `WitnessRecord`, `ProofRecord`,
+  `Span`.
 - Storage: record vectors plus `BTreeMap` indexes for lookup. During reachability,
   adjacency is held in `HashMap`s with sorted adjacency lists and a `HashSet` +
   `VecDeque` worklist; results are rebuilt as sorted `BTreeSet`s for the snapshot.

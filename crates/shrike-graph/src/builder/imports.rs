@@ -232,6 +232,81 @@ impl<'a> Builder<'a> {
                 external.push(import.source.clone());
             }
         }
+        let mut type_refs = summary.type_refs.clone();
+        {
+            let mut record_reexport_source = |source: &str, span: Span, type_only: bool| {
+                if type_only {
+                    if !type_refs.iter().any(|existing| existing == source) {
+                        type_refs.push(source.to_string());
+                    }
+                    return;
+                }
+                if !specifiers.iter().any(|existing| existing == source) {
+                    specifiers.push(source.to_string());
+                }
+                let resolution = self.resolver.resolve_shared(&summary.path, source);
+                if is_non_source_specifier(source) {
+                    if resolution.external {
+                        if !external.iter().any(|existing| existing == source) {
+                            external.push(source.to_string());
+                        }
+                    } else if resolution.target.is_none() {
+                        diagnostics.push(
+                            Diagnostic::info(
+                                shrike_core::DiagnosticCategory::AssetImport,
+                                false,
+                                "asset_import",
+                                format!("`{source}` is not analyzed as source"),
+                            )
+                            .in_file(&summary.path)
+                            .at(span),
+                        );
+                    }
+                    return;
+                }
+                let targets: Vec<String> = resolution.targets().cloned().collect();
+                if !targets.is_empty() {
+                    for target in &targets {
+                        if !resolved.iter().any(|existing| existing == target) {
+                            resolved.push(target.clone());
+                            edges.push(edge(
+                                &module_symbol_key(&summary.path),
+                                &module_symbol_key(target),
+                                "re-export",
+                                "certain",
+                                &summary.path,
+                                span,
+                            ));
+                        }
+                    }
+                } else if resolution.external {
+                    if !external.iter().any(|existing| existing == source) {
+                        external.push(source.to_string());
+                    }
+                } else {
+                    if !unresolved.iter().any(|existing| existing == source) {
+                        unresolved.push(source.to_string());
+                    }
+                    diagnostics.push(
+                        Diagnostic::warning(
+                            shrike_core::DiagnosticCategory::UnresolvedImport,
+                            true,
+                            "unresolved_import",
+                            format!("cannot resolve `{source}`"),
+                        )
+                        .in_file(&summary.path)
+                        .at(span),
+                    );
+                }
+            };
+            for re_export in &summary.re_exports {
+                record_reexport_source(&re_export.source, re_export.span, re_export.type_only);
+            }
+            for export_all in &summary.export_alls {
+                record_reexport_source(&export_all.source, export_all.span, export_all.type_only);
+            }
+        }
+
         // Attribute dynamic edges to the declaration that contains the
         // `import()` call, not the module symbol: reachability expands from
         // live symbols, and a file's `__module__` symbol is live only for
@@ -584,7 +659,7 @@ impl<'a> Builder<'a> {
                 resolved,
                 unresolved,
                 external,
-                type_refs: summary.type_refs.clone(),
+                type_refs,
             },
             imports: module_imports,
             namespaces: module_namespaces,
@@ -1800,5 +1875,59 @@ mod tests {
         assert_eq!(unknown.package.as_deref(), Some("@acme/a"));
         assert!(!is_live(&snapshot, "packages/b/src/dead.ts#dead"));
         assert!(is_candidate(&snapshot, "packages/b/src/dead.ts#dead"));
+    }
+
+    #[test]
+    fn re_exports_provide_module_evidence_and_type_refs() {
+        let snapshot = snapshot(&[
+            (
+                "package.json",
+                r#"{"name":"reexport-app","private":true,"dependencies":{"runtime-pkg":"1.0.0","star-pkg":"1.0.0"}}"#,
+            ),
+            (
+                "src/index.ts",
+                "export { value } from \"runtime-pkg\";\nexport * from \"star-pkg\";\nexport type { Shape } from \"type-pkg\";\n",
+            ),
+        ]);
+        let module = snapshot
+            .modules
+            .iter()
+            .find(|module| module.path == "src/index.ts")
+            .expect("module");
+        assert!(
+            module.specifiers.contains(&"runtime-pkg".to_string()),
+            "{:?}",
+            module.specifiers
+        );
+        assert!(
+            module.specifiers.contains(&"star-pkg".to_string()),
+            "{:?}",
+            module.specifiers
+        );
+        assert!(
+            module.external.contains(&"runtime-pkg".to_string()),
+            "{:?}",
+            module.external
+        );
+        assert!(
+            module.external.contains(&"star-pkg".to_string()),
+            "{:?}",
+            module.external
+        );
+        assert!(
+            !module.specifiers.contains(&"type-pkg".to_string()),
+            "{:?}",
+            module.specifiers
+        );
+        assert!(
+            !module.external.contains(&"type-pkg".to_string()),
+            "{:?}",
+            module.external
+        );
+        assert!(
+            module.type_refs.contains(&"type-pkg".to_string()),
+            "{:?}",
+            module.type_refs
+        );
     }
 }

@@ -2056,21 +2056,37 @@ fn build_file_symbols(
                 local_export.span,
             ));
         }
-        let key = builder.add_alias_symbol(
-            &local_export.exported,
-            local_export.span,
-            local_export.type_only,
-        );
-        export_map.insert(local_export.exported.clone(), key.clone());
-        if let Some(local) = local_map.get(&local_export.local).cloned() {
-            edges.push(edge(
-                &key,
-                &local,
+        let alias_key = symbol_key(&summary.path, &local_export.exported);
+        let local = local_map.get(&local_export.local).cloned();
+        if local.as_deref() == Some(alias_key.as_str()) {
+            // `const Button = ...; export { Button }` reuses the declaration
+            // symbol. Mark it exported, but never add a self-edge: a same-key
+            // alias is an export binding, not a dependency on itself.
+            builder.add_symbol(
+                &local_export.exported,
                 "re-export",
-                "certain",
-                &summary.path,
                 local_export.span,
-            ));
+                true,
+                local_export.type_only,
+            );
+            export_map.insert(local_export.exported.clone(), alias_key);
+        } else {
+            let key = builder.add_alias_symbol(
+                &local_export.exported,
+                local_export.span,
+                local_export.type_only,
+            );
+            export_map.insert(local_export.exported.clone(), key.clone());
+            if let Some(local) = local {
+                edges.push(edge(
+                    &key,
+                    &local,
+                    "re-export",
+                    "certain",
+                    &summary.path,
+                    local_export.span,
+                ));
+            }
         }
     }
     for re_export in &summary.re_exports {
@@ -2315,6 +2331,39 @@ mod tests {
             want.sort();
             assert_eq!(found, want, "{case}: {findings:?}");
         }
+    }
+
+    #[test]
+    fn same_name_local_export_does_not_create_a_self_edge() {
+        let snapshot = snapshot(&[
+            ("package.json", package()),
+            (
+                "src/index.ts",
+                "export function Button() { return null; }\nconst buttonVariants = 1;\nexport { Button, buttonVariants };\n",
+            ),
+            (
+                "src/renamed.ts",
+                "function original() { return 1; }\nexport { original as alias };\n",
+            ),
+        ]);
+        assert!(
+            snapshot.edges.iter().all(|edge| edge.source != edge.target),
+            "self edges: {:?}",
+            snapshot
+                .edges
+                .iter()
+                .filter(|edge| edge.source == edge.target)
+                .collect::<Vec<_>>()
+        );
+        assert!(snapshot.edges.iter().any(|edge| {
+            edge.source == "src/renamed.ts#alias" && edge.target == "src/renamed.ts#original"
+        }));
+        assert!(
+            snapshot
+                .symbols
+                .iter()
+                .any(|symbol| symbol.key == "src/index.ts#Button" && symbol.exported)
+        );
     }
 
     #[test]
