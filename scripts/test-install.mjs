@@ -8,6 +8,7 @@
  */
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -90,6 +91,41 @@ function expectFailure(label, args) {
     fail(`${label}: expected exit 4, got ${result.status}`, `${result.stdout}\n${result.stderr}`);
   }
   return `${result.stdout}\n${result.stderr}`;
+}
+
+function writeTypeAwareProject(directory, withCompiler) {
+  mkdirSync(join(directory, "src"), { recursive: true });
+  writeFileSync(
+    join(directory, "package.json"),
+    `${JSON.stringify({ name: "type-aware-fixture", private: true, type: "module" }, null, 2)}\n`,
+  );
+  writeFileSync(
+    join(directory, "tsconfig.json"),
+    `${JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        target: "ES2022",
+        module: "NodeNext",
+        moduleResolution: "NodeNext",
+      },
+      include: ["src"],
+    }, null, 2)}\n`,
+  );
+  writeFileSync(join(directory, "src", "live.ts"), "export function live() { return 1; }\n");
+  writeFileSync(
+    join(directory, "src", "use.ts"),
+    'import { live } from "./live.js";\nexport const value = live();\n',
+  );
+  writeFileSync(join(directory, "src", "dead.ts"), "export function dead() { return 2; }\n");
+  if (withCompiler) {
+    mkdirSync(join(directory, "node_modules"), { recursive: true });
+    cpSync(join(root, "node_modules", "typescript"), join(directory, "node_modules", "typescript"), {
+      recursive: true,
+      dereference: true,
+    });
+  }
 }
 
 try {
@@ -284,9 +320,55 @@ try {
   if (!/was not found|not installed/.test(missing)) fail("missing platform package did not explain the failure", missing);
   renameSync(`${platformInstall}.bak`, platformInstall);
 
+  const typedProject = join(temp, "typed-project");
+  writeTypeAwareProject(typedProject, true);
+  const typed = runCli(["type-aware", "--json"], {}, typedProject);
+  if (typed.status !== 0) {
+    fail("packed CLI type-aware failed in a project with typescript", `${typed.stdout}\n${typed.stderr}`);
+  }
+  let typedReport;
+  try {
+    typedReport = JSON.parse(typed.stdout);
+  } catch {
+    fail("packed CLI type-aware did not return JSON", typed.stdout);
+  }
+  if (typedReport.unavailable) {
+    fail(`packed CLI type-aware reported unavailable with typescript installed: ${typedReport.unavailable}`);
+  }
+  if (!/^\d+\.\d+/.test(typedReport.tsVersion ?? "")) {
+    fail(`packed CLI type-aware reported an invalid compiler version: ${typedReport.tsVersion}`);
+  }
+  const typedRecords = new Map((typedReport.candidates ?? []).map((record) => [record.candidate, record]));
+  if (typedRecords.get("src/dead.ts#dead")?.status !== "confirmed-dead") {
+    fail("packed CLI type-aware did not confirm the unused symbol dead", typed.stdout);
+  }
+  if (typedRecords.get("src/live.ts#live")?.status !== "confirmed-live") {
+    fail("packed CLI type-aware did not confirm the referenced symbol live", typed.stdout);
+  }
+
+  const untypedProject = join(temp, "untyped-project");
+  writeTypeAwareProject(untypedProject, false);
+  const untyped = runCli(["type-aware", "--json"], {}, untypedProject);
+  if (untyped.status !== 0) {
+    fail("packed CLI type-aware crashed without typescript", `${untyped.stdout}\n${untyped.stderr}`);
+  }
+  let unavailableReport;
+  try {
+    unavailableReport = JSON.parse(untyped.stdout);
+  } catch {
+    fail("packed CLI type-aware unavailable output was not JSON", untyped.stdout);
+  }
+  if (unavailableReport.unavailable !== "typescript_unavailable") {
+    fail(`packed CLI type-aware did not report typescript_unavailable: ${untyped.stdout}`);
+  }
+  if (!/install typescript/i.test(unavailableReport.message ?? "")) {
+    fail(`packed CLI type-aware unavailable message is not actionable: ${untyped.stdout}`);
+  }
+
   console.log(
     `OK: clean-machine install getshrike@${version} on ${platform}; ` +
-      "both bins work, checksum mismatch fails closed, missing platform package fails closed",
+      "both bins work, checksum mismatch fails closed, missing platform package fails closed, " +
+      "bundled type-aware uses project TypeScript and degrades cleanly without it",
   );
 } finally {
   if (keep) console.log(`Kept install test directory: ${temp}`);

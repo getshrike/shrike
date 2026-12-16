@@ -6,8 +6,6 @@ import { analyze } from "../session.ts";
 import type { TypeAwareReport } from "@shrike/type-aware";
 import type { Snapshot } from "../cli-types.ts";
 
-const PACKAGE = "@shrike/type-aware";
-
 export function typeAwareInputs(snapshot: Snapshot): Array<{ candidate: string; file: string; name: string; byteOffset?: number }> {
   const spans = new Map<string, number>();
   for (const symbol of snapshot.symbols) {
@@ -36,8 +34,7 @@ export async function runTypeAware(
   snapshot: Snapshot,
   options: { tsconfig?: string | null; timeoutMs?: number; cacheDir?: string | null } = {},
 ): Promise<TypeAwareReport> {
-  const moduleName = PACKAGE;
-  const { analyzeTypeAware } = await import(moduleName) as typeof import("@shrike/type-aware");
+  const { analyzeTypeAware } = await import("@shrike/type-aware");
   return analyzeTypeAware(root, snapshot, typeAwareInputs(snapshot), options);
 }
 
@@ -57,8 +54,16 @@ export async function typeAwareCommand(root: string, args: ParsedArgs): Promise<
     });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
+    if (code === "typescript_unavailable") {
+      const message =
+        "typescript_unavailable: install typescript in the analyzed project to enable type-aware confirmation";
+      if (booleanFlag(args, "json")) writeJson({ schemaVersion: "1.0", unavailable: "typescript_unavailable", message });
+      else writeHuman(message);
+      return ExitCode.OK;
+    }
     if (code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND") {
-      const message = "type_aware_unavailable: install @shrike/type-aware to enable checker confirmation";
+      const message =
+        "type_aware_unavailable: type-aware could not be loaded; reinstall Shrike or check the CLI bundle";
       if (booleanFlag(args, "json")) writeJson({ schemaVersion: "1.0", unavailable: "type_aware_unavailable", message });
       else writeHuman(message);
       return ExitCode.OK;

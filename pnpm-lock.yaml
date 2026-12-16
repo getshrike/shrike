@@ -281,6 +281,9 @@ importers:
       '@shrike/testkit':
         specifier: workspace:*
         version: link:../testkit
+      '@shrike/ts-runtime':
+        specifier: workspace:*
+        version: link:../ts-runtime
       '@shrike/type-aware':
         specifier: workspace:*
         version: link:../type-aware
@@ -469,6 +472,9 @@ importers:
       '@shrike/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@shrike/ts-runtime':
+        specifier: workspace:*
+        version: link:../ts-runtime
     devDependencies:
       '@types/node':
         specifier: ^24.0.0

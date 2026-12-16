@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import * as ts from "typescript";
+import type * as TypeScript from "typescript";
 
 import { lineColToUtf16, utf8ByteOffsetToLineCol, utf8ByteOffsetToUtf16 } from "@shrike/protocol";
+import { lazyTypeScript, type TypeScriptModule } from "@shrike/ts-runtime";
 
 /**
  * Optional type-aware confirmation.
@@ -115,7 +116,7 @@ function programHash(
 }
 
 interface LoadedProgram {
-  program: ts.Program;
+  program: TypeScript.Program;
   tsconfigPath: string;
   rootNames: string[];
   error?: string;
@@ -125,10 +126,11 @@ function loadProgram(
   root: string,
   snapshotFiles: string[],
   options: TypeAwareOptions,
+  ts: TypeScriptModule,
 ): LoadedProgram {
   const tsconfigPath = resolve(root, options.tsconfig ?? "tsconfig.json");
   let rootNames = snapshotFiles.map((file) => resolve(root, file));
-  let compilerOptions: ts.CompilerOptions = {
+  let compilerOptions: TypeScript.CompilerOptions = {
     strict: true,
     noEmit: true,
     allowJs: true,
@@ -159,7 +161,7 @@ function loadProgram(
   return { program, tsconfigPath, rootNames, error: undefined };
 }
 
-function hasCompilerError(program: ts.Program): boolean {
+function hasCompilerError(program: TypeScript.Program, ts: TypeScriptModule): boolean {
   const diagnostics = [
     ...program.getSyntacticDiagnostics(),
     ...program.getSemanticDiagnostics(),
@@ -171,12 +173,12 @@ function isDeclarationFile(file: string): boolean {
   return /\.d\.[cm]?ts$/.test(file);
 }
 
-function hasOverride(node: ts.Node): boolean {
+function hasOverride(node: TypeScript.Node, ts: TypeScriptModule): boolean {
   if (!ts.canHaveModifiers(node)) return false;
   return ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.OverrideKeyword) ?? false;
 }
 
-function isCandidateDeclaration(node: ts.Node): boolean {
+function isCandidateDeclaration(node: TypeScript.Node, ts: TypeScriptModule): boolean {
   return ts.isFunctionDeclaration(node) ||
     ts.isClassDeclaration(node) ||
     ts.isInterfaceDeclaration(node) ||
@@ -193,19 +195,19 @@ function isCandidateDeclaration(node: ts.Node): boolean {
     ts.isPropertySignature(node);
 }
 
-function declaredName(node: ts.Node): string | undefined {
-  if (!isCandidateDeclaration(node)) return undefined;
-  const name = (node as ts.NamedDeclaration).name;
+function declaredName(node: TypeScript.Node, ts: TypeScriptModule): string | undefined {
+  if (!isCandidateDeclaration(node, ts)) return undefined;
+  const name = (node as TypeScript.NamedDeclaration).name;
   if (name === undefined) return undefined;
   return ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)
     ? name.text
     : undefined;
 }
 
-function declarationNodes(source: ts.SourceFile, name: string): ts.Node[] {
-  const nodes: ts.Node[] = [];
-  const visit = (node: ts.Node): void => {
-    if (declaredName(node) === name) nodes.push(node);
+function declarationNodes(source: TypeScript.SourceFile, name: string, ts: TypeScriptModule): TypeScript.Node[] {
+  const nodes: TypeScript.Node[] = [];
+  const visit = (node: TypeScript.Node): void => {
+    if (declaredName(node, ts) === name) nodes.push(node);
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -213,9 +215,9 @@ function declarationNodes(source: ts.SourceFile, name: string): ts.Node[] {
 }
 
 /** Smallest node whose range contains `position`. */
-function nodeAtPosition(source: ts.SourceFile, position: number): ts.Node {
-  let found: ts.Node = source;
-  const visit = (node: ts.Node): void => {
+function nodeAtPosition(source: TypeScript.SourceFile, position: number, ts: TypeScriptModule): TypeScript.Node {
+  let found: TypeScript.Node = source;
+  const visit = (node: TypeScript.Node): void => {
     const start = node.getStart(source);
     const end = node.getEnd();
     if (position < start || position >= end) return;
@@ -228,19 +230,20 @@ function nodeAtPosition(source: ts.SourceFile, position: number): ts.Node {
 
 /** Find the declaration named `name` that contains `position`. */
 function declarationAt(
-  source: ts.SourceFile,
+  source: TypeScript.SourceFile,
   name: string,
   position: number,
-): ts.Node | undefined {
-  for (let node: ts.Node | undefined = nodeAtPosition(source, position); node; node = node.parent) {
-    if (declaredName(node) === name) return node;
+  ts: TypeScriptModule,
+): TypeScript.Node | undefined {
+  for (let node: TypeScript.Node | undefined = nodeAtPosition(source, position, ts); node; node = node.parent) {
+    if (declaredName(node, ts) === name) return node;
   }
   return undefined;
 }
 
 /** True when no runtime path reaches the identifier at `position`. */
-function isTypeOnlyReference(source: ts.SourceFile, position: number): boolean {
-  for (let node: ts.Node | undefined = nodeAtPosition(source, position); node; node = node.parent) {
+function isTypeOnlyReference(source: TypeScript.SourceFile, position: number, ts: TypeScriptModule): boolean {
+  for (let node: TypeScript.Node | undefined = nodeAtPosition(source, position, ts); node; node = node.parent) {
     if (
       ts.isTypeReferenceNode(node) ||
       ts.isTypeQueryNode(node) ||
@@ -265,8 +268,8 @@ function isTypeOnlyReference(source: ts.SourceFile, position: number): boolean {
   return false;
 }
 
-function declarationPosition(source: ts.SourceFile, node: ts.Node): number {
-  const name = (node as ts.NamedDeclaration).name;
+function declarationPosition(source: TypeScript.SourceFile, node: TypeScript.Node): number {
+  const name = (node as TypeScript.NamedDeclaration).name;
   return (name ?? node).getStart(source);
 }
 
@@ -277,13 +280,20 @@ function declarationPosition(source: ts.SourceFile, node: ts.Node): number {
  * batch of confirmations does not rebuild the program for each symbol.
  */
 export class TsLanguageServiceBackend implements SemanticOracle {
-  private readonly service: ts.LanguageService;
+  private readonly service: TypeScript.LanguageService;
   private readonly root: string;
-  private readonly sources = new Map<string, ts.SourceFile>();
+  private readonly ts: TypeScriptModule;
+  private readonly sources = new Map<string, TypeScript.SourceFile>();
 
-  constructor(root: string, rootNames: string[], compilerOptions: ts.CompilerOptions) {
+  constructor(
+    root: string,
+    rootNames: string[],
+    compilerOptions: TypeScript.CompilerOptions,
+    ts: TypeScriptModule,
+  ) {
     this.root = root;
-    const host: ts.LanguageServiceHost = {
+    this.ts = ts;
+    const host: TypeScript.LanguageServiceHost = {
       getScriptFileNames: () => rootNames,
       getScriptVersion: () => "0",
       getScriptSnapshot: (fileName) => {
@@ -303,7 +313,7 @@ export class TsLanguageServiceBackend implements SemanticOracle {
     this.service = ts.createLanguageService(host, ts.createDocumentRegistry());
   }
 
-  private source(file: string): ts.SourceFile | undefined {
+  private source(file: string): TypeScript.SourceFile | undefined {
     const absolute = resolve(this.root, file);
     const cached = this.sources.get(absolute);
     if (cached) return cached;
@@ -313,13 +323,13 @@ export class TsLanguageServiceBackend implements SemanticOracle {
     return source;
   }
 
-  private declarations(query: SymbolQuery): { source: ts.SourceFile; nodes: ts.Node[] } | undefined {
+  private declarations(query: SymbolQuery): { source: TypeScript.SourceFile; nodes: TypeScript.Node[] } | undefined {
     const source = this.source(query.file);
     if (!source) return undefined;
     const nodes = query.byteOffset === undefined
-      ? declarationNodes(source, query.name)
-      : [declarationAt(source, query.name, utf8ByteOffsetToUtf16(source.text, query.byteOffset))];
-    const resolved = nodes.filter((node): node is ts.Node => node !== undefined);
+      ? declarationNodes(source, query.name, this.ts)
+      : [declarationAt(source, query.name, utf8ByteOffsetToUtf16(source.text, query.byteOffset), this.ts)];
+    const resolved = nodes.filter((node): node is TypeScript.Node => node !== undefined);
     if (resolved.length === 0) return undefined;
     return { source, nodes: resolved };
   }
@@ -348,7 +358,7 @@ export class TsLanguageServiceBackend implements SemanticOracle {
             start: entry.textSpan.start,
             end: entry.textSpan.start + entry.textSpan.length,
             declaration,
-            typeOnly: entrySource ? isTypeOnlyReference(entrySource, entry.textSpan.start) : false,
+            typeOnly: entrySource ? isTypeOnlyReference(entrySource, entry.textSpan.start, this.ts) : false,
           });
         }
       }
@@ -367,13 +377,13 @@ export class TsLanguageServiceBackend implements SemanticOracle {
     if (!found) throw new Error(`declaration-not-found: ${query.file}#${query.name}`);
     const { source, nodes } = found;
     for (const node of nodes) {
-      if (hasOverride(node)) return "override";
+      if (hasOverride(node, this.ts)) return "override";
       // `getImplementationAtPosition` answers for an interface member ("who
       // implements this?"), but for a class member it returns the member
       // itself, which would mark every method as live. Only interface
       // contracts are meaningful here; class-to-interface references are
       // already reported by `findReferences`.
-      if (!ts.isMethodSignature(node) && !ts.isPropertySignature(node)) continue;
+      if (!this.ts.isMethodSignature(node) && !this.ts.isPropertySignature(node)) continue;
       const implementations = this.service.getImplementationAtPosition(
         source.fileName,
         declarationPosition(source, node),
@@ -664,19 +674,25 @@ function emptyReport(
   };
 }
 
-/** Confirm or refute candidates with the TypeScript checker. Pure per input. */
+/**
+ * Confirm or refute candidates with the TypeScript checker. Pure per input.
+ *
+ * The compiler is loaded lazily from `root`, so module evaluation never loads
+ * TypeScript and concurrent analyses resolve their own project's compiler.
+ */
 export async function analyzeTypeAware(
   root: string,
   snapshot: { graphHash: string; files: Array<{ path: string }> },
   candidates: TypeAwareCandidateInput[],
   options: TypeAwareOptions = {},
 ): Promise<TypeAwareReport> {
+  const ts = lazyTypeScript(() => root);
   const started = Date.now();
   const timeoutMs = options.timeoutMs ?? 60_000;
   const maxProgramFiles = options.maxProgramFiles ?? 5_000;
   const nativeTsc = detectNativeTsc(options);
   const native = nativeTsc !== null;
-  const loaded = native ? null : loadProgram(root, snapshot.files.map((file) => file.path), options);
+  const loaded = native ? null : loadProgram(root, snapshot.files.map((file) => file.path), options, ts);
   const tsconfigPath = loaded?.tsconfigPath ?? resolve(root, options.tsconfig ?? "tsconfig.json");
   const rootNames = loaded?.rootNames ?? snapshot.files.map((file) => resolve(root, file.path));
   const tsVersion = native ? versionOf(nativeTsc) : ts.version;
@@ -686,7 +702,7 @@ export async function analyzeTypeAware(
     return emptyReport(snapshot.graphHash, tsVersion, hash, candidates, `program-too-large: ${rootNames.length} files exceeds ${maxProgramFiles}`);
   }
   if (Date.now() - started > timeoutMs) return emptyReport(snapshot.graphHash, tsVersion, hash, candidates, "timeout");
-  if (loaded?.program && hasCompilerError(loaded.program)) {
+  if (loaded?.program && hasCompilerError(loaded.program, ts)) {
     return emptyReport(snapshot.graphHash, tsVersion, hash, candidates, "compiler-error");
   }
 
@@ -706,7 +722,7 @@ export async function analyzeTypeAware(
   try {
     oracle = native
       ? new TsNativeLspBackend(root, nativeTsc, Math.min(timeoutMs, 15_000))
-      : new TsLanguageServiceBackend(root, rootNames, loaded?.program?.getCompilerOptions() ?? {});
+      : new TsLanguageServiceBackend(root, rootNames, loaded?.program?.getCompilerOptions() ?? {}, ts);
     if (oracle instanceof TsNativeLspBackend) await oracle.initialize();
   } catch (error) {
     return emptyReport(

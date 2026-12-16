@@ -155,7 +155,7 @@ pattern that matches no package is a usage error.
 | `shrike style [--css-scope module|global] [--allow-unused]` | Unused CSS Module classes and broken references; global classes are advisory until `--allow-unused` (opt-in) | no |
 | `shrike security` | Source-to-sink candidates and blind spots (opt-in) | no |
 | `shrike coverage --runtime <dir>|--tests <file>` | Normalize coverage and join it to symbols (opt-in) | no |
-| `shrike type-aware` | Confirm candidates with the TypeScript checker (optional) | no |
+| `shrike type-aware` | Confirm candidates with the TypeScript checker shipped in the CLI, using the project's installed `typescript` package | no |
 | `shrike similar [--model <id>]` | Semantic similarity candidates from AST-normalized shingles with MinHash/LSH proposal (optional) | no |
 | `shrike mutation [--changed|--all]` | AST-span mutation testing with a baseline and timeout (opt-in) | cache |
 | `shrike clean [--base <ref>] [--dry-run] [--in-place] [--with coverage|runtime|type-aware]` | Alias of `prune`; verified branch cleanup; optional analyses can block a candidate; a missing config is auto-scaffolded when checks are discoverable | yes (worktree; in place with `--in-place`) |
@@ -300,7 +300,7 @@ authorize a deletion on their own. The verifier remains the only authority.
 | --- | --- | --- |
 | Duplication (`shrike dupes`) | Token/AST clone groups, duplicated lines, and `merge-duplicate` candidates | off |
 | Coverage (`shrike coverage`) | Covered/uncovered/partial/unknown status per symbol; positive coverage blocks, absence is a gap | off |
-| Type-aware (`shrike type-aware`) | Semantic reference confirmation through the TypeScript language service (interfaces, overrides, JSX, and type-only symbols) | off |
+| Type-aware (`shrike type-aware`) | Semantic reference confirmation through the bundled checker and the analyzed project's TypeScript compiler (interfaces, overrides, JSX, and type-only symbols); unavailable without project `typescript`, with a stable `typescript_unavailable` diagnostic | off |
 | Guard-and-Go (`shrike guard`) | Dead code retained behind a new guard or fallback after a change | on for deltas |
 | Health (`shrike health`) | Cyclomatic complexity, CRAP, and churn hotspots | off |
 | Architecture (`shrike arch`) | SCC cycles and zone-boundary violations | off |
@@ -335,6 +335,14 @@ with commit counts from host-side `git log` (window: `--hotspot-days`, default
 Coverage joins runtime or test data to symbols. A symbol that is uncovered but
 still reachable from an entry gets an advisory `cold-code` entry; coverage is
 positive evidence of liveness and never creates a deletion candidate.
+
+`shrike type-aware` bundles the semantic checker into the published CLI and
+loads the `typescript` compiler from the analyzed project, so no private
+`@shrike/type-aware` install is needed. The compiler is loaded lazily only by
+type-aware commands, never at CLI startup, and the report names the project's
+TypeScript version. When the project has no `typescript` package, `type-aware`
+exits cleanly with a `typescript_unavailable` diagnostic in human and JSON
+output instead of crashing.
 
 `shrike style` treats literal JavaScript styling usage as evidence: `next/font`
 `variable` options define `--font-*` custom properties, literal
