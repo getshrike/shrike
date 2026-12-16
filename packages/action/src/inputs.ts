@@ -1,7 +1,18 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
+/**
+ * Read an Action input from the runner environment.
+ *
+ * The runner exposes inputs as `INPUT_<NAME>` with only spaces replaced by
+ * underscores — hyphens are preserved (`INPUT_FAIL-ON`), matching
+ * `@actions/core` `getInput`. Reading the underscore spelling first (the old
+ * behavior) silently fell back to defaults for every hyphenated input.
+ * Read the runner's spelling first; keep the underscore form as a fallback
+ * for tests and manual invocations.
+ */
 export function input(name: string, fallback = ""): string {
-  return process.env[`INPUT_${name.toUpperCase().replace(/-/g, "_")}`] ?? fallback;
+  const upper = name.toUpperCase();
+  return process.env[`INPUT_${upper}`] ?? process.env[`INPUT_${upper.replace(/-/g, "_")}`] ?? fallback;
 }
 
 export function writeOutput(name: string, value: string): void {
@@ -20,6 +31,46 @@ export function writeSummary(text: string): void {
  */
 export function baseRef(configured: string, env: NodeJS.ProcessEnv = process.env): string {
   return configured || env.GITHUB_BASE_REF || "origin/main";
+}
+
+interface PullRequestEvent {
+  pull_request?: {
+    number?: number;
+    head?: { ref?: string; sha?: string; repo?: { full_name?: string } };
+  };
+  repository?: { full_name?: string };
+}
+
+/** Parse the webhook event payload when the runner provides one. */
+export function eventPayload(): PullRequestEvent | null {
+  const path = process.env.GITHUB_EVENT_PATH;
+  if (!path || !existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as PullRequestEvent;
+  } catch {
+    return null;
+  }
+}
+
+/** The pull request number for `pull_request` events, when known. */
+export function pullRequestNumber(event: PullRequestEvent | null = eventPayload()): number | null {
+  const number = event?.pull_request?.number;
+  return typeof number === "number" ? number : null;
+}
+
+/** `owner/repo` for API calls: event repository first, runner env second. */
+export function repositoryName(event: PullRequestEvent | null = eventPayload()): string | null {
+  const fromEvent = event?.repository?.full_name;
+  if (typeof fromEvent === "string" && fromEvent.includes("/")) return fromEvent;
+  const fromEnv = process.env.GITHUB_REPOSITORY ?? "";
+  return fromEnv.includes("/") ? fromEnv : null;
+}
+
+/** Ref for code-scanning uploads: PR head branch, else the workflow ref. */
+export function headRef(): string {
+  const head = process.env.GITHUB_HEAD_REF ?? "";
+  if (head) return head.startsWith("refs/") ? head : `refs/heads/${head}`;
+  return process.env.GITHUB_REF ?? "refs/heads/main";
 }
 
 /**

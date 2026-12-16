@@ -2,10 +2,17 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { commentOnPullRequest } from "./comment.ts";
 import { resolveCli } from "./cli.ts";
 import { writeOutput, writeSummary } from "./inputs.ts";
 
-export function runDelta(root: string, base: string, maxItems: number, failOn: string): number {
+export async function runDelta(
+  root: string,
+  base: string,
+  maxItems: number,
+  failOn: string,
+  token: string,
+): Promise<number> {
   const jsonPath = join(root, ".shrike", "action-delta.json");
   mkdirSync(dirname(jsonPath), { recursive: true });
   const cli = resolveCli(root);
@@ -21,10 +28,11 @@ export function runDelta(root: string, base: string, maxItems: number, failOn: s
 
   let summary = "## Shrike orphan delta\n\n";
   let count = 0;
+  let fileCount = 0;
   let delta: {
     newlyDead?: { symbol: string; file: string; estimatedLines: number }[];
     newlyDeadFiles?: string[];
-    incomparable?: unknown;
+    incomparable?: { reason?: string } | null;
   };
   try {
     delta = JSON.parse(stdout) as typeof delta;
@@ -33,15 +41,24 @@ export function runDelta(root: string, base: string, maxItems: number, failOn: s
     rmSync(jsonPath, { force: true });
     writeSummary(summary);
     writeOutput("count", "0");
+    writeOutput("files", "0");
     writeOutput("delta-path", "");
     return result.status !== null && result.status > 1 ? result.status : 4;
   }
 
-  count = (delta.newlyDead?.length ?? 0) + (delta.newlyDeadFiles?.length ?? 0);
-  if (delta.incomparable) summary += "**Incomparable snapshots** — no deletion claim made.\n";
-  else if (count === 0) summary += "No newly dead code.\n";
+  // `count` is newly dead symbols. Files are reported separately — counting
+  // both made one orphaned symbol in one orphaned file read as 2 items.
+  count = delta.newlyDead?.length ?? 0;
+  fileCount = delta.newlyDeadFiles?.length ?? 0;
+  if (delta.incomparable) {
+    const reason = delta.incomparable.reason ?? "snapshots are not comparable";
+    summary += `**Incomparable snapshots** — no deletion claim made (${reason}).\n`;
+    process.stderr.write(`::warning title=Shrike delta incomparable::${reason}\n`);
+  } else if (count === 0) summary += "No newly dead code.\n";
   else {
-    summary += `**${count}** newly dead item(s).\n\n| Symbol | File | Lines |\n|---|---|---|\n`;
+    summary += `**${count}** newly dead symbol(s)`;
+    summary += fileCount > 0 ? ` in ${fileCount} newly dead file(s).\n` : ".\n";
+    summary += `\n| Symbol | File | Lines |\n|---|---|---|\n`;
     for (const item of delta.newlyDead ?? []) {
       summary += `| \`${item.symbol}\` | \`${item.file}\` | ${item.estimatedLines} |\n`;
     }
@@ -55,8 +72,19 @@ export function runDelta(root: string, base: string, maxItems: number, failOn: s
   else rmSync(jsonPath, { force: true });
   writeSummary(summary);
   writeOutput("count", String(count));
+  writeOutput("files", String(fileCount));
   if (existsSync(jsonPath)) writeOutput("delta-path", jsonPath);
   if (result.status !== null && result.status > 1) return result.status;
+
+  // Stick the findings on the PR only in gate mode, when the workflow has
+  // opted into the write permission and supplied a token. Best-effort.
+  if (failOn === "newly-dead" && token) {
+    await commentOnPullRequest(token, summary);
+  }
+
+  // Incomparable means "unknown", not "clean". Gate mode must not render a
+  // green check for a comparison that never happened.
+  if (delta.incomparable && failOn === "newly-dead") return 1;
   if (maxItems > 0 && count > maxItems) return 1;
   if (failOn === "newly-dead" && count > 0) return 1;
   return 0;

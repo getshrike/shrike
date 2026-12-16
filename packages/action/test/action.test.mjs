@@ -31,8 +31,9 @@ function fakeShrike(directory, exitCode = 0) {
     `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.FAKE_SHRIKE_LOG, JSON.stringify({ args, author: process.env.GIT_AUTHOR_NAME ?? null, email: process.env.GIT_AUTHOR_EMAIL ?? null }) + "\\n");
+fs.appendFileSync(process.env.FAKE_SHRIKE_LOG, JSON.stringify({ args, author: process.env.GIT_AUTHOR_NAME ?? null, email: process.env.GIT_AUTHOR_EMAIL ?? null, gh: process.env.GH_TOKEN ?? null }) + "\\n");
 if (args[0] === "delta") console.log(JSON.stringify({ newlyDead: [{ symbol: "lib/x.ts#x", file: "lib/x.ts", estimatedLines: 2 }], newlyDeadFiles: [] }));
+if (args[0] === "report") console.log(JSON.stringify({ runs: [{ results: [{}, {}] }] }));
 if (args[0] === "prune") console.log(JSON.stringify({ outcome: "verified", receipts: ["rcpt_test"] }));
 process.exit(${exitCode});
 `,
@@ -94,16 +95,17 @@ test("delta mode reports a count and fails only above max-items", () => {
   const directory = scratch("delta");
   try {
     fakeShrike(directory);
-    const below = run(directory, { INPUT_MODE: "delta", INPUT_MAX_ITEMS: "2" });
+    // Hyphenated env names are what the real runner sets (INPUT_MAX-ITEMS).
+    const below = run(directory, { INPUT_MODE: "delta", "INPUT_MAX-ITEMS": "2" });
     assert.equal(below.result.status, 0, below.result.stderr);
     assert.match(below.output, /count=1/);
     assert.match(below.output, /delta-path=/);
 
-    const above = run(directory, { INPUT_MODE: "delta", INPUT_MAX_ITEMS: "0" });
+    const above = run(directory, { INPUT_MODE: "delta", "INPUT_MAX-ITEMS": "0" });
     assert.equal(above.result.status, 0, above.result.stderr);
 
     writeFileSync(join(directory, "bin", "shrike"), readFileSync(join(directory, "bin", "shrike"), "utf8").replace("process.exit(0)", "process.exit(1)"));
-    const failing = run(directory, { INPUT_MODE: "delta", INPUT_MAX_ITEMS: "0" });
+    const failing = run(directory, { INPUT_MODE: "delta", "INPUT_MAX-ITEMS": "0" });
     assert.equal(failing.result.status, 0, "exit 1 from delta is a finding, not an Action failure");
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -114,7 +116,7 @@ test("fail-on newly-dead fails on a finding even when max-items is disabled", ()
   const directory = scratch("fail-on");
   try {
     fakeShrike(directory);
-    const { result } = run(directory, { INPUT_MODE: "delta", INPUT_MAX_ITEMS: "0", INPUT_FAIL_ON: "newly-dead" });
+    const { result } = run(directory, { INPUT_MODE: "delta", "INPUT_MAX-ITEMS": "0", "INPUT_FAIL-ON": "newly-dead" });
     assert.equal(result.status, 1, result.stderr);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -125,7 +127,7 @@ test("invalid fail-on fails closed without invoking the CLI", () => {
   const directory = scratch("fail-on-invalid");
   try {
     fakeShrike(directory);
-    const { result, log } = run(directory, { INPUT_MODE: "delta", INPUT_FAIL_ON: "sometimes" });
+    const { result, log } = run(directory, { INPUT_MODE: "delta", "INPUT_FAIL-ON": "sometimes" });
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /expected newly-dead or never/);
     assert.equal(log, "");
@@ -239,6 +241,7 @@ test("prune on the base repository records the outcome and receipts", () => {
     }));
     const { result, output, log } = run(directory, {
       INPUT_MODE: "prune",
+      INPUT_TOKEN: "test-token",
       GITHUB_EVENT_NAME: "pull_request",
       GITHUB_EVENT_PATH: event,
       HOME: join(directory, "home"),
@@ -250,8 +253,80 @@ test("prune on the base repository records the outcome and receipts", () => {
     assert.match(output, /outcome=verified/);
     assert.match(output, /receipts=1/);
     assert.match(log, /"prune"/);
+    assert.match(log, /"gh":"test-token"/, "the token input must reach the CLI as GH_TOKEN for gh");
     assert.match(log, /"author":"github-actions\[bot\]"/);
     assert.match(log, /"email":"41898282\+github-actions\[bot\]@users\.noreply\.github\.com"/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("underscore input env spellings still work as a fallback", () => {
+  const directory = scratch("underscore-inputs");
+  try {
+    fakeShrike(directory);
+    const { result } = run(directory, { INPUT_MODE: "delta", INPUT_MAX_ITEMS: "0", INPUT_FAIL_ON: "newly-dead" });
+    assert.equal(result.status, 1, result.stderr);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("count is symbols only and files are reported separately", () => {
+  const directory = scratch("count-files");
+  try {
+    fakeShrike(directory);
+    const bin = join(directory, "bin", "shrike");
+    writeFileSync(
+      bin,
+      readFileSync(bin, "utf8").replace(
+        "newlyDeadFiles: []",
+        'newlyDeadFiles: ["lib/x.ts", "lib/y.ts"]',
+      ),
+    );
+    chmodSync(bin, 0o755);
+    const { result, output } = run(directory, { INPUT_MODE: "delta" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(output, /count=1/);
+    assert.match(output, /files=2/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("incomparable snapshots fail closed in gate mode but stay advisory otherwise", () => {
+  const directory = scratch("incomparable");
+  try {
+    fakeShrike(directory);
+    const bin = join(directory, "bin", "shrike");
+    writeFileSync(
+      bin,
+      readFileSync(bin, "utf8").replace(
+        'console.log(JSON.stringify({ newlyDead: [{ symbol: "lib/x.ts#x", file: "lib/x.ts", estimatedLines: 2 }], newlyDeadFiles: [] }))',
+        'console.log(JSON.stringify({ newlyDead: [], newlyDeadFiles: [], incomparable: { reason: "resolver configuration changed" } }))',
+      ),
+    );
+    chmodSync(bin, 0o755);
+    const gate = run(directory, { INPUT_MODE: "delta", "INPUT_FAIL-ON": "newly-dead" });
+    assert.equal(gate.result.status, 1, gate.result.stderr);
+    assert.match(gate.output, /count=0/);
+    const advisory = run(directory, { INPUT_MODE: "delta", "INPUT_FAIL-ON": "never" });
+    assert.equal(advisory.result.status, 0, advisory.result.stderr);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("report mode writes the SARIF artifact and counts results", () => {
+  const directory = scratch("report");
+  try {
+    fakeShrike(directory);
+    const { result, output } = run(directory, { INPUT_MODE: "report" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(output, /count=2/);
+    assert.match(output, /sarif-path=/);
+    const sarif = JSON.parse(readFileSync(join(directory, ".shrike", "report.sarif"), "utf8"));
+    assert.equal(sarif.runs[0].results.length, 2);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -263,7 +338,7 @@ test("unknown modes fail closed without invoking the CLI", () => {
     fakeShrike(directory);
     const { result, log } = run(directory, { INPUT_MODE: "scan" });
     assert.equal(result.status, 2, result.stderr);
-    assert.match(result.stderr, /expected delta or prune/);
+    assert.match(result.stderr, /expected delta, prune, or report/);
     assert.equal(log, "");
   } finally {
     rmSync(directory, { recursive: true, force: true });
