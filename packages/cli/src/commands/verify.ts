@@ -18,6 +18,7 @@ import {
 } from "../receipts.ts";
 import { applySymbols, writePatch } from "../apply.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
+import { countRealSymbols } from "../report/metrics.ts";
 
 export async function verifyCommand(root: string, args: ParsedArgs): Promise<number> {
   const id = stringFlag(args, "plan") ?? args.positionals[0];
@@ -147,7 +148,7 @@ export async function verifyCommand(root: string, args: ParsedArgs): Promise<num
         const receipt = make({ ...batch, lines }, compared, "verified", patchPath);
         receipts.push(writeReceipt(root, receipt));
         if (!booleanFlag(args, "json") && !booleanFlag(args, "quiet")) {
-          writeHuman(`Verified ${batch.id}: ${batch.symbols.length} symbols, ${batch.files.length} files.`);
+          writeHuman(`Verified ${batch.id}: ${countRealSymbols(batch.symbols)} symbols, ${batch.files.length} files.`);
         }
       }
       if (booleanFlag(args, "json")) {

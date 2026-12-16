@@ -11,6 +11,7 @@ import {
   buildCurrentPlan,
   recountCurrentPlan,
 } from "../src/current-state.ts";
+import { renderPlan } from "../src/render.ts";
 
 const root = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const hasEngine = existsSync(
@@ -162,7 +163,7 @@ test("adds a missing whole file to the batch for its directory and recounts", ()
     "src/features/billing/format.ts",
   ]);
   assert.equal(result.batches[0].lines, 42);
-  assert.deepEqual(result.totals, { symbols: 2, files: 2, lines: 42 });
+  assert.deepEqual(result.totals, { symbols: 1, files: 2, lines: 42 });
   // The input plan is not mutated.
   assert.equal(source.batches[0].symbols.length, 1);
   assert.equal(source.totals.lines, 12);
@@ -223,7 +224,7 @@ test("does not duplicate an existing module key and counts the whole file once",
 
   assert.deepEqual(result.batches[0].symbols, ["src/dead.ts#__module__"]);
   assert.equal(result.batches[0].lines, 30);
-  assert.deepEqual(result.totals, { symbols: 1, files: 1, lines: 30 });
+  assert.deepEqual(result.totals, { symbols: 0, files: 1, lines: 30 });
 });
 
 test("ignores unused files that the cleanup layer cannot safely remove", () => {
@@ -282,4 +283,35 @@ test("buildCurrentPlan analyzes once and returns the recounted plan", { skip: !h
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("human plan rendering excludes synthetic whole-file module markers", () => {
+  const source = plan({
+    id: "plan_markers",
+    batches: [
+      {
+        id: "batch_1",
+        symbols: ["src/dead.ts#dead", "src/whole.ts#__module__"],
+        files: ["src/dead.ts", "src/whole.ts"],
+        lines: 30,
+        patch: ".shrike/patches/batch_1.patch",
+      },
+    ],
+    totals: { symbols: 1, files: 2, lines: 30 },
+  });
+  const chunks = [];
+  const original = process.stdout.write;
+  process.stdout.write = (chunk) => {
+    chunks.push(String(chunk));
+    return true;
+  };
+  try {
+    renderPlan(source);
+  } finally {
+    process.stdout.write = original;
+  }
+  const output = chunks.join("");
+  assert.match(output, /Plan plan_markers: 1 symbols, 2 files, 30 lines/);
+  assert.match(output, /batch_1: 1 symbols, 2 files, 30 lines/);
+  assert.doesNotMatch(output, /2 symbols/);
 });
