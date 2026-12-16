@@ -4,6 +4,34 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.1] — 2026-12-16
+
+The CI-correctness release. A real-developer evaluation of Shrike in
+GitHub Actions (fixture plus small/medium/large real repos) found the
+gate path silently broken; every finding is fixed and retested live.
+
+### Fixed
+
+- Action inputs: `fail-on` and `max-items` are honored on real runners
+  (hyphenated env names), so gate mode actually gates; incomparable
+  snapshots fail closed in gate mode instead of reporting clean.
+- `shrike ci install` emits a workflow that runs verbatim: pinned
+  Action/CLI versions, isolated-prefix CLI install, pull-request base
+  by default, shallow fetch of only that branch, delta artifact upload.
+  Releases maintain the moving `v1` tag; the release workflow triggers
+  only on semver tags.
+- Delta reporting: `count` is newly dead symbols with files reported
+  separately; gate mode posts a sticky PR comment; new `mode: report`
+  emits SARIF for code scanning.
+- Prune mode: `token` input reaches the CLI as `GH_TOKEN`; a cleanup PR
+  opens only when at least one batch verified; PR labels are created
+  when missing; `init` scaffolds a direct `tsc` command that runs on
+  stock CI runners.
+- Scan: `#private` class members are no longer universally reported
+  unused (`this.#field` reads are credited).
+- `report --format … --base …` is accepted in branch scope.
+- Cleanup commit messages singularize counts (`remove 1 dead symbol`).
+
 ## [1.9.0] — 2026-12-13
 
 The faster-clean release. The verified deletion loop (apply, checks,
