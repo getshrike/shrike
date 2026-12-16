@@ -126,7 +126,7 @@ just one fixture.
 | `97392a9` plan symbol totals | Plans, batches, human output, commit messages, and PR summaries count real symbols and exclude synthetic `#__module__` markers. | `packages/cli/test/current-state.test.mjs` | regression |
 | `98f56a7` re-export self-edges and dependency evidence | Same-name re-exports reuse the local declaration without a self-edge; runtime re-export sources count as production dependency evidence while type-only re-exports do not. | `fixtures/architecture/self-export`; `packages/cli/test/dependencies.test.mjs` | regression |
 | `c77941e` flags internal reads | A flag read inside its declaring module is not `defined-never-read`, and same-name declarations in different files stay distinct. | `fixtures/flags/internal`; `fixtures/flags/same-name` | regression |
-| `c4a6afc` JS styling liveness | `next/font` variables, `classList` tokens, style object keys, `setProperty`/`getPropertyValue`, and Tailwind `@theme`/`@layer` participate in styling liveness; dynamic names fail closed. | `fixtures/styling/js-runtime`; `fixtures/styling/theme`; `scripts/e2e-css.mjs` | regression |
+| `d98ad56` JS styling liveness | `next/font` variables, `classList` tokens, style object keys, `setProperty`/`getPropertyValue`, and Tailwind `@theme`/`@layer` participate in styling liveness; dynamic names fail closed. | `fixtures/styling/js-runtime`; `fixtures/styling/theme`; `scripts/e2e-css.mjs` | regression |
 
 ## Coverage contract
 
