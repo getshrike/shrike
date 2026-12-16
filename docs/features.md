@@ -302,11 +302,20 @@ repository-derived strings as untrusted data.
 
 ### GitHub Action
 
-`mode: delta` is read-only and fails on `fail-on: newly-dead` or above
-`max-items`. `mode: prune` produces a verified cleanup PR and refuses fork PRs.
-Permissions are `contents: read` for delta and `contents: write` +
-`pull-requests: write` for prune; no `actions: write`. The Action is a thin
-wrapper over the CLI.
+`mode: delta` is read-only and fails on `fail-on: newly-dead`, above
+`max-items` (newly dead symbols; files are reported separately), or — in gate
+mode — when snapshots are incomparable. With a `token` input and gate mode it
+maintains a sticky PR comment. `mode: report` emits SARIF for code scanning
+(uploaded when a token with `security-events: write` is supplied).
+`mode: prune` produces a verified cleanup PR — only when at least one batch
+verified — and refuses fork PRs. Permissions are `contents: read` for
+advisory delta (`pull-requests: write` additionally for the gate comment),
+`security-events: write` for SARIF upload, and `contents: write` +
+`pull-requests: write` for prune; no `actions: write`. `shrike ci install`
+pins the Action and an isolated-prefix CLI install to its own version,
+targets the pull request base branch by default, shallow-fetches only that
+branch, and uploads the delta JSON artifact. The Action is a thin wrapper
+over the CLI.
 
 ### MCP server
 

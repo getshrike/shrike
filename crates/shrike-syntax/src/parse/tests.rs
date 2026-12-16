@@ -375,18 +375,12 @@ class Clock {
         .find(|class| class.name == "Clock")
         .expect("clock class");
     assert!(
-        class
-            .self_instance_reads
-            .iter()
-            .any(|name| name == "#now"),
+        class.self_instance_reads.iter().any(|name| name == "#now"),
         "this.#now must credit the #now declaration: {:?}",
         class.self_instance_reads
     );
     assert!(
-        class
-            .self_instance_reads
-            .iter()
-            .any(|name| name == "#tick"),
+        class.self_instance_reads.iter().any(|name| name == "#tick"),
         "this.#tick() must credit the #tick declaration: {:?}",
         class.self_instance_reads
     );
