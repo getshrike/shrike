@@ -15,7 +15,7 @@
   <a href="https://github.com/getshrike/shrike/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/getshrike/shrike/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://www.npmjs.com/package/getshrike"><img alt="npm version" src="https://img.shields.io/npm/v/getshrike.svg"></a>
   <a href="https://www.npmjs.com/package/getshrike"><img alt="Node.js 22 or newer" src="https://img.shields.io/node/v/getshrike.svg"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <a href="LICENSE"><img alt="Apache-2.0 license" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
 </p>
 
 <p align="center">
@@ -313,4 +313,4 @@ full gate list, and troubleshooting are in
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+Apache-2.0. See [`LICENSE`](LICENSE).

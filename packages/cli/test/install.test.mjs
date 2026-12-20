@@ -67,7 +67,7 @@ function skillActions(parsed) {
 function assertInstalledSkill(directory) {
   const skill = read(directory, SKILL_FILES[0]);
   assert.match(skill, /^---\nname: shrike\n/);
-  assert.match(skill, /^license: MIT$/m);
+  assert.match(skill, /^license: Apache-2\.0$/m);
   for (const path of SKILL_FILES.slice(1)) {
     const relative = path.replace(".agents/skills/shrike/", "");
     assert.ok(skill.includes(`(${relative})`), `SKILL.md links ${relative}`);

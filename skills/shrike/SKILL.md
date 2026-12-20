@@ -1,7 +1,7 @@
 ---
 name: shrike
 description: Find, explain, and remove dead code in TypeScript, JavaScript, React, and Next.js repositories with Shrike's whole-graph analysis and verified deletion batches. Use when asked what code is dead, to clean up code left by an agent or PR, to review branch-orphaned code, to explain unreachable symbols or protected exports, to audit dependencies, to gate CI on dead code, or to prove a cleanup. For explicit deletion, run verified clean directly (clean --all/--in-place, or clean --base for a branch delta); skip exploratory audits. Also use for setup, exit-code recovery, and MCP analysis. Do not use for compile/type errors, lint, formatting, bundle-size, dependency upgrades, or runtime failures.
-license: MIT
+license: Apache-2.0
 ---
 
 # Shrike

@@ -2,7 +2,7 @@
   "name": "getshrike-darwin-arm64",
   "version": "1.9.1",
   "description": "Native Shrike engine for macOS arm64.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "os": [
     "darwin"
   ],

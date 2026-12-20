@@ -184,6 +184,6 @@ guide and [`AGENTS.md`](AGENTS.md) for site-specific rules.
 
 ## License
 
-MIT. See [`LICENSE`](../../LICENSE). The site's brand assets are covered by the
+Apache-2.0. See [`LICENSE`](../../LICENSE). The site's brand assets are covered by the
 same license; Overused Grotesk is SIL OFL 1.1, with its license at
 `public/fonts/OverusedGrotesk-OFL.txt`.

@@ -227,7 +227,7 @@ These are transparent unless the filename says `inverted`.
 
 ## Licensing
 
-These assets are part of the Shrike repository and are released under its MIT
+These assets are part of the Shrike repository and are released under its Apache-2.0
 licence (see [`LICENSE`](../../../../LICENSE)). Inter is © The Inter Project Authors,
 licensed under the SIL Open Font License 1.1; the wordmark is outlined and no
 font software is redistributed in this folder.
