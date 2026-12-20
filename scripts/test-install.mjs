@@ -245,7 +245,7 @@ try {
   }
   const skillText = readFileSync(join(temp, skillFiles[0]), "utf8");
   if (!skillText.startsWith("---\nname: shrike\n")) fail("installed SKILL.md has invalid frontmatter");
-  if (!skillText.includes("license: Apache-2.0")) fail("installed SKILL.md is missing a license");
+  if (!skillText.includes("license: MIT")) fail("installed SKILL.md is missing a license");
   if (/npx shrike/.test(skillText)) fail("installed SKILL.md contains the forbidden zero-install form");
   for (const reference of skillFiles.slice(1)) {
     const relative = reference.replace(".agents/skills/shrike/", "");
