@@ -3,7 +3,7 @@
   "version": "1.9.1",
   "type": "module",
   "description": "The cleanup layer for AI-built TypeScript apps: dead-weight report, verified deletion batches, and portable receipts.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "bin": {
     "shrike": "./bin/shrike.mjs",
     "getshrike": "./bin/shrike.mjs"

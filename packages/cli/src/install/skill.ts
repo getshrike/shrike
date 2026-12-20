@@ -201,7 +201,7 @@ export function claudeSkill(): string {
   return `---
 name: shrike
 description: Find, explain, and remove dead code in TypeScript, JavaScript, React, and Next.js repositories with Shrike's whole-graph analysis and verified deletion batches. Use when the user asks what is dead, wants a branch reviewed, or wants a cleanup verified.
-license: MIT
+license: Apache-2.0
 ---
 # Shrike
 
@@ -229,7 +229,7 @@ export function geminiSkill(): string {
   return `---
 name: shrike
 description: Find, explain, and remove dead code in TypeScript, JavaScript, React, and Next.js repositories with Shrike's whole-graph analysis and verified deletion batches. Use when the user asks what is dead, wants a branch reviewed, or wants a cleanup verified.
-license: MIT
+license: Apache-2.0
 ---
 # Shrike
 
