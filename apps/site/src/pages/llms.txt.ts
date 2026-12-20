@@ -30,7 +30,7 @@ export const GET: APIRoute = ({ site }) => {
 
 ## Notes
 
-- Shrike is Apache-2.0 licensed and free to use.
+- Shrike is MIT licensed and free to use.
 - The report is read-only; \`clean\` applies verified batches in a worktree.
 - Every cleanup batch is checked before and after, and a rejected batch is reverted.
 `;
