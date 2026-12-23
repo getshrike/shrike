@@ -210,6 +210,20 @@ A dynamic edge leaves from the declaration that contains the call. A `require`,
 worker, glob, or template in a top-level variable initializer runs when the
 module is evaluated, so that edge leaves from the module instead.
 
+An access that cannot be bounded from source can be bounded by the project:
+
+```ts
+export default {
+  dynamicTargets: [{ file: "src/plugins.ts", targets: ["src/plugins/*.ts"] }],
+};
+```
+
+`file` and `targets` are repository-relative globs. The access then links to the
+exports of those modules and widens nothing. An entry whose targets match no file
+is reported and ignored, so a typo cannot remove the protection. Without an entry,
+the `unbounded_access_hides_candidates` diagnostic says how many symbols the
+access keeps alive that no entry reaches.
+
 A pattern that cannot be placed resolves to repo scope rather than guessing.
 Bundler globs follow the importer: `./` and `../` are relative to the importing
 file, `/` is repo root, and tsconfig aliases resolve through the same map as

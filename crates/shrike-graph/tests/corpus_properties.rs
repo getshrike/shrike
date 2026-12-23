@@ -120,9 +120,9 @@ fn widening_roots(snapshot: &GraphSnapshot) -> BTreeSet<&str> {
     roots
 }
 
-/// Minimum edge distance from every entry or widening root. Reachability is
-/// seeded only by those two families, so this is an independent model of the
-/// BFS that produced `live`.
+/// Minimum edge distance from the entries, then from the widening roots for
+/// whatever no entry reaches. Reachability is seeded only by those two
+/// families, so this is an independent model of the BFS that produced `live`.
 fn reachable_distances(snapshot: &GraphSnapshot) -> BTreeMap<&str, usize> {
     let mut outgoing: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for edge in &snapshot.edges {
@@ -131,23 +131,23 @@ fn reachable_distances(snapshot: &GraphSnapshot) -> BTreeMap<&str, usize> {
             .or_default()
             .push(edge.target.as_str());
     }
-    let mut roots: BTreeSet<&str> = snapshot
+    let entries: BTreeSet<&str> = snapshot
         .entries
         .iter()
         .map(|record| record.symbol.as_str())
         .collect();
-    roots.extend(widening_roots(snapshot));
     let mut distances: BTreeMap<&str, usize> = BTreeMap::new();
     let mut queue: VecDeque<&str> = VecDeque::new();
-    for root in roots {
-        if distances.insert(root, 0).is_none() {
-            queue.push_back(root);
+    for roots in [entries, widening_roots(snapshot)] {
+        for root in roots {
+            if !distances.contains_key(root) {
+                distances.insert(root, 0);
+                queue.push_back(root);
+            }
         }
-    }
-    while let Some(source) = queue.pop_front() {
-        let distance = distances[source] + 1;
-        if let Some(targets) = outgoing.get(source) {
-            for target in targets {
+        while let Some(source) = queue.pop_front() {
+            let distance = distances[source] + 1;
+            for target in outgoing.get(source).into_iter().flatten() {
                 if let std::collections::btree_map::Entry::Vacant(slot) = distances.entry(target) {
                     slot.insert(distance);
                     queue.push_back(target);
@@ -378,8 +378,8 @@ fn assert_snapshot_invariants(entry: &Entry, snapshot: &GraphSnapshot) {
             continue;
         }
         assert!(
-            entries.contains(path[0].as_str()),
-            "{}: witness for {key} must start at an entry, got {}",
+            entries.contains(path[0].as_str()) || widening.contains(path[0].as_str()),
+            "{}: witness for {key} must start at an entry or a widening root, got {}",
             entry.id,
             path[0]
         );

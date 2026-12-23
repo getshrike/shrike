@@ -69,6 +69,16 @@ pub enum ServerActionPolicy {
     Protect,
 }
 
+/// The modules a runtime specifier can load, stated by the project.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DynamicTarget {
+    /// Repository-relative glob of the files that contain the dynamic access.
+    pub file: String,
+    /// Repository-relative globs of every module it can load.
+    pub targets: Vec<String>,
+}
+
 /// React component-prop diagnostic policy. Defaults preserve the historical
 /// rule: no extension props and no defaulted-prop advisory.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +121,11 @@ pub struct EngineConfig {
     pub entry_adapters: Vec<String>,
     /// Component-prop extension policy and defaulted-prop advisory.
     pub component_props: ComponentPropsPolicy,
+    /// Bounds for `import(name)` and `require(name)` whose targets the source
+    /// does not show. Omitted from the hash when empty, so configurations
+    /// without it keep their identity.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dynamic_targets: Vec<DynamicTarget>,
 }
 
 impl Default for EngineConfig {
@@ -166,6 +181,7 @@ impl Default for EngineConfig {
                 "configs".into(),
             ],
             component_props: ComponentPropsPolicy::default(),
+            dynamic_targets: Vec::new(),
         }
     }
 }
@@ -187,6 +203,11 @@ impl EngineConfig {
         }
         if self.tsconfig.as_deref().is_some_and(str::is_empty) {
             return Err("tsconfig must be a path or null".into());
+        }
+        for entry in &self.dynamic_targets {
+            if entry.file.is_empty() || entry.targets.iter().any(String::is_empty) {
+                return Err("dynamicTargets entries need a file and non-empty targets".into());
+            }
         }
         for pattern in &self.component_props.extension_props {
             if pattern.is_empty() || pattern.chars().any(char::is_whitespace) {

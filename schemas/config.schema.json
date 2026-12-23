@@ -102,6 +102,29 @@
       "uniqueItems": true,
       "default": []
     },
+    "dynamicTargets": {
+      "type": "array",
+      "description": "Bounds for a dynamic import or require whose targets the source does not show. Each entry names the files that contain the access and every module it can load, as repository-relative globs. Default: [].",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "targets"],
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Glob of the files that contain the dynamic access."
+          },
+          "targets": {
+            "type": "array",
+            "description": "Globs of the modules it can load. An empty list states that it loads no analyzed module.",
+            "items": { "type": "string", "minLength": 1 },
+            "uniqueItems": true
+          }
+        }
+      },
+      "default": []
+    },
     "batchPolicy": {
       "$ref": "#/$defs/batchPolicy",
       "description": "Blast-radius cap. Defaults: maxSymbols 250, maxFiles 100, maxLiveGraphPercent 5, allowOversized false."

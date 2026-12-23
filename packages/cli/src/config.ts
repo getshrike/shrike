@@ -180,6 +180,8 @@ export interface ShrikeConfig {
   ignoreDependencies: string[];
   publicApi: string[];
   generated: string[];
+  /** Bounds for dynamic imports whose targets the source does not show. */
+  dynamicTargets: Array<{ file: string; targets: string[] }>;
   batchPolicy: {
     maxSymbols: number;
     maxFiles: number;
@@ -230,6 +232,7 @@ export const DEFAULT_CONFIG: ShrikeConfig = {
   ignoreDependencies: [],
   publicApi: [],
   generated: [],
+  dynamicTargets: [],
   batchPolicy: { maxSymbols: 250, maxFiles: 100, maxLiveGraphPercent: 5, allowOversized: false },
   entryAdapters: ["next-app", "next-pages", "react", "packages", "tests", "configs"],
   componentProps: {

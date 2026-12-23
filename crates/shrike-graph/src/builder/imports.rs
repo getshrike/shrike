@@ -604,6 +604,14 @@ impl<'a> Builder<'a> {
                         }
                     }
                 }
+                DynamicSpecifier::Unknown
+                    if self.link_declared_targets(
+                        summary,
+                        &source_key,
+                        dynamic,
+                        &mut edges,
+                        &mut diagnostics,
+                    ) => {}
                 DynamicSpecifier::Unknown => {
                     let package = self.package_of.get(&summary.path).cloned();
                     unknowns.push(UnknownRecord {
@@ -693,6 +701,67 @@ impl<'a> Builder<'a> {
             imports: module_imports,
             namespaces: module_namespaces,
         }
+    }
+
+    /// Link an unbounded specifier to the modules `dynamicTargets` declares for
+    /// it. Returns false when the project declares nothing usable for the file,
+    /// so the access keeps widening its package.
+    fn link_declared_targets(
+        &self,
+        summary: &FileSummary,
+        source_key: &str,
+        dynamic: &DynamicRecord,
+        edges: &mut Vec<EdgeRecord>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> bool {
+        let mut declared = false;
+        for entry in &self.config.dynamic_targets {
+            let invalid = |message: String| {
+                Diagnostic::warning(
+                    shrike_core::DiagnosticCategory::Other,
+                    true,
+                    "invalid_dynamic_target",
+                    message,
+                )
+                .in_file(&summary.path)
+                .at(dynamic.span)
+            };
+            let (files, targets) = match (
+                compile_globs(std::slice::from_ref(&entry.file), &[]),
+                compile_globs(&entry.targets, &[]),
+            ) {
+                (Ok(files), Ok(targets)) => (files, targets),
+                (Err(error), _) | (_, Err(error)) => {
+                    diagnostics.push(invalid(format!("dynamicTargets glob is invalid: {error}")));
+                    return false;
+                }
+            };
+            if !files.matches(&summary.path) {
+                continue;
+            }
+            let mut matched = false;
+            for file in self.files.iter().filter(|file| targets.matches(&file.path)) {
+                matched = true;
+                edges.push(edge(
+                    source_key,
+                    &module_symbol_key(&file.path),
+                    dynamic_edge_kind(dynamic),
+                    "probable",
+                    &summary.path,
+                    dynamic.span,
+                ));
+                self.link_dynamic_exports(&summary.path, source_key, &file.path, dynamic, edges);
+            }
+            if !matched && !entry.targets.is_empty() {
+                diagnostics.push(invalid(format!(
+                    "dynamicTargets for `{}` match no analyzed file; the access stays unbounded",
+                    entry.file
+                )));
+                return false;
+            }
+            declared = true;
+        }
+        declared
     }
 
     /// Link a literal dynamic import to the exports it actually consumes.
@@ -970,6 +1039,10 @@ mod tests {
     use crate::types::GraphSnapshot;
 
     fn snapshot(files: &[(&str, &str)]) -> GraphSnapshot {
+        snapshot_with_config(files, &EngineConfig::default())
+    }
+
+    fn snapshot_with_config(files: &[(&str, &str)], config: &EngineConfig) -> GraphSnapshot {
         let directory = tempdir().expect("tempdir");
         for (path, content) in files {
             let full = directory.path().join(path);
@@ -979,7 +1052,7 @@ mod tests {
             fs::write(full, content).expect("write fixture");
         }
         let paths: Vec<String> = files.iter().map(|(path, _)| (*path).to_string()).collect();
-        analyze_paths(directory.path(), &EngineConfig::default(), &paths)
+        analyze_paths(directory.path(), config, &paths)
     }
 
     fn is_live(snapshot: &GraphSnapshot, key: &str) -> bool {
@@ -1945,6 +2018,67 @@ mod tests {
             &snapshot,
             "app/pages/dashboard.tsx#Dashboard"
         ));
+    }
+
+    /// A project can state what a runtime specifier loads. Without that, the
+    /// access hides candidates and says how many.
+    #[test]
+    fn declared_dynamic_targets_bound_an_unknown_specifier() {
+        let files = [
+            ("package.json", r#"{"name":"plugins","main":"src/main.ts"}"#),
+            (
+                "src/main.ts",
+                "export const load = (name: string) => import(name);\n",
+            ),
+            ("src/plugins/a.ts", "export const a = 1;\n"),
+            (
+                "src/dead.ts",
+                "export const dead = 1;\nexport const gone = 2;\n",
+            ),
+        ];
+        let analyze = |targets: Option<Vec<&str>>| {
+            let config = EngineConfig {
+                dynamic_targets: targets
+                    .map(|targets| shrike_core::DynamicTarget {
+                        file: "src/*.ts".to_string(),
+                        targets: targets.into_iter().map(ToString::to_string).collect(),
+                    })
+                    .into_iter()
+                    .collect(),
+                ..EngineConfig::default()
+            };
+            snapshot_with_config(&files, &config)
+        };
+        let message = |snapshot: &GraphSnapshot| {
+            snapshot
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.code == "unbounded_access_hides_candidates")
+                .map(|diagnostic| diagnostic.message.clone())
+        };
+
+        let unbounded = analyze(None);
+        assert!(is_live(&unbounded, "src/dead.ts#dead"));
+        let hidden = message(&unbounded).expect("the hidden count");
+        assert!(
+            hidden.contains("3 symbol(s) in package `plugins`"),
+            "{hidden}"
+        );
+
+        let bounded = analyze(Some(vec!["src/plugins/*.ts"]));
+        assert!(is_live(&bounded, "src/plugins/a.ts#a"));
+        assert!(is_candidate(&bounded, "src/dead.ts#dead"));
+        assert!(bounded.unknowns.is_empty(), "{:?}", bounded.unknowns);
+        assert_eq!(message(&bounded), None);
+
+        let nothing = analyze(Some(Vec::new()));
+        assert!(is_candidate(&nothing, "src/plugins/a.ts#a"));
+
+        let mistaken = analyze(Some(vec!["src/plugin/*.ts"]));
+        assert!(
+            is_live(&mistaken, "src/dead.ts#dead"),
+            "a declaration that matches nothing must not remove the protection"
+        );
     }
 
     /// `import { used } from "./barrel"` through `export *` keeps one name. Any

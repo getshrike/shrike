@@ -24,8 +24,8 @@ pub use cleanup::{
     confidence_from_evidence, evidence_summary,
 };
 pub use config::{
-    BatchPolicy, ClientBoundaryPolicy, ComponentPropsPolicy, EngineConfig, EntryPolicy,
-    ServerActionPolicy, normalize_relative, parent_dir,
+    BatchPolicy, ClientBoundaryPolicy, ComponentPropsPolicy, DynamicTarget, EngineConfig,
+    EntryPolicy, ServerActionPolicy, normalize_relative, parent_dir,
 };
 pub use diagnostic::{Diagnostic, DiagnosticCategory, Severity};
 pub use error::{ShrikeError, ShrikeResult};

@@ -9,8 +9,19 @@ use shrike_core::{
 use super::Builder;
 use crate::types::{EdgeRecord, ProofRecord, WitnessRecord};
 
+/// The live set and how each member became live.
+pub(super) struct Reachability {
+    pub(super) live: FastSet<String>,
+    pub(super) witnesses: Vec<WitnessRecord>,
+    pub(super) proofs: Vec<ProofRecord>,
+    /// Symbols that no entry reaches and an unknown keeps alive, by the index
+    /// of the unknown that widened their scope first. Only witness roots are
+    /// listed; every other symbol is found through its witness path.
+    pub(super) widened_by: FastMap<String, usize>,
+}
+
 impl<'a> Builder<'a> {
-    pub(super) fn reachability(&self) -> (FastSet<String>, Vec<WitnessRecord>, Vec<ProofRecord>) {
+    pub(super) fn reachability(&self) -> Reachability {
         let mut outgoing: FastMap<&str, Vec<&EdgeRecord>> =
             fast_map_with_capacity(self.symbols.len());
         let mut incoming: FastMap<&str, Vec<&EdgeRecord>> =
@@ -52,117 +63,127 @@ impl<'a> Builder<'a> {
         let mut symbols_by_file: Option<FastMap<&str, Vec<&str>>> = None;
         let mut symbols_by_package: Option<FastMap<&str, Vec<&str>>> = None;
 
-        for unknown in &self.unknowns {
-            match unknown.scope.as_str() {
-                "repo" => {
-                    if widened_repo {
-                        continue;
-                    }
-                    widened_repo = true;
-                    for symbol in &self.symbols {
-                        if live.insert(symbol.key.as_str()) {
-                            queue.push_back(symbol.key.as_str());
-                        }
-                    }
-                }
-                "package" => {
-                    if widened_repo {
-                        continue;
-                    }
-                    let Some(package) = unknown.package.as_deref() else {
-                        continue;
-                    };
-                    // A top-level declaration of an ES module is not on the
-                    // global object; only a script file's declaration is.
-                    let scripts_only = unknown.reason == shrike_core::GLOBAL_ACCESS_REASON;
-                    if seen_packages.contains(&(package, false))
-                        || !seen_packages.insert((package, scripts_only))
-                    {
-                        continue;
-                    }
-                    let by_package = symbols_by_package.get_or_insert_with(|| {
-                        let mut grouped: FastMap<&str, Vec<&str>> = fast_map();
-                        for symbol in &self.symbols {
-                            if let Some(pkg) = self.package_of.get(&symbol.file) {
-                                grouped
-                                    .entry(pkg.as_str())
-                                    .or_default()
-                                    .push(symbol.key.as_str());
+        let mut widened_by: FastMap<String, usize> = fast_map();
+        // Everything an entry reaches is settled first. A symbol that becomes
+        // live afterwards is live only because of an unknown.
+        for widening in [false, true] {
+            if widening {
+                for (index, unknown) in self.unknowns.iter().enumerate() {
+                    match unknown.scope.as_str() {
+                        "repo" => {
+                            if widened_repo {
+                                continue;
+                            }
+                            widened_repo = true;
+                            for symbol in &self.symbols {
+                                if live.insert(symbol.key.as_str()) {
+                                    queue.push_back(symbol.key.as_str());
+                                    widened_by.insert(symbol.key.as_str().to_string(), index);
+                                }
                             }
                         }
-                        grouped
-                    });
-                    if let Some(keys) = by_package.get(package) {
-                        for &key in keys {
-                            if scripts_only
-                                && self.is_es_module(shrike_core::file_of_symbol_key(key))
+                        "package" => {
+                            if widened_repo {
+                                continue;
+                            }
+                            let Some(package) = unknown.package.as_deref() else {
+                                continue;
+                            };
+                            // A top-level declaration of an ES module is not on the
+                            // global object; only a script file's declaration is.
+                            let scripts_only = unknown.reason == shrike_core::GLOBAL_ACCESS_REASON;
+                            if seen_packages.contains(&(package, false))
+                                || !seen_packages.insert((package, scripts_only))
                             {
                                 continue;
                             }
-                            if live.insert(key) {
-                                queue.push_back(key);
+                            let by_package = symbols_by_package.get_or_insert_with(|| {
+                                let mut grouped: FastMap<&str, Vec<&str>> = fast_map();
+                                for symbol in &self.symbols {
+                                    if let Some(pkg) = self.package_of.get(&symbol.file) {
+                                        grouped
+                                            .entry(pkg.as_str())
+                                            .or_default()
+                                            .push(symbol.key.as_str());
+                                    }
+                                }
+                                grouped
+                            });
+                            if let Some(keys) = by_package.get(package) {
+                                for &key in keys {
+                                    if scripts_only
+                                        && self.is_es_module(shrike_core::file_of_symbol_key(key))
+                                    {
+                                        continue;
+                                    }
+                                    if live.insert(key) {
+                                        queue.push_back(key);
+                                        widened_by.insert(key.to_string(), index);
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-                "module" => {
-                    if !seen_modules.insert(unknown.file.as_str()) {
-                        continue;
-                    }
-                    let known_files = file_set.get_or_insert_with(|| {
-                        self.files.iter().map(|file| file.path.as_str()).collect()
-                    });
-                    if known_files.contains(unknown.file.as_str())
-                        && let Some(exports) = self.exports.get(&unknown.file)
-                    {
-                        for key in exports.values() {
-                            if live.insert(key.as_str()) {
-                                queue.push_back(key.as_str());
+                        "module" => {
+                            if !seen_modules.insert(unknown.file.as_str()) {
+                                continue;
+                            }
+                            let known_files = file_set.get_or_insert_with(|| {
+                                self.files.iter().map(|file| file.path.as_str()).collect()
+                            });
+                            if known_files.contains(unknown.file.as_str())
+                                && let Some(exports) = self.exports.get(&unknown.file)
+                            {
+                                for key in exports.values() {
+                                    if live.insert(key.as_str()) {
+                                        queue.push_back(key.as_str());
+                                        widened_by.insert(key.as_str().to_string(), index);
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-                "file" => {
-                    // `eval` and `new Function` can read any binding in the
-                    // file, including private declarations that never leave it.
-                    if widened_repo || !seen_files.insert(unknown.file.as_str()) {
-                        continue;
-                    }
-                    let by_file = symbols_by_file.get_or_insert_with(|| {
-                        let mut grouped: FastMap<&str, Vec<&str>> = fast_map();
-                        for symbol in &self.symbols {
-                            grouped
-                                .entry(symbol.file.as_str())
-                                .or_default()
-                                .push(symbol.key.as_str());
-                        }
-                        grouped
-                    });
-                    if let Some(keys) = by_file.get(unknown.file.as_str()) {
-                        for &key in keys {
-                            if live.insert(key) {
-                                queue.push_back(key);
+                        "file" => {
+                            // `eval` and `new Function` can read any binding in the
+                            // file, including private declarations that never leave it.
+                            if widened_repo || !seen_files.insert(unknown.file.as_str()) {
+                                continue;
+                            }
+                            let by_file = symbols_by_file.get_or_insert_with(|| {
+                                let mut grouped: FastMap<&str, Vec<&str>> = fast_map();
+                                for symbol in &self.symbols {
+                                    grouped
+                                        .entry(symbol.file.as_str())
+                                        .or_default()
+                                        .push(symbol.key.as_str());
+                                }
+                                grouped
+                            });
+                            if let Some(keys) = by_file.get(unknown.file.as_str()) {
+                                for &key in keys {
+                                    if live.insert(key) {
+                                        queue.push_back(key);
+                                        widened_by.insert(key.to_string(), index);
+                                    }
+                                }
                             }
                         }
+                        _ => {}
                     }
                 }
-                _ => {}
             }
-        }
-        while let Some(source) = queue.pop_front() {
-            if let Some(edges) = outgoing.get(source) {
-                for edge in edges {
-                    // A pure-initializer local referenced only at module level
-                    // (the `void name;` shape) is not made live by its own
-                    // module symbol: evaluating the initializer cannot run
-                    // user code, so the binding and its module-level
-                    // references are removable together. Side-effectful
-                    // initializers keep the edge and stay live. A component
-                    // script is excluded: its template is not parsed, so a
-                    // binding with no script reference may still be rendered
-                    // or bound as an event handler (R11).
-                    let pure_module_edge =
-                        self.symbol_index
+            while let Some(source) = queue.pop_front() {
+                if let Some(edges) = outgoing.get(source) {
+                    for edge in edges {
+                        // A pure-initializer local referenced only at module level
+                        // (the `void name;` shape) is not made live by its own
+                        // module symbol: evaluating the initializer cannot run
+                        // user code, so the binding and its module-level
+                        // references are removable together. Side-effectful
+                        // initializers keep the edge and stay live. A component
+                        // script is excluded: its template is not parsed, so a
+                        // binding with no script reference may still be rendered
+                        // or bound as an event handler (R11).
+                        let pure_module_edge = self
+                            .symbol_index
                             .get(edge.target.as_str())
                             .is_some_and(|&index| {
                                 let target = &self.symbols[index];
@@ -173,12 +194,13 @@ impl<'a> Builder<'a> {
                                     && edge.source == shrike_core::module_symbol_key(&target.file)
                                     && !shrike_core::is_component_file(&target.file)
                             });
-                    if pure_module_edge {
-                        continue;
-                    }
-                    if live.insert(edge.target.as_str()) {
-                        parent.insert(edge.target.as_str(), edge.source.as_str());
-                        queue.push_back(edge.target.as_str());
+                        if pure_module_edge {
+                            continue;
+                        }
+                        if live.insert(edge.target.as_str()) {
+                            parent.insert(edge.target.as_str(), edge.source.as_str());
+                            queue.push_back(edge.target.as_str());
+                        }
                     }
                 }
             }
@@ -254,7 +276,12 @@ impl<'a> Builder<'a> {
         for key in live_sorted {
             owned_live.insert(key.to_string());
         }
-        (owned_live, witnesses, proofs)
+        Reachability {
+            live: owned_live,
+            witnesses,
+            proofs,
+            widened_by,
+        }
     }
 
     /// Exported symbols that are live only because their own file references
