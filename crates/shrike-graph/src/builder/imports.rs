@@ -10,7 +10,7 @@ use shrike_syntax::{DynamicKind, DynamicRecord, DynamicSpecifier, FileSummary, P
 
 use super::Builder;
 use crate::builder::support::{edge, parent_dir};
-use crate::types::{EdgeRecord, ModuleRecord, UnknownRecord};
+use crate::types::{EdgeRecord, ModuleRecord, SymbolRecord, UnknownRecord};
 
 /// Per-file output of import resolution. Files are processed in parallel and
 /// appended in file order, so the resulting snapshot matches the sequential
@@ -94,10 +94,29 @@ impl<'a> Builder<'a> {
         // can be processed in parallel. Results are collected in file order
         // and appended in that order, keeping the snapshot identical to the
         // sequential implementation.
+        let mut symbols_by_file: FastMap<&str, Vec<&SymbolRecord>> = fast_map();
+        for summary in summaries
+            .iter()
+            .filter(|summary| !summary.dynamic.is_empty())
+        {
+            symbols_by_file.insert(&summary.path, Vec::new());
+        }
+        if !symbols_by_file.is_empty() {
+            for symbol in &self.symbols {
+                if let Some(symbols) = symbols_by_file.get_mut(symbol.file.as_str()) {
+                    symbols.push(symbol);
+                }
+            }
+        }
         let files: Vec<FileImports> = summaries
             .par_iter()
             .filter(|summary| summary.parse_status == ParseStatus::Ok)
-            .map(|summary| self.collect_file_imports(summary))
+            .map(|summary| {
+                let symbols = symbols_by_file
+                    .get(summary.path.as_str())
+                    .map_or(&[][..], Vec::as_slice);
+                self.collect_file_imports(summary, symbols)
+            })
             .collect();
         let mut imports = fast_map_with_capacity(files.len());
         let mut namespaces = fast_map();
@@ -117,7 +136,13 @@ impl<'a> Builder<'a> {
         self.namespaces = namespaces;
     }
 
-    fn collect_file_imports(&self, summary: &FileSummary) -> FileImports {
+    /// `file_symbols` are the symbols of this file. They are needed only for a
+    /// file with dynamic records and are empty otherwise.
+    fn collect_file_imports(
+        &self,
+        summary: &FileSummary,
+        file_symbols: &[&SymbolRecord],
+    ) -> FileImports {
         let mut edges = Vec::new();
         let mut diagnostics = Vec::new();
         let mut unknowns = Vec::new();
@@ -312,14 +337,6 @@ impl<'a> Builder<'a> {
         // live symbols, and a file's `__module__` symbol is live only for
         // entry modules — sourcing from it made every dynamically imported
         // export look dead even when a live loader function used it.
-        let file_symbols: Vec<&crate::types::SymbolRecord> = if summary.dynamic.is_empty() {
-            Vec::new()
-        } else {
-            self.symbols
-                .iter()
-                .filter(|symbol| symbol.file == summary.path)
-                .collect()
-        };
         // A record without a position belongs to the module: byte 0 is not
         // evidence that the first declaration contains it. A `require`, worker,
         // glob, or computed import in a variable initializer runs when the
