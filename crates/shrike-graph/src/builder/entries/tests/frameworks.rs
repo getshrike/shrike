@@ -862,6 +862,42 @@ fn component_script_declarations_stay_live_with_the_imported_component() {
     );
 }
 
+/// A pure initializer lets a module-only local in a plain module be removed.
+/// In a component the only reader may be the template, which is not parsed.
+#[test]
+fn pure_component_script_bindings_stay_live_with_the_component() {
+    for (file, open, close) in [
+        ("src/App.vue", "<script setup lang=\"ts\">", "</script>"),
+        ("src/App.svelte", "<script lang=\"ts\">", "</script>"),
+        ("src/App.astro", "---", "---"),
+    ] {
+        for initializer in [
+            "10",
+            "\"Save\"",
+            "() => undefined",
+            "function () { return 1; }",
+        ] {
+            let component = format!(
+                "{open}\nconst binding = {initializer};\n{close}\n<button>{{binding}}</button>\n"
+            );
+            let main = format!(
+                "import App from './{}';\nApp();\n",
+                file.trim_start_matches("src/")
+            );
+            let snapshot = snapshot(&[
+                ("src/main.test.ts", main.as_str()),
+                (file, component.as_str()),
+            ]);
+            let key = format!("{file}#binding");
+            assert!(
+                snapshot.is_live(&key) && !snapshot.is_candidate(&key),
+                "{file} binding = {initializer}: {:?}",
+                snapshot.candidates
+            );
+        }
+    }
+}
+
 #[test]
 fn destructured_component_script_bindings_stay_live_with_the_component() {
     let snapshot = snapshot(&[
