@@ -87,6 +87,12 @@ TypeScript, so the check runs only where an alias would overwrite an existing
 export binding. `export *` collisions are left to the resolver instead of
 being guessed from source order.
 
+An importer that names an export through `export * from "./m"` has an edge to the
+declaration itself. The barrel keeps every other export of `./m` only when its
+whole export list is observable: it is an entry or public API, it is used as a
+namespace or loaded dynamically, or an imported name does not resolve. That
+state passes through nested `export *` barrels.
+
 Framework components are not opaque: the leading Astro frontmatter and every
 `<script>` block in a `.vue`, `.svelte`, or `.astro` file are parsed in place,
 so their imports and declarations keep the real component byte offsets while

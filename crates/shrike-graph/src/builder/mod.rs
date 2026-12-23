@@ -38,6 +38,7 @@ mod files;
 mod imports;
 mod namespace_members;
 mod page_data;
+mod star_exports;
 mod support;
 
 pub(crate) struct Builder<'a> {
@@ -246,6 +247,7 @@ impl<'a> Builder<'a> {
             "pages_router_conflicts",
             self.detect_next_pages_router_route_conflicts()
         );
+        timed!(timing, "star_edges", self.build_star_edges());
         timed!(timing, "finish_edges", self.finish_edges());
     }
 

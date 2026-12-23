@@ -288,25 +288,6 @@ impl<'a> Builder<'a> {
                 ));
             }
         }
-        if let Some(alls) = self.export_alls.get(&summary.path) {
-            for source in alls {
-                let resolution = self.resolver.resolve_shared(&summary.path, source);
-                for target_file in resolution.targets() {
-                    if let Some(target_exports) = self.exports.get(target_file) {
-                        for target in target_exports.values() {
-                            edges.push(edge(
-                                &module,
-                                target,
-                                "re-export",
-                                "certain",
-                                &summary.path,
-                                Span::default(),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
     }
 
     fn add_member_edges(

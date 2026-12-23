@@ -1930,6 +1930,69 @@ mod tests {
         ));
     }
 
+    /// `import { used } from "./barrel"` through `export *` keeps one name. Any
+    /// use that can observe the whole barrel keeps them all.
+    #[test]
+    fn an_export_star_barrel_keeps_only_what_its_importers_can_reach() {
+        for (case, main, narrow) in [
+            ("named", "import { used } from \"./barrel\";\nused;\n", true),
+            (
+                "re-exported by name",
+                "export { used } from \"./barrel\";\n",
+                true,
+            ),
+            (
+                "namespace value",
+                "import * as all from \"./barrel\";\nconsole.log(all);\n",
+                false,
+            ),
+            (
+                "computed",
+                "import * as all from \"./barrel\";\nall[process.argv[2]];\n",
+                false,
+            ),
+            (
+                "dynamic",
+                "import(\"./barrel\").then((all) => console.log(all));\n",
+                false,
+            ),
+            (
+                "require",
+                "const all = require(\"./barrel\");\nconsole.log(all);\n",
+                false,
+            ),
+            ("entry barrel", "export * from \"./barrel\";\n", false),
+            ("aliased", "export * as all from \"./barrel\";\n", false),
+            (
+                "unknown name",
+                "import { missing } from \"./barrel\";\nmissing;\n",
+                false,
+            ),
+        ] {
+            let snapshot = snapshot(&[
+                ("package.json", r#"{"name":"star","main":"src/main.ts"}"#),
+                ("src/main.ts", main),
+                ("src/barrel.ts", "export * from \"./inner\";\n"),
+                ("src/inner.ts", "export * from \"./impl\";\n"),
+                (
+                    "src/impl.ts",
+                    "export const used = 1;\nexport const other = 2;\n",
+                ),
+            ]);
+            assert!(
+                is_live(&snapshot, "src/impl.ts#used"),
+                "{case}: {:?}",
+                snapshot.candidates
+            );
+            assert_eq!(
+                is_candidate(&snapshot, "src/impl.ts#other"),
+                narrow,
+                "{case}: {:?}",
+                snapshot.candidates
+            );
+        }
+    }
+
     /// `window[name]` reads the global object. A classic script's top-level
     /// function is on it; an ES module's own declaration never is.
     #[test]
