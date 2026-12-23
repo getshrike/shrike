@@ -1647,3 +1647,55 @@ fn a_workspace_config_package_provides_paths_without_an_install() {
     );
     assert!(resolver.missing_configs().is_empty());
 }
+
+#[test]
+fn packages_without_a_unique_name_keep_their_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    for (path, text) in [
+        ("package.json", r#"{"private":true,"main":"server.js"}"#),
+        ("server.js", ""),
+        ("src/package.json", r#"{"type":"module"}"#),
+        ("src/a.js", ""),
+        ("apps/one/package.json", r#"{"name":"app","main":"one.js"}"#),
+        ("apps/one/one.js", ""),
+        ("apps/two/package.json", r#"{"name":"app","main":"two.js"}"#),
+        ("apps/two/two.js", ""),
+        (
+            "apps/three/package.json",
+            r#"{"scripts":{"start":"node three.js"}}"#,
+        ),
+        ("apps/three/three.js", ""),
+    ] {
+        let full = temp.path().join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, text).unwrap();
+    }
+    let files: Vec<String> = [
+        "apps/one/one.js",
+        "apps/three/three.js",
+        "apps/two/two.js",
+        "server.js",
+        "src/a.js",
+    ]
+    .map(ToString::to_string)
+    .to_vec();
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    let owner = |file: &str| {
+        let package = resolver.package_for(file).expect("an owning package");
+        (package.name.as_str(), package.entry.as_deref())
+    };
+    assert_eq!(owner("server.js"), ("./", Some("server.js")));
+    assert_eq!(
+        owner("src/a.js"),
+        ("./", Some("server.js")),
+        "a format marker does not own files"
+    );
+    assert_eq!(owner("apps/one/one.js"), ("app", Some("apps/one/one.js")));
+    assert_eq!(owner("apps/two/two.js"), ("app", Some("apps/two/two.js")));
+    assert_eq!(owner("apps/three/three.js").0, "./apps/three");
+    assert_eq!(
+        resolver.resolve("server.js", "app").target.as_deref(),
+        Some("apps/one/one.js"),
+        "the first declaration of a name answers its imports"
+    );
+}

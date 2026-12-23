@@ -570,6 +570,9 @@ impl<'a> Builder<'a> {
             let package = self
                 .resolver
                 .package_for(&summary.path)
+                // Loose files at an unnamed root belong to the repository, so an
+                // unknown in one of them still widens every package.
+                .filter(|package| !package.is_unnamed() || !package.directory.is_empty())
                 .map(|p| p.name.clone());
             if let Some(package) = &package {
                 self.package_of
@@ -803,8 +806,7 @@ impl<'a> Builder<'a> {
     /// Whether the project uses a React Server Components bundler. The gate is
     /// project-wide, matching fallow 3.45.0's `project_uses_rsc_directives`:
     /// a shared module may be compiled by a sibling RSC app even when its own
-    /// package does not declare the bundler. The root manifest is checked
-    /// directly because the resolver only records packages that have a name.
+    /// package does not declare the bundler.
     pub(super) fn project_uses_rsc_directives(&self) -> bool {
         self.package_declares_any("", RSC_BUNDLER_PACKAGES) == Some(true)
             || self.resolver.packages().iter().any(|package| {

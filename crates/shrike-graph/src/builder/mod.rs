@@ -149,8 +149,8 @@ impl<'a> Builder<'a> {
             let manifest = read_manifest(&package.directory);
             package_manifests.insert(package.directory.clone(), manifest);
         }
-        // The root can have a package.json without a `name`, which the resolver
-        // does not surface as a package but dependency checks still consult.
+        // Dependency checks consult the root manifest even when it is not
+        // valid enough to be recorded as a package.
         if !package_manifests.contains_key("")
             && let Some(manifest) = read_manifest("")
         {

@@ -155,10 +155,10 @@ impl OverlayFs {
         }
     }
 
-    pub(crate) fn with_packages(mut self, packages: &[PackageInfo]) -> Self {
+    pub(crate) fn with_packages(mut self, packages: &BTreeMap<String, PackageInfo>) -> Self {
         self.packages = Arc::new(
             packages
-                .iter()
+                .values()
                 .filter(|package| !package.directory.is_empty())
                 .map(|package| (package.name.clone(), package.directory.clone()))
                 .collect(),
@@ -496,14 +496,24 @@ impl Resolver {
         sorted.dedup();
         let files_set: BTreeSet<String> = sorted.into_iter().collect();
 
-        let packages = load_workspaces(
+        let packages_list = load_workspaces(
             &root,
             &files_set,
             config,
             tree.as_deref(),
             discovered.map(|(_, manifests)| manifests),
         );
-        let packages_list: Vec<PackageInfo> = packages.values().cloned().collect();
+        // An import can only name a declared package, and the shallowest
+        // declaration of a name wins: a self-reference must reach the real
+        // package, not an example that copied its manifest.
+        let mut packages: BTreeMap<String, PackageInfo> = BTreeMap::new();
+        for package in &packages_list {
+            if !package.is_unnamed() {
+                packages
+                    .entry(package.name.clone())
+                    .or_insert_with(|| package.clone());
+            }
+        }
         let root_text = root.to_string_lossy().to_string();
         let raw_tsconfigs = discover_tsconfigs(
             &root,
@@ -524,7 +534,7 @@ impl Resolver {
                 })
             })
             .collect();
-        let overlay = OverlayFs::new(root.clone(), tree.clone()).with_packages(&packages_list);
+        let overlay = OverlayFs::new(root.clone(), tree.clone()).with_packages(&packages);
         let config_reads = Arc::clone(&overlay.config_reads);
         let mut missing_configs = Vec::new();
         let mut probes = BTreeSet::new();

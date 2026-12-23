@@ -356,8 +356,11 @@
           ]
         },
         "package": {
-          "type": "string",
-          "description": "Workspace package name, when the file belongs to one."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Workspace package name. Null when the file belongs to no package or to one without a unique name."
         },
         "generated": {
           "type": "boolean",
