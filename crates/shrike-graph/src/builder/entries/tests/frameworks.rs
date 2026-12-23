@@ -830,6 +830,68 @@ fn parsed_nuxt_route_components_are_entries() {
     );
 }
 
+/// Nuxt injects these imports at build time. A template or another module that
+/// uses the name keeps the definition; a name nobody uses stays reportable.
+#[test]
+fn nuxt_auto_imports_are_live_when_their_name_is_used() {
+    let files = |config: bool| {
+        let mut files = vec![
+            ("package.json", "{\"name\":\"nuxt-app\",\"private\":true}"),
+            (
+                "app/pages/index.vue",
+                "<script setup lang=\"ts\">\nconst account = useAccount();\n</script>\n<template><AccountAvatar :of=\"account\" /><lazy-account-menu /></template>\n",
+            ),
+            (
+                "app/components/account/AccountAvatar.vue",
+                "<script setup lang=\"ts\">\nimport { initials } from \"../../lib/initials\";\n</script>\n<template>{{ initials('a') }}</template>\n",
+            ),
+            (
+                "app/components/account/Menu.vue",
+                "<script setup lang=\"ts\">\nconst open = false;\n</script>\n<template>{{ open }}</template>\n",
+            ),
+            (
+                "app/composables/account.ts",
+                "export const useAccount = () => formatName('a');\nexport const useUnusedThing = () => 1;\n",
+            ),
+            (
+                "app/utils/format.ts",
+                "export function formatName(name: string) { return name; }\nexport function formatNothing() { return ''; }\n",
+            ),
+            (
+                "app/lib/initials.ts",
+                "export const initials = (name: string) => name[0];\nexport const useAccountInitials = 1;\n",
+            ),
+        ];
+        if config {
+            files.push(("nuxt.config.ts", "export default defineNuxtConfig({});\n"));
+        }
+        files
+    };
+    let nuxt = snapshot(&files(true));
+    for live in [
+        "app/components/account/AccountAvatar.vue#__module__",
+        "app/components/account/Menu.vue#__module__",
+        "app/composables/account.ts#useAccount",
+        "app/utils/format.ts#formatName",
+        "app/lib/initials.ts#initials",
+    ] {
+        assert!(nuxt.is_live(live), "{live}: {:?}", nuxt.candidates);
+    }
+    for dead in [
+        "app/composables/account.ts#useUnusedThing",
+        "app/utils/format.ts#formatNothing",
+        "app/lib/initials.ts#useAccountInitials",
+    ] {
+        assert!(nuxt.is_candidate(dead), "{dead}: {:?}", nuxt.live);
+    }
+    let plain = snapshot(&files(false));
+    assert!(
+        plain.is_candidate("app/utils/format.ts#formatName"),
+        "the rule applies only to Nuxt packages: {:?}",
+        plain.live
+    );
+}
+
 #[test]
 fn component_script_declarations_stay_live_with_the_imported_component() {
     let snapshot = snapshot(&[

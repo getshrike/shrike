@@ -3,6 +3,7 @@
 mod context;
 mod detect;
 mod frameworks;
+mod nuxt;
 mod precompute;
 #[cfg(test)]
 mod tests;

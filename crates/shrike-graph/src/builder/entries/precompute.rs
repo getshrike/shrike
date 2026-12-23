@@ -594,6 +594,7 @@ pub(crate) fn build(builder: &mut Builder<'_>) -> EntryContext {
         gatsby_packages,
         expo_layout_packages,
         expo_config_modules,
+        nuxt_auto_imports: super::nuxt::auto_imported_symbols(builder, &nuxt_config_packages),
         nuxt_config_packages,
         next_config_modules,
         webpack_entry_modules,

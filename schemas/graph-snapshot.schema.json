@@ -707,6 +707,7 @@
             "client-boundary",
             "test",
             "config",
+            "auto-import",
             "package-export",
             "react-root",
             "module",
