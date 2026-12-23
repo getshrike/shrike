@@ -1,4 +1,4 @@
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 pub(crate) use shrike_core::parent_dir;
 
@@ -17,6 +17,22 @@ pub(crate) fn split_package(specifier: &str) -> Option<(String, Option<String>)>
         }
         Some((name.to_string(), parts.next().map(ToString::to_string)))
     }
+}
+
+/// Resolve `.` and `..` in an absolute path without touching the filesystem.
+/// `root/../base.json` is a file next to the root, not one inside it.
+pub(crate) fn clean_path(path: &Path) -> PathBuf {
+    let mut cleaned = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                cleaned.pop();
+            }
+            Component::CurDir => {}
+            other => cleaned.push(other),
+        }
+    }
+    cleaned
 }
 
 /// Normalize a path without touching the filesystem, resolving `..` lexically.

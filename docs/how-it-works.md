@@ -108,6 +108,13 @@ one pass, so the resolver does not traverse the tree again. A target outside
 the analyzed set stays external or unresolved instead of entering the graph,
 and unresolved specifiers are recorded, never silently dropped.
 
+`node_modules/<name>` for a workspace package is served from that package's own
+directory, so a shared `@acme/tsconfig` resolves the same way in a commit tree,
+in a checkout without an install, and in an installed one. When another
+`extends` target or project reference does not exist, only that dependency is
+ignored: the config's own `paths` still apply and a `missing_tsconfig_base`
+diagnostic names what was skipped.
+
 ## 2. Entries: what keeps code alive
 
 Liveness is seeded from all of these, not just from static `main` functions:

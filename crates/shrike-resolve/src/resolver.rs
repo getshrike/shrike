@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,8 @@ use oxc_resolver::{
 use shrike_core::{EngineConfig, FxHasher, SourceTree, fast_map, hash_json, normalize_relative};
 
 use crate::config::{discover_tsconfigs, load_workspaces};
-use crate::path::{normalize_path, parent_dir, split_package};
+use crate::path::{clean_path, normalize_path, parent_dir, split_package};
+use crate::tsconfig::{ConfigDependency, drop_missing};
 use crate::types::{
     BorrowedPair, CACHE_SHARDS, OwnedPair, PackageInfo, PairKey, ResolutionCache,
     ResolvedSpecifier, Resolver,
@@ -120,15 +121,128 @@ fn platform_base(target: &str) -> String {
 /// tree never contains `node_modules`: a commit checkout made by
 /// `git worktree add` does not have it either, and bare package specifiers are
 /// classified as external without consulting the installed dependency tree.
+///
+/// Workspace packages are the exception. The repository declares them, so
+/// `node_modules/<workspace package>` is served from the package's own
+/// directory whether or not an install created the link. A shared
+/// `@acme/tsconfig` package then resolves the same way in a commit tree, in a
+/// checkout without dependencies, and in an installed checkout.
 #[derive(Debug, Clone)]
 pub(crate) struct OverlayFs {
     root: PathBuf,
     tree: Option<Arc<SourceTree>>,
+    /// Workspace package name to repository-relative directory.
+    packages: Arc<BTreeMap<String, String>>,
+}
+
+/// Where a path under the root `node_modules` leads.
+enum WorkspaceLink {
+    /// A file or directory inside a workspace package.
+    Package(PathBuf),
+    /// `node_modules` itself or a scope directory that holds such a package.
+    Directory,
 }
 
 impl OverlayFs {
     pub(crate) fn new(root: PathBuf, tree: Option<Arc<SourceTree>>) -> Self {
-        Self { root, tree }
+        Self {
+            root,
+            tree,
+            packages: Arc::default(),
+        }
+    }
+
+    pub(crate) fn with_packages(mut self, packages: &[PackageInfo]) -> Self {
+        self.packages = Arc::new(
+            packages
+                .iter()
+                .filter(|package| !package.directory.is_empty())
+                .map(|package| (package.name.clone(), package.directory.clone()))
+                .collect(),
+        );
+        self
+    }
+
+    fn workspace_link(&self, path: &Path) -> Option<WorkspaceLink> {
+        if self.packages.is_empty() {
+            return None;
+        }
+        let rest = path
+            .strip_prefix(&self.root)
+            .ok()?
+            .strip_prefix("node_modules")
+            .ok()?;
+        let rest = normalize_path(rest);
+        if rest.is_empty() {
+            return Some(WorkspaceLink::Directory);
+        }
+        let Some((name, subpath)) = split_package(&rest) else {
+            // A bare `@scope` directory.
+            let prefix = format!("{rest}/");
+            return self
+                .packages
+                .keys()
+                .any(|name| name.starts_with(&prefix))
+                .then_some(WorkspaceLink::Directory);
+        };
+        let directory = self.packages.get(&name)?;
+        let mut target = self.root.join(directory);
+        if let Some(subpath) = subpath {
+            target.push(subpath);
+        }
+        Some(WorkspaceLink::Package(target))
+    }
+
+    /// Whether `path` is the link itself and not a file inside the package.
+    fn is_package_link(&self, path: &Path) -> bool {
+        path.strip_prefix(self.root.join("node_modules"))
+            .is_ok_and(|rest| self.packages.contains_key(&normalize_path(rest)))
+    }
+
+    /// The config text without dependencies that do not exist in this view.
+    fn readable_tsconfig(&self, path: &Path, text: String) -> String {
+        match self.missing_tsconfig_dependencies(path, &text) {
+            (std::borrow::Cow::Owned(text), _) => text,
+            (std::borrow::Cow::Borrowed(_), _) => text,
+        }
+    }
+
+    fn missing_tsconfig_dependencies<'a>(
+        &self,
+        path: &Path,
+        text: &'a str,
+    ) -> (std::borrow::Cow<'a, str>, Vec<ConfigDependency>) {
+        let directory = path.parent().unwrap_or(&self.root);
+        drop_missing(text, |dependency| {
+            let specifier = dependency.specifier();
+            let relative = match dependency {
+                ConfigDependency::Reference(_) => true,
+                ConfigDependency::Extends(_) => specifier.starts_with('.'),
+            };
+            if relative {
+                return self.config_exists(&directory.join(specifier));
+            }
+            // Absolute paths and `#imports` keep the resolver's own handling.
+            if specifier.starts_with(['/', '#']) || Path::new(specifier).is_absolute() {
+                return true;
+            }
+            let Some((package, _)) = split_package(specifier) else {
+                return true;
+            };
+            directory.ancestors().any(|ancestor| {
+                self.metadata(&ancestor.join("node_modules").join(&package))
+                    .is_ok()
+            })
+        })
+    }
+
+    fn config_exists(&self, path: &Path) -> bool {
+        if let Ok(metadata) = self.metadata(path) {
+            return metadata.is_file() || self.metadata(&path.join("tsconfig.json")).is_ok();
+        }
+        let mut with_extension = path.as_os_str().to_os_string();
+        with_extension.push(".json");
+        self.metadata(Path::new(&with_extension)).is_ok()
     }
 
     /// The tree and relative path for any path inside the root while a tree
@@ -137,6 +251,7 @@ impl OverlayFs {
     /// files.
     fn tree_path(&self, path: &Path) -> Option<(&SourceTree, String)> {
         let tree = self.tree.as_deref()?;
+        let path = clean_path(path);
         let relative = path.strip_prefix(&self.root).ok()?;
         let relative = relative.to_string_lossy().replace('\\', "/");
         Some((tree, normalize_relative(&relative)))
@@ -152,10 +267,14 @@ impl FileSystem for OverlayFs {
         Self {
             root: PathBuf::new(),
             tree: None,
+            packages: Arc::default(),
         }
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        if let Some(WorkspaceLink::Package(target)) = self.workspace_link(path) {
+            return self.read(&target);
+        }
         if let Some((tree, relative)) = self.tree_path(path) {
             return tree
                 .read(&relative)
@@ -165,17 +284,27 @@ impl FileSystem for OverlayFs {
         std::fs::read(path)
     }
 
+    /// `oxc_resolver` reads only tsconfig files through this method.
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        if let Some((tree, relative)) = self.tree_path(path) {
-            return tree
-                .read_text(&relative)
-                .map(str::to_string)
-                .ok_or_else(|| not_found(path));
+        if let Some(WorkspaceLink::Package(target)) = self.workspace_link(path) {
+            return self.read_to_string(&target);
         }
-        std::fs::read_to_string(path)
+        let text = if let Some((tree, relative)) = self.tree_path(path) {
+            tree.read_text(&relative)
+                .map(str::to_string)
+                .ok_or_else(|| not_found(path))?
+        } else {
+            std::fs::read_to_string(path)?
+        };
+        Ok(self.readable_tsconfig(path, text))
     }
 
     fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        match self.workspace_link(path) {
+            Some(WorkspaceLink::Directory) => return Ok(FileMetadata::new(false, true, false)),
+            Some(WorkspaceLink::Package(target)) => return self.metadata(&target),
+            None => {}
+        }
         if let Some((tree, relative)) = self.tree_path(path) {
             let is_file = tree.is_file(&relative);
             let is_dir = tree.is_dir(&relative);
@@ -187,18 +316,35 @@ impl FileSystem for OverlayFs {
         std::fs::metadata(path).map(FileMetadata::from)
     }
 
+    /// A workspace package is a link, as an install makes it, so the resolver
+    /// anchors a config's `paths` at the package's real directory.
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-        self.metadata(path)
+        let metadata = self.metadata(path)?;
+        Ok(if self.is_package_link(path) {
+            FileMetadata::new(false, false, true)
+        } else {
+            metadata
+        })
     }
 
     fn read_link(&self, path: &Path) -> Result<PathBuf, oxc_resolver::ResolveError> {
-        if self.tree_path(path).is_some() {
+        if self.is_package_link(path)
+            && let Some(WorkspaceLink::Package(target)) = self.workspace_link(path)
+        {
+            return Ok(target);
+        }
+        if self.workspace_link(path).is_some() || self.tree_path(path).is_some() {
             return Err(oxc_resolver::ResolveError::from(not_found(path)));
         }
         std::fs::read_link(path).map_err(oxc_resolver::ResolveError::from)
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        match self.workspace_link(path) {
+            Some(WorkspaceLink::Directory) => return Ok(path.to_path_buf()),
+            Some(WorkspaceLink::Package(target)) => return self.canonicalize(&target),
+            None => {}
+        }
         if let Some((tree, relative)) = self.tree_path(path) {
             if tree.is_file(&relative) || tree.is_dir(&relative) {
                 return Ok(self.root.join(relative));
@@ -347,6 +493,16 @@ impl Resolver {
                 })
             })
             .collect();
+        let overlay = OverlayFs::new(root.clone(), tree.clone()).with_packages(&packages_list);
+        let mut missing_configs = Vec::new();
+        for (path, text) in &raw_tsconfigs {
+            let (_, missing) = overlay.missing_tsconfig_dependencies(&root.join(path), text);
+            missing_configs.extend(
+                missing
+                    .iter()
+                    .map(|dependency| (path.clone(), dependency.specifier().to_string())),
+            );
+        }
         let hash_input = serde_json::json!({
             "tsconfig": config.tsconfig,
             "extensions": EXTENSIONS,
@@ -354,11 +510,10 @@ impl Resolver {
             "conditions": CONDITIONS,
             "tsconfigs": tsconfigs,
             "packages": packages_list,
+            // An installed base can change the effective options.
+            "missingConfigs": missing_configs,
         });
-        let oxc = ResolverGeneric::new_with_file_system(
-            OverlayFs::new(root.clone(), tree.clone()),
-            resolve_options(&root, config),
-        );
+        let oxc = ResolverGeneric::new_with_file_system(overlay, resolve_options(&root, config));
         let configured_tsconfig = config
             .tsconfig
             .as_deref()
@@ -405,8 +560,17 @@ impl Resolver {
             tree,
             oxc,
             path_tsconfigs,
+            missing_configs,
             cache: ResolutionCache::new(),
         }
+    }
+
+    /// `(tsconfig, specifier)` for every `extends` target or project reference
+    /// that does not exist in the analyzed view. Options from those configs do
+    /// not take part in resolution.
+    #[must_use]
+    pub fn missing_configs(&self) -> &[(String, String)] {
+        &self.missing_configs
     }
 
     /// Read a repository-relative file from the commit tree or working tree.
