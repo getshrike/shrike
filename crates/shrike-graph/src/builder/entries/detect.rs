@@ -35,6 +35,9 @@ fn export_pairs(builder: &Builder<'_>, path: &str) -> Vec<(String, String)> {
 }
 
 pub(super) fn run(ctx: &EntryContext, builder: &mut Builder<'_>) {
+    for symbol in &ctx.nuxt_auto_imports {
+        add(builder, symbol.clone(), "nuxt", "auto-import", None, "both");
+    }
     let summaries = &ctx.summaries;
     let analyzed: BTreeSet<&str> = summaries.iter().map(|s| s.path.as_str()).collect();
     let rsc_directives = ctx.rsc_directives;

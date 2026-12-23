@@ -14,6 +14,7 @@ pub(crate) struct EntryContext {
     pub(crate) expo_layout_packages: BTreeSet<String>,
     pub(crate) expo_config_modules: BTreeSet<String>,
     pub(crate) nuxt_config_packages: BTreeSet<String>,
+    pub(crate) nuxt_auto_imports: BTreeSet<String>,
     pub(crate) next_config_modules: BTreeSet<String>,
     pub(crate) webpack_entry_modules: BTreeSet<String>,
     pub(crate) storybook_story_files: BTreeSet<String>,

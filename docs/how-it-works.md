@@ -124,6 +124,8 @@ Liveness is seeded from all of these, not just from static `main` functions:
 - framework conventions — Next.js App/Pages Router files, React roots,
   middleware, instrumentation, server actions, route segment config, and the
   equivalent conventions of other supported routers and tooling;
+- Nuxt auto-imports — a component, composable, or utility in a scanned
+  directory whose name appears in another file of the Nuxt package;
 - config and test modules named by manifests or explicit config;
 - every symbol widened by an unknown scope.
 

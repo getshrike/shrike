@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 339,
+  "count": 340,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6930,6 +6930,32 @@
       ],
       "mustReport": [
         "examples/basic/unused.ts#unused"
+      ]
+    },
+    {
+      "id": "nuxt-auto-imports",
+      "category": "nuxt",
+      "files": [
+        "app",
+        "nuxt.config.ts",
+        "package.json"
+      ],
+      "protected": [
+        {
+          "symbol": "app/components/account/AccountAvatar.vue#__module__",
+          "reason": "auto-imported component used in a page template"
+        },
+        {
+          "symbol": "app/composables/account.ts#useAccount",
+          "reason": "auto-imported composable"
+        },
+        {
+          "symbol": "app/utils/format.ts#formatName",
+          "reason": "auto-imported utility used in a template"
+        }
+      ],
+      "mustReport": [
+        "app/composables/account.ts#useNothing"
       ]
     }
   ]
