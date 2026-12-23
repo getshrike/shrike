@@ -5,6 +5,11 @@
  * class. `n/a` is rejected: a fix either has a check or it does not belong in
  * the matrix.
  *
+ * A row names a fix by commit hash or by its exact commit subject. The subject
+ * form lets one squash-merged commit carry both the fix and its row: the final
+ * hash does not exist yet when the row is written, but the subject does. A
+ * trailing ` (#123)` that GitHub appends on squash is ignored.
+ *
  * Scanning `HEAD` rather than every ref keeps the gate deterministic: an
  * unrelated branch's fix does not fail this branch's CI, and it is checked when
  * that branch merges. It skips a shallow clone, where the full history is not
@@ -22,6 +27,13 @@ export const EVIDENCE_CLASSES = new Set([
   "integration",
 ]);
 
+const SUBJECT = /`(fix(?:\([^`)]*\))?!?: [^`]+)`/g;
+
+/** A commit subject without the pull request suffix added by a squash merge. */
+export function plainSubject(subject) {
+  return subject.replace(/ \(#\d+\)$/, "").trim();
+}
+
 /** Parse the fix/behavior/evidence/class rows of the regression matrix. */
 export function parseRows(page) {
   const rows = [];
@@ -37,6 +49,7 @@ export function parseRows(page) {
     rows.push({
       line: index + 1,
       fixes: [...fixCell.matchAll(/`([0-9a-f]{7,40})`/g)].map((match) => match[1]),
+      subjects: [...fixCell.matchAll(SUBJECT)].map((match) => plainSubject(match[1])),
       behavior,
       evidence,
       classes: classCell.split("+").map((name) => name.trim()).filter(Boolean),
@@ -55,7 +68,7 @@ export function auditRows(rows) {
       problems.push(`${where}: ${row.malformed}`);
       continue;
     }
-    if (row.fixes.length === 0) problems.push(`${where}: no fix commit token`);
+    if (row.fixes.length + row.subjects.length === 0) problems.push(`${where}: no fix commit token`);
     if (row.evidence.length === 0) problems.push(`${where}: empty evidence cell`);
     if (/no automated assertion|visual check/i.test(row.evidence)) {
       problems.push(`${where}: evidence is manual: ${row.evidence}`);
@@ -77,8 +90,11 @@ export function auditRows(rows) {
 /** Fix commits that no matrix row names. */
 export function missingFixes(commits, rows) {
   const documented = rows.flatMap((row) => row.fixes ?? []);
+  const subjects = new Set(rows.flatMap((row) => row.subjects ?? []));
   return commits.filter(
-    (commit) => !documented.some((short) => commit.hash.startsWith(short)),
+    (commit) =>
+      !documented.some((short) => commit.hash.startsWith(short)) &&
+      !subjects.has(plainSubject(commit.subject)),
   );
 }
 

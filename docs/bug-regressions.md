@@ -14,6 +14,10 @@ Four evidence classes appear below:
   sequence) checks every case in the domain the fix claims to cover.
 - **integration** — an end-to-end or packaging script checks the behavior.
 
+A row names its fix by commit hash or by the exact commit subject in backticks.
+Use the subject for new fixes: the row then lands in the same commit as the fix,
+and the ` (#N)` suffix a squash merge appends is ignored.
+
 The corpus property harness is described in [invariants.md](invariants.md). It
 runs every `fixtures/must-not-report` case and asserts that protected symbols
 stay out of `candidates`, so a corpus row below is coverage by a property, not
