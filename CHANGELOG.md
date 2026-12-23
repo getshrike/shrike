@@ -4,6 +4,61 @@ All notable changes to Shrike are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] — 2026-12-23
+
+The trust release. A review on real repositories found live code that Shrike
+reported, cached answers that were out of date, and one deletion that `clean`
+counted as verified although no check could judge it. Each is fixed, and two new
+gates look for the same kinds of error without hand-written answers.
+
+Findings change in both directions. Without `node_modules`, cal.com goes from
+2,797 to 1,676 before the two stricter rules under Changed. The first run
+rebuilds the cache.
+
+### Fixed
+
+- Script bindings with a pure initializer in `.vue`, `.svelte`, and `.astro`
+  files are no longer reported while the component is live. 1.9.0 and 1.9.1
+  reported them: hoppscotch goes from 1,433 findings to 744.
+- A tsconfig whose `extends` base is not installed keeps its own `paths`, so
+  aliased modules stay live in commit analysis and uninstalled checkouts.
+- Nuxt components, composables, and utilities used by name are live.
+- Packages without a `name`, or with a repeated one, keep their entries.
+- `export const db = require("./db")` keeps every export of the target.
+- Dynamic imports, globs, workers, and `require` calls belong to the declaration
+  that contains them, not to the first one in the file.
+- Editing a workflow, `action.yml`, `app.json`, `vercel.json`, a package
+  manifest, or an inherited tsconfig no longer returns the old cached answer.
+- `clean` leaves unused files that only have side effects in place and names
+  them, instead of deleting them as `0 symbols verified`. JSON output lists them
+  in `heldFiles`.
+- A string such as "Do not edit" no longer hides a file as generated.
+
+### Added
+
+- `dynamicTargets` in the config states which modules a runtime `import(name)`
+  loads. The `unbounded_access_hides_candidates` diagnostic says how many
+  symbols each such access keeps alive.
+- `clean` and its PR body say when only typecheck or lint ran, so nothing built
+  or ran the project.
+- For contributors: a gate that harmless changes leave the findings unchanged,
+  paired benchmarks against the latest release, and a nightly job that builds
+  and tests real projects after `clean`.
+
+### Changed
+
+- More dead code is found: unused names behind an `export *` barrel, and code
+  that a partly known runtime path such as `path.join(__dirname, "jobs", name)`
+  used to keep alive.
+- mimalloc is the allocator. In paired runs on Vite, Excalidraw, and cal.com,
+  cold analysis is 18 to 22% faster and analysis after one edit 16 to 25%
+  faster. Asking again about an unchanged repository costs 5 to 17 ms more, and
+  peak memory rises by up to 25%.
+- After one edit, files with dynamic imports are read from the cache again: 1
+  file is parsed instead of 192 on cal.com.
+- A commit that was analyzed before is answered without reading its files.
+- `.shrike/cache` removes old entries instead of growing without limit.
+
 ## [1.9.1] — 2026-12-16
 
 The CI-correctness release. A real-developer evaluation of Shrike in
