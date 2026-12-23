@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 340,
+  "count": 341,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6956,6 +6956,23 @@
       ],
       "mustReport": [
         "app/composables/account.ts#useNothing"
+      ]
+    },
+    {
+      "id": "exported-dynamic-namespace",
+      "category": "dynamic",
+      "files": [
+        "package.json",
+        "src"
+      ],
+      "protected": [
+        {
+          "symbol": "src/db.js#connect",
+          "reason": "reached through an exported require namespace"
+        }
+      ],
+      "mustReport": [
+        "src/orphan.js#orphan"
       ]
     }
   ]

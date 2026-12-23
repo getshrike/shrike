@@ -81,6 +81,14 @@ pub(super) fn narrow_dynamic_bindings(summary: &mut FileSummary) {
             .iter()
             .map(|export| export.local.clone()),
     );
+    // `export const db = require("./db")` hands the namespace to importers.
+    escapes.extend(
+        summary
+            .declarations
+            .iter()
+            .filter(|declaration| declaration.directly_exported)
+            .flat_map(|declaration| declaration.names.iter().cloned()),
+    );
 
     let mut members: Vec<(String, Option<String>)> = summary
         .module_refs
