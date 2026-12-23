@@ -8,6 +8,7 @@ mod cleanup;
 mod coverage;
 mod dispatch;
 mod edits;
+mod evict;
 mod git;
 mod inputs;
 mod manifests;

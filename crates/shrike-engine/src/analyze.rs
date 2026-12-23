@@ -350,6 +350,7 @@ fn analyze_with_manifests(
     );
     let cache_path = snapshot_cache_path(&cache_dir, &cache_key);
     if crate::snapshot::cache_path_is_intact(&cache_path) {
+        crate::evict::touch(&cache_path);
         let cache_read = started.elapsed();
         if full_sidecar {
             let sidecar = crate::snapshot::result_sidecar_path(&cache_path);
@@ -480,7 +481,11 @@ fn analyze_with_manifests(
             .filter_map(|(summary, _)| SummaryCache::encode_canonical(summary))
             .collect();
         summary_cache.store_batch(encoded);
-        summary_cache.flush();
+        summary_cache.flush(
+            entries
+                .iter()
+                .map(|(path, entry)| (path.as_str(), entry.hash.as_str())),
+        );
     }
     let stored = started.elapsed();
     let summaries: Vec<FileSummary> = hydrated.into_iter().map(|(summary, _)| summary).collect();
@@ -516,6 +521,7 @@ fn analyze_with_manifests(
     if let Ok(bytes) = crate::snapshot::encode(&analyzed.snapshot)
         && write_cache_bytes(&cache_path, &bytes).is_ok()
     {
+        crate::evict::evict(&cache_dir, summary_cache.directory());
         analyzed.snapshot_key = Some(cache_key);
     }
     if manifest_dirty {
@@ -554,6 +560,7 @@ fn cached_commit_snapshot(
     if !crate::snapshot::cache_path_is_intact(cache_path) {
         return None;
     }
+    crate::evict::touch(cache_path);
     if let Some(kind) = lean
         && let Ok(sidecar_bytes) = fs::read(kind.path(cache_path))
         && let Some(result) = crate::snapshot::decode_lean_result_owned(sidecar_bytes)
@@ -716,7 +723,11 @@ fn analyze_commit(
             .filter_map(|(summary, _, _)| SummaryCache::encode_canonical(summary))
             .collect();
         summary_cache.store_batch(encoded);
-        summary_cache.flush();
+        summary_cache.flush(
+            entries
+                .iter()
+                .map(|(path, hash)| (path.as_str(), hash.as_str())),
+        );
     }
     let stored = started.elapsed();
     let summaries: Vec<FileSummary> = hydrated
@@ -739,6 +750,7 @@ fn analyze_commit(
     if let Ok(bytes) = crate::snapshot::encode(&analyzed.snapshot)
         && write_cache_bytes(&cache_path, &bytes).is_ok()
     {
+        crate::evict::evict(&cache_dir, summary_cache.directory());
         if let Some((path, pointer)) = &pointer {
             write_commit_pointer(path, pointer);
         }
