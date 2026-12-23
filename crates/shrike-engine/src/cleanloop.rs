@@ -73,6 +73,8 @@ pub(crate) struct CleanLoopOut {
     pub(crate) recovery: Option<Value>,
     pub(crate) quarantined: Vec<QuarantineOut>,
     pub(crate) human_lines: Vec<String>,
+    /// Unused files left in place because they declare nothing to verify.
+    pub(crate) held_files: Vec<String>,
 }
 
 // ---------- small helpers ----------
@@ -1383,6 +1385,128 @@ fn merge_intervals(intervals: &mut Vec<(u32, u32)>) -> Vec<(u32, u32)> {
     merged
 }
 
+/// Take unused files that declare nothing out of a current-state cleanup plan,
+/// together with everything they reach, and return those files.
+///
+/// Such a file only has side effects: a server start, a polyfill, a script
+/// something outside the graph runs. Checks that pass without it say nothing
+/// about whether it was used, so deleting it would be reported as verified with
+/// no evidence. What it imports stays too, because the kept file still needs
+/// it. The scan lists all of it as unused either way.
+fn hold_undeclared_files(
+    plan: &mut shrike_plan::DeletionPlan,
+    snapshot: &GraphSnapshot,
+) -> Vec<String> {
+    // A re-export-only barrel declares nothing itself but is not a script: its
+    // module only forwards names.
+    let declaring: BTreeSet<&str> = snapshot
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.kind != "module")
+        .map(|symbol| symbol.file.as_str())
+        .chain(
+            snapshot
+                .edges
+                .iter()
+                .filter(|edge| edge.kind == "re-export")
+                .map(|edge| shrike_core::file_of_symbol_key(&edge.source)),
+        )
+        .collect();
+    let held: Vec<String> = plan
+        .batches
+        .iter()
+        .flat_map(|batch| &batch.files)
+        .filter(|file| !declaring.contains(file.as_str()))
+        .cloned()
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect();
+    if held.is_empty() {
+        return held;
+    }
+    let mut outgoing: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for edge in &snapshot.edges {
+        outgoing
+            .entry(edge.source.as_str())
+            .or_default()
+            .push(edge.target.as_str());
+    }
+    let mut kept: BTreeSet<String> = held
+        .iter()
+        .map(|file| shrike_core::module_symbol_key(file))
+        .collect();
+    let mut pending: Vec<String> = kept.iter().cloned().collect();
+    while let Some(key) = pending.pop() {
+        for target in outgoing.get(key.as_str()).into_iter().flatten() {
+            // A file with a kept symbol is a kept file.
+            let module = shrike_core::module_symbol_key(shrike_core::file_of_symbol_key(target));
+            for reached in [(*target).to_string(), module] {
+                if kept.insert(reached.clone()) {
+                    pending.push(reached);
+                }
+            }
+        }
+    }
+    let symbol_lines: BTreeMap<&str, u32> = snapshot
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.key.as_str(), symbol.lines))
+        .collect();
+    let file_lines: BTreeMap<&str, u32> = snapshot
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.lines))
+        .collect();
+    for batch in &mut plan.batches {
+        let whole: BTreeSet<String> = batch
+            .symbols
+            .iter()
+            .filter_map(|key| key.strip_suffix("#__module__"))
+            .map(ToString::to_string)
+            .collect();
+        let (removed, symbols): (Vec<String>, Vec<String>) = std::mem::take(&mut batch.symbols)
+            .into_iter()
+            .partition(|key| kept.contains(key));
+        batch.symbols = symbols;
+        if removed.is_empty() {
+            continue;
+        }
+        let remaining: BTreeSet<&str> = batch
+            .symbols
+            .iter()
+            .map(|key| shrike_core::file_of_symbol_key(key))
+            .collect();
+        batch.files.retain(|file| remaining.contains(file.as_str()));
+        // Lines of a removed whole file already include its symbols.
+        let lines: u32 = removed
+            .iter()
+            .map(|key| {
+                let file = shrike_core::file_of_symbol_key(key);
+                if key.ends_with("#__module__") {
+                    file_lines.get(file).copied().unwrap_or(0)
+                } else if whole.contains(file) {
+                    0
+                } else {
+                    symbol_lines.get(key.as_str()).copied().unwrap_or(0)
+                }
+            })
+            .sum();
+        batch.lines = batch.lines.saturating_sub(lines);
+    }
+    plan.batches.retain(|batch| !batch.symbols.is_empty());
+    plan.totals = shrike_plan::PlanTotals {
+        symbols: plan
+            .batches
+            .iter()
+            .flat_map(|batch| &batch.symbols)
+            .filter(|key| !key.ends_with("#__module__"))
+            .count(),
+        files: plan.batches.iter().map(|batch| batch.files.len()).sum(),
+        lines: plan.batches.iter().map(|batch| batch.lines).sum(),
+    };
+    held
+}
+
 fn recount_current_plan(
     mut plan: shrike_plan::DeletionPlan,
     snapshot: &GraphSnapshot,
@@ -2586,7 +2710,7 @@ pub(crate) fn clean_loop(payload: &CleanLoopPayload) -> ShrikeResult<CleanLoopOu
         ));
     }
     let root = PathBuf::from(&payload.root);
-    let (plan, pair, head_snapshot) = if payload.scope == "current" {
+    let (mut plan, pair, head_snapshot) = if payload.scope == "current" {
         prepare_current(payload, &root)?
     } else {
         prepare_branch(payload, &root)?
@@ -2596,6 +2720,11 @@ pub(crate) fn clean_loop(payload: &CleanLoopPayload) -> ShrikeResult<CleanLoopOu
         payload.branch_prefix,
         plan.id.strip_prefix("plan_").unwrap_or(&plan.id)
     );
+    let held_files = if payload.scope == "current" {
+        hold_undeclared_files(&mut plan, &head_snapshot)
+    } else {
+        Vec::new()
+    };
     store_plan_artifact(&root, &pair, &plan, &payload.tier)?;
     let check_names: Vec<String> = payload.checks.iter().map(|c| c.name.clone()).collect();
     let plan_value = serde_json::to_value(&plan)?;
@@ -2614,6 +2743,7 @@ pub(crate) fn clean_loop(payload: &CleanLoopPayload) -> ShrikeResult<CleanLoopOu
             recovery: None,
             quarantined: Vec::new(),
             human_lines: Vec::new(),
+            held_files,
         });
     }
     let whole_files: BTreeSet<String> = if payload.scope == "current" {
@@ -2682,9 +2812,9 @@ pub(crate) fn clean_loop(payload: &CleanLoopPayload) -> ShrikeResult<CleanLoopOu
         last_reason: String::new(),
         human_lines: Vec::new(),
     };
-    let out = run_batches(&mut state, &ctx, &plan, &branch, &working_root, check_names);
+    let mut out = run_batches(&mut state, &ctx, &plan, &branch, &working_root, check_names);
     worktree.cleanup();
-    let _ = &out;
+    out.held_files = held_files;
     Ok(out)
 }
 
@@ -3278,6 +3408,7 @@ fn run_batches(
             recovery: None,
             quarantined,
             human_lines: state.human_lines.clone(),
+            held_files: Vec::new(),
         },
         Err(FlowErr::RevertFailed) => {
             let recovery = state.active_recovery.clone();
@@ -3320,6 +3451,7 @@ fn run_batches(
                 }),
                 quarantined,
                 human_lines: state.human_lines.clone(),
+                held_files: Vec::new(),
             }
         }
         Err(FlowErr::Other(error)) => CleanLoopOut {
@@ -3336,6 +3468,54 @@ fn run_batches(
             recovery: None,
             quarantined,
             human_lines: state.human_lines.clone(),
+            held_files: Vec::new(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_loop_holds_a_file_that_declares_nothing() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        for (path, source) in [
+            ("package.json", r#"{"name":"held","private":true}"#),
+            (
+                "src/start.js",
+                "import { listen } from \"./listen.js\";\nlisten();\n",
+            ),
+            ("src/listen.js", "export function listen() {}\n"),
+            ("old/unused.js", "export const unused = 1;\n"),
+            ("old/barrel.js", "export * from \"./unused.js\";\n"),
+        ] {
+            let full = temp.path().join(path);
+            std::fs::create_dir_all(full.parent().expect("parent")).expect("directories");
+            std::fs::write(full, source).expect("fixture");
+        }
+        let config = EngineConfig::default();
+        let cache = Some(temp.path().join("cache").to_string_lossy().into_owned());
+        let snapshot = analyze_snapshot(temp.path(), &config, &cache, None).expect("analysis");
+        let delta = build_current_delta(&snapshot, "head", false);
+        let plan = shrike_plan::build_plan(&snapshot, &delta, &config);
+        let mut plan = recount_current_plan(plan, &snapshot);
+        let planned = |plan: &shrike_plan::DeletionPlan| -> BTreeSet<String> {
+            plan.batches
+                .iter()
+                .flat_map(|batch| batch.files.iter().cloned())
+                .collect()
+        };
+        assert!(planned(&plan).contains("src/start.js"), "{plan:?}");
+
+        let held = hold_undeclared_files(&mut plan, &snapshot);
+        assert_eq!(held, ["src/start.js"]);
+        assert_eq!(
+            planned(&plan),
+            BTreeSet::from(["old/barrel.js".to_string(), "old/unused.js".to_string()]),
+            "the held script keeps what it imports; dead declarations still go"
+        );
+        assert_eq!(plan.totals.symbols, 1);
+        assert_eq!(plan.totals.files, 2);
     }
 }

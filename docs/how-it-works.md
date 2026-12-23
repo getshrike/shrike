@@ -364,6 +364,9 @@ baseline → apply → check → compare → revert-or-keep
    parse; the host checks the ranges against the analyzed bytes and writes
    only after every file passes. When every symbol of a file is deleted and
    its module is not live for side effects, the whole file is removed;
+   an unused file that declares nothing is left in place and reported as held,
+   because passing checks are no evidence about a file with only side effects,
+   and so is everything it imports;
    deleting the only specifier of a re-export statement removes the statement
    instead of leaving `export { }`. Import bindings are matched to deleted
    symbols through the resolved module edges: a platform-neutral import loses

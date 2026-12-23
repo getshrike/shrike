@@ -255,6 +255,67 @@ export function recountCurrentPlan(
   return result;
 }
 
+/**
+ * Take unused files that declare nothing out of a current-state cleanup plan,
+ * together with everything they reach, and return those files. Such a file
+ * only has side effects, so checks that pass without it are not evidence that
+ * it was unused. The scan still lists it.
+ *
+ * The engine's `cleanLoop` applies the same rule; this is the host fallback.
+ */
+export function holdUndeclaredFiles(plan: Plan, snapshot: Snapshot): string[] {
+  const moduleKey = (key: string): string => `${key.slice(0, key.indexOf("#"))}#__module__`;
+  const declaring = new Set(
+    snapshot.symbols.filter((symbol) => symbol.kind !== "module").map((symbol) => symbol.file),
+  );
+  const outgoing = new Map<string, string[]>();
+  for (const edge of snapshot.edges ?? []) {
+    if (edge.kind === "re-export") declaring.add(edge.source.slice(0, edge.source.indexOf("#")));
+    const targets = outgoing.get(edge.source);
+    if (targets) targets.push(edge.target);
+    else outgoing.set(edge.source, [edge.target]);
+  }
+  const held = [...new Set(plan.batches.flatMap((batch) => batch.files))]
+    .filter((file) => !declaring.has(file))
+    .sort();
+  if (held.length === 0) return held;
+  const kept = new Set(held.map((file) => `${file}#__module__`));
+  const pending = [...kept];
+  for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
+    for (const target of outgoing.get(key) ?? []) {
+      for (const reached of [target, moduleKey(target)]) {
+        if (kept.has(reached)) continue;
+        kept.add(reached);
+        pending.push(reached);
+      }
+    }
+  }
+  const symbols = new Map(snapshot.symbols.map((symbol) => [symbol.key, symbol]));
+  const files = new Map(snapshot.files.map((file) => [file.path, file]));
+  for (const batch of plan.batches) {
+    const planned = new Set(batch.symbols);
+    const removed = batch.symbols.filter((key) => kept.has(key));
+    if (removed.length === 0) continue;
+    batch.symbols = batch.symbols.filter((key) => !kept.has(key));
+    const remaining = new Set(batch.symbols.map((key) => key.slice(0, key.indexOf("#"))));
+    batch.files = batch.files.filter((file) => remaining.has(file));
+    // Lines of a removed whole file already include its symbols.
+    for (const key of removed) {
+      const file = key.slice(0, key.indexOf("#"));
+      if (key.endsWith("#__module__")) batch.lines -= files.get(file)?.lines ?? 0;
+      else if (!planned.has(moduleKey(key))) batch.lines -= symbols.get(key)?.lines ?? 0;
+    }
+    batch.lines = Math.max(0, batch.lines);
+  }
+  plan.batches = plan.batches.filter((batch) => batch.symbols.length > 0);
+  plan.totals = {
+    symbols: plan.batches.reduce((total, batch) => total + countRealSymbols(batch.symbols), 0),
+    files: plan.batches.reduce((total, batch) => total + batch.files.length, 0),
+    lines: plan.batches.reduce((total, batch) => total + batch.lines, 0),
+  };
+  return held;
+}
+
 export async function buildCurrentPlan(
   root: string,
   config: ShrikeConfig,
