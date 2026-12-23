@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,6 +39,12 @@ pub(crate) fn default_cache_dir(root: &Path) -> PathBuf {
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const MEMORY_SHARD_LIMIT: usize = 65_536;
+
+/// How many versions of every file the summary pack may hold before it is
+/// reduced to the current ones. The slack keeps small repositories from
+/// rewriting history on every edit.
+const PACK_GENERATIONS: usize = 4;
+const PACK_SLACK: usize = 1024;
 
 fn dir_fingerprint(directory: &Path) -> u64 {
     let mut hasher = blake3::Hasher::new();
@@ -185,6 +191,11 @@ impl SummaryCache {
         }
     }
 
+    /// The directory of this analysis version.
+    pub(crate) fn directory(&self) -> &Path {
+        self.pack_path.parent().unwrap_or(&self.pack_path)
+    }
+
     pub(crate) fn load(&self, path: &str, content_hash: &str) -> Option<FileSummary> {
         let key = summary_cache_key(path, content_hash);
         let decoded = if let Some(bytes) = self.pack().get(&key) {
@@ -246,7 +257,10 @@ impl SummaryCache {
     /// Merge this run's misses into the pack once. A read-only checkout or a
     /// concurrent writer must not fail the analysis; cache writes are an
     /// optimization.
-    pub(crate) fn flush(&self) {
+    ///
+    /// `files` are the paths and content hashes of this analysis. Once the pack
+    /// holds several times more entries than that, only their entries are kept.
+    pub(crate) fn flush<'a>(&self, files: impl ExactSizeIterator<Item = (&'a str, &'a str)>) {
         let Ok(mut guard) = self.pending.lock() else {
             return;
         };
@@ -260,7 +274,12 @@ impl SummaryCache {
         pending.dedup_by(|left, right| left.0 == right.0);
 
         let old = self.pack();
-        let Some(bytes) = merge_pack(old, &pending) else {
+        let keep = (old.count > files.len() * PACK_GENERATIONS + PACK_SLACK).then(|| {
+            files
+                .map(|(path, hash)| summary_cache_key(path, hash))
+                .collect::<BTreeSet<_>>()
+        });
+        let Some(bytes) = merge_pack(old, &pending, keep.as_ref()) else {
             return;
         };
         let _ = atomic_write(&self.pack_path, &bytes);
@@ -276,7 +295,11 @@ impl SummaryCache {
     }
 }
 
-fn merge_pack(old: &SummaryPack, pending: &[([u8; 32], Arc<[u8]>)]) -> Option<Vec<u8>> {
+fn merge_pack(
+    old: &SummaryPack,
+    pending: &[([u8; 32], Arc<[u8]>)],
+    keep: Option<&BTreeSet<[u8; 32]>>,
+) -> Option<Vec<u8>> {
     // Pass 1: count merged entries and total blob bytes so one buffer holds the pack.
     let mut entries: Vec<([u8; 32], &[u8])> = Vec::with_capacity(old.count + pending.len());
     let mut blob_len = 0usize;
@@ -321,6 +344,11 @@ fn merge_pack(old: &SummaryPack, pending: &[([u8; 32], Arc<[u8]>)]) -> Option<Ve
             }
             (None, None) => break,
         }
+    }
+
+    if let Some(keep) = keep {
+        entries.retain(|(key, _)| keep.contains(key));
+        blob_len = entries.iter().map(|(_, slice)| slice.len()).sum();
     }
 
     let count = u32::try_from(entries.len()).ok()?;
@@ -831,7 +859,7 @@ mod tests {
         let mut canonical = summary.clone();
         let (key, bytes) = SummaryCache::encode_canonical(&mut canonical).expect("encode");
         cache.store_batch(vec![(key, bytes)]);
-        cache.flush();
+        cache.flush([("src/a.ts", "blake3:01")].into_iter());
 
         let reloaded = SummaryCache::new(&cache_dir);
         let loaded = reloaded
@@ -850,6 +878,35 @@ mod tests {
             .load("src/b.ts", "blake3:01")
             .expect("the same profile and content address the same entry");
         assert_eq!(moved.path, "src/b.ts");
+    }
+
+    #[test]
+    fn the_summary_pack_drops_old_versions_of_edited_files() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = |entries: &[(String, String)]| {
+            let cache = SummaryCache::new(temp.path());
+            let batch = entries
+                .iter()
+                .map(|(path, hash)| {
+                    let mut summary = parse_source(path, "export const a = 1;\n");
+                    summary.content_hash = hash.clone();
+                    SummaryCache::encode_canonical(&mut summary).expect("encode")
+                })
+                .collect();
+            cache.store_batch(batch);
+            cache.flush(
+                entries
+                    .iter()
+                    .map(|(path, hash)| (path.as_str(), hash.as_str())),
+            );
+            SummaryCache::new(temp.path()).pack().count
+        };
+        let history: Vec<(String, String)> = (0..=PACK_SLACK + PACK_GENERATIONS)
+            .map(|index| ("src/a.ts".to_string(), format!("blake3:{index:04x}")))
+            .collect();
+        assert_eq!(store(&history), history.len());
+        let current = [("src/a.ts".to_string(), "blake3:ffff".to_string())];
+        assert_eq!(store(&current), 1, "only the current version is left");
     }
 
     #[test]

@@ -566,7 +566,13 @@ is relocated when it is loaded. The pack is read once per run; misses are
 parsed in parallel, merged into the pack, and written with one atomic rename.
 When the whole snapshot misses, only files whose summary entry is absent are
 read and parsed; corrupt or mismatched entries are discarded and rewritten.
-The cache is always optional, so a read-only checkout still analyzes. Set
+The cache is always optional, so a read-only checkout still analyzes.
+
+A run that stores a new snapshot also evicts old entries. The eight most
+recently used snapshots stay, and older ones stay while the directory is under
+512 MB; a snapshot and its sidecars are one entry. The summary pack is reduced to
+the current files once it holds more than four versions of each, and only one
+other analysis version is kept. A removed entry is a miss, never an error. Set
 `SHRIKE_TIMING=1` to report `summary_hits` and `summary_misses` alongside the
 other phases.
 
