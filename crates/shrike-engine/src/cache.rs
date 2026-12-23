@@ -486,6 +486,51 @@ pub(crate) fn write_cached_resolver_hash(path: &Path, entry: &CachedResolverHash
     }
 }
 
+/// Points a commit's tree id at its snapshot, so a warm commit analysis does
+/// not read the tree's blobs again to compute the content key.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct CommitPointer {
+    pub(crate) snapshot_key: String,
+    /// The tree id covers every file under the root. A tsconfig base above the
+    /// root is read from disk, so its state is part of the answer.
+    pub(crate) probes: Vec<ResolverMetaEntry>,
+}
+
+pub(crate) fn commit_pointer_path(
+    cache_dir: &Path,
+    config: &EngineConfig,
+    tree_id: &str,
+) -> PathBuf {
+    let key = snapshot_cache_key(config, "", [("tree", tree_id)]);
+    cache_dir
+        .join(format!("v{ANALYSIS_VERSION}"))
+        .join("commits")
+        .join(format!("{}.bin", key.trim_start_matches("blake3:")))
+}
+
+/// The snapshot key a tree id points at, while the pointer is still valid.
+pub(crate) fn load_commit_pointer(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let pointer: CommitPointer = postcard::from_bytes(&bytes).ok()?;
+    pointer
+        .probes
+        .iter()
+        .all(|entry| *entry == ResolverMetaEntry::probe(&entry.path))
+        .then_some(pointer.snapshot_key)
+}
+
+pub(crate) fn write_commit_pointer(path: &Path, pointer: &CommitPointer) {
+    if let Ok(bytes) = postcard::to_stdvec(pointer) {
+        let _ = atomic_write(path, &bytes);
+    }
+}
+
+pub(crate) fn snapshot_cache_path(cache_dir: &Path, cache_key: &str) -> PathBuf {
+    cache_dir
+        .join("snapshots")
+        .join(format!("{}.bin", cache_key.trim_start_matches("blake3:")))
+}
+
 pub(crate) fn snapshot_cache_key<'a>(
     config: &EngineConfig,
     resolver_hash: &str,

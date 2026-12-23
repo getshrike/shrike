@@ -221,7 +221,6 @@ impl OverlayFs {
         };
         directory
             .ancestors()
-            .take_while(|ancestor| ancestor.starts_with(&self.root))
             .map(|ancestor| ancestor.join("node_modules").join(&package))
             .collect()
     }
