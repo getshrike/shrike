@@ -69,6 +69,22 @@ test("a fix commit missing from every matrix row is reported", () => {
   assert.deepEqual(missing.map((commit) => commit.hash), ["def5678ffff"]);
 });
 
+test("a row may name a fix by its exact subject, with or without the PR suffix", () => {
+  const rows = parseRows(row(["fix(graph): keep template bindings live"], "`a_test`", "regression"));
+  assert.deepEqual(rows[0].subjects, ["fix(graph): keep template bindings live"]);
+  assert.deepEqual(auditRows(rows), []);
+  const missing = missingFixes(
+    [
+      { hash: "a".repeat(40), subject: "fix(graph): keep template bindings live" },
+      { hash: "b".repeat(40), subject: "fix(graph): keep template bindings live (#201)" },
+      { hash: "c".repeat(40), subject: "fix(graph): keep template bindings" },
+      { hash: "d".repeat(40), subject: "fix: keep template bindings live" },
+    ],
+    rows,
+  );
+  assert.deepEqual(missing.map((commit) => commit.hash[0]), ["c", "d"]);
+});
+
 test("the checked-in regression matrix has no n/a row", () => {
   const rows = parseRows(readFileSync(join(root, "docs", "bug-regressions.md"), "utf8"));
   assert.ok(rows.length > 50);
