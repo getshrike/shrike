@@ -148,5 +148,7 @@ pub struct Resolver {
     pub(crate) tree: Option<Arc<SourceTree>>,
     pub(crate) oxc: oxc_resolver::ResolverGeneric<OverlayFs>,
     pub(crate) path_tsconfigs: Vec<(String, Arc<oxc_resolver::TsConfig>)>,
+    /// `(tsconfig, specifier)` for each missing `extends` target or reference.
+    pub(crate) missing_configs: Vec<(String, String)>,
     pub(crate) cache: ResolutionCache,
 }

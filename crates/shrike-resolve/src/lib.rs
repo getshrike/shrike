@@ -12,6 +12,7 @@
 mod config;
 mod path;
 mod resolver;
+mod tsconfig;
 mod types;
 
 #[cfg(test)]

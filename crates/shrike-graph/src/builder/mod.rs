@@ -417,7 +417,20 @@ impl<'a> Builder<'a> {
         // The builder is consumed here, so move the large collections into the
         // snapshot instead of cloning every file, symbol, and edge.
         let modules = std::mem::take(&mut self.modules);
-        let diagnostics = std::mem::take(&mut self.diagnostics);
+        let mut diagnostics = std::mem::take(&mut self.diagnostics);
+        for (tsconfig, specifier) in self.resolver.missing_configs() {
+            diagnostics.push(
+                shrike_core::Diagnostic::info(
+                    shrike_core::DiagnosticCategory::Other,
+                    false,
+                    "missing_tsconfig_base",
+                    format!(
+                        "`{specifier}` was not found; path aliases it declares are not applied"
+                    ),
+                )
+                .in_file(tsconfig),
+            );
+        }
         let unknowns = std::mem::take(&mut self.unknowns);
         let mut snapshot = timed!(
             timing,

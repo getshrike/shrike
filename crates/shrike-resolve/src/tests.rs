@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::sync::Arc;
 
 use shrike_core::{EngineConfig, SourceTree};
 
@@ -1504,4 +1505,145 @@ fn a_nested_html_document_resolves_root_relative_scripts_in_its_package() {
     // repository root, so the fallback keeps the existing behavior.
     let root_document = resolver.resolve("index.html", "/src/main.ts");
     assert_eq!(root_document.target.as_deref(), Some("src/main.ts"));
+}
+
+/// A shared config package and a published base are the two usual `extends`
+/// targets in a monorepo. Neither may take the project's own `paths` with it
+/// when dependencies are not installed or the source is a commit tree.
+#[test]
+fn a_missing_tsconfig_base_keeps_the_local_paths() {
+    let own = r#""compilerOptions":{"paths":{"@/*":["./src/*"]}}"#;
+    let cases: [(&str, String, bool); 6] = [
+        (
+            "published base",
+            format!(r#"{{"extends":"@tsconfig/node20/tsconfig.json",{own}}}"#),
+            true,
+        ),
+        (
+            "generated base",
+            format!(r#"{{"extends":"./.generated/tsconfig.json",{own}}}"#),
+            true,
+        ),
+        (
+            "missing reference",
+            format!(r#"{{"references":[{{"path":"./.generated"}}],{own}}}"#),
+            true,
+        ),
+        (
+            "mixed list",
+            format!(r#"{{"extends":["@acme/tsconfig/base.json","gone"],{own}}}"#),
+            true,
+        ),
+        (
+            "workspace base",
+            format!(r#"{{"extends":"@acme/tsconfig/base.json",{own}}}"#),
+            false,
+        ),
+        ("no base", format!("{{{own}}}"), false),
+    ];
+    for (name, tsconfig, reported) in cases {
+        let sources = [
+            (
+                "package.json",
+                r#"{"name":"root","workspaces":["packages/*","apps/*"]}"#.to_string(),
+            ),
+            (
+                "packages/tsconfig/package.json",
+                r#"{"name":"@acme/tsconfig"}"#.to_string(),
+            ),
+            (
+                "packages/tsconfig/base.json",
+                r#"{"compilerOptions":{"strict":true}}"#.to_string(),
+            ),
+            ("apps/web/package.json", r#"{"name":"web"}"#.to_string()),
+            ("apps/web/tsconfig.json", tsconfig),
+            ("apps/web/src/a.ts", "export const a = 1;\n".to_string()),
+            (
+                "apps/web/src/main.ts",
+                "import { a } from \"@/a\";\na;\n".to_string(),
+            ),
+        ];
+        let files = vec![
+            "apps/web/src/a.ts".to_string(),
+            "apps/web/src/main.ts".to_string(),
+        ];
+        let temp = tempfile::tempdir().unwrap();
+        for (path, text) in &sources {
+            let full = temp.path().join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(full, text).unwrap();
+        }
+        let tree =
+            Arc::new(SourceTree::new(sources.iter().map(|(path, text)| {
+                ((*path).to_string(), text.clone().into_bytes())
+            })));
+        let config = EngineConfig::default();
+        for (view, resolver) in [
+            ("worktree", Resolver::new(temp.path(), &files, &config)),
+            (
+                "commit",
+                Resolver::new_in_tree(temp.path(), &files, &config, tree),
+            ),
+        ] {
+            let resolved = resolver.resolve("apps/web/src/main.ts", "@/a");
+            assert_eq!(
+                resolved.target.as_deref(),
+                Some("apps/web/src/a.ts"),
+                "{name} in a {view}"
+            );
+            assert_eq!(
+                !resolver.missing_configs().is_empty(),
+                reported,
+                "{name} in a {view}: {:?}",
+                resolver.missing_configs()
+            );
+        }
+    }
+}
+
+/// `paths` declared in a shared workspace config are relative to that config
+/// and reach the packages that extend it without an installed link.
+#[test]
+fn a_workspace_config_package_provides_paths_without_an_install() {
+    let sources = [
+        (
+            "package.json",
+            r#"{"name":"root","workspaces":["packages/*"]}"#,
+        ),
+        ("packages/config/package.json", r#"{"name":"@acme/config"}"#),
+        (
+            "packages/config/base.json",
+            r#"{"compilerOptions":{"paths":{"@ui/*":["../ui/src/*"]}}}"#,
+        ),
+        ("packages/ui/package.json", r#"{"name":"@acme/ui"}"#),
+        ("packages/ui/src/button.ts", "export const button = 1;\n"),
+        ("packages/web/package.json", r#"{"name":"@acme/web"}"#),
+        (
+            "packages/web/tsconfig.json",
+            r#"{"extends":"@acme/config/base.json"}"#,
+        ),
+        (
+            "packages/web/main.ts",
+            "import { button } from \"@ui/button\";\nbutton;\n",
+        ),
+    ];
+    let temp = tempfile::tempdir().unwrap();
+    for (path, text) in &sources {
+        let full = temp.path().join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, text).unwrap();
+    }
+    let files = vec![
+        "packages/ui/src/button.ts".to_string(),
+        "packages/web/main.ts".to_string(),
+    ];
+    let resolver = Resolver::new(temp.path(), &files, &EngineConfig::default());
+    assert_eq!(
+        resolver
+            .resolve("packages/web/main.ts", "@ui/button")
+            .target
+            .as_deref(),
+        Some("packages/ui/src/button.ts")
+    );
+    assert!(resolver.missing_configs().is_empty());
 }
