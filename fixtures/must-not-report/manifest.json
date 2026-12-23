@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 341,
+  "count": 342,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6973,6 +6973,23 @@
       ],
       "mustReport": [
         "src/orphan.js#orphan"
+      ]
+    },
+    {
+      "id": "generated-marker-in-text",
+      "category": "suppression",
+      "files": [
+        "package.json",
+        "src"
+      ],
+      "protected": [
+        {
+          "symbol": "src/labels.js#label",
+          "reason": "used by the entry"
+        }
+      ],
+      "mustReport": [
+        "src/labels.js#unusedLabel"
       ]
     }
   ]
