@@ -127,6 +127,12 @@ pub(super) fn narrow_assertion_bindings(program: &Program<'_>, summary: &mut Fil
             let Some(binding) = &record.binding else {
                 return None;
             };
+            // An importer of `export const ns = ...` can read any export.
+            if summary.declarations.iter().any(|declaration| {
+                declaration.directly_exported && declaration.names.contains(binding)
+            }) {
+                return None;
+            }
             // A template prefix matches several files, but the narrowed
             // names are linked per matched file, so they stay precise.
             if !matches!(

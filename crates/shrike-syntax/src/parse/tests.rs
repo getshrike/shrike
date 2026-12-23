@@ -1346,6 +1346,8 @@ let reassigned = await import("./reassigned");
 reassigned.epsilon;
 const exported = await import("./exported");
 export { exported };
+export const inline = await import("./inline-exported");
+export const requiredInline = require("./inline-required");
 const unused = await import("./unused");
 "#;
     let parsed = summary(source, "src/namespace-dynamic.tsx");
@@ -1370,6 +1372,8 @@ const unused = await import("./unused");
     assert_eq!(imported("./computed"), None);
     assert_eq!(imported("./reassigned"), None);
     assert_eq!(imported("./exported"), None);
+    assert_eq!(imported("./inline-exported"), None);
+    assert_eq!(imported("./inline-required"), None);
     assert_eq!(imported("./unused"), Some(Vec::new()));
     assert_eq!(
         parsed
