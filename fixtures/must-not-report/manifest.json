@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 342,
+  "count": 343,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6990,6 +6990,23 @@
       ],
       "mustReport": [
         "src/labels.js#unusedLabel"
+      ]
+    },
+    {
+      "id": "bounded-runtime-specifiers",
+      "category": "dynamic-import",
+      "files": [
+        "package.json",
+        "src"
+      ],
+      "protected": [
+        {
+          "symbol": "src/worker.js#work",
+          "reason": "loaded by path.join(__dirname, ...)"
+        }
+      ],
+      "mustReport": [
+        "src/orphan.js#orphan"
       ]
     }
   ]

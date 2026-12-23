@@ -189,7 +189,9 @@ most to least precise:
 | Form | Scope | Effect |
 | --- | --- | --- |
 | literal `import()` / `require()` | module | `certain` edge to the target |
-| static prefix / template | directory | `probable` edges to all matches |
+| static prefix: template, concatenation, `path.join(__dirname, ...)` | directory | `probable` edges to all matches |
+| computed specifier that ends in a data extension (`.json`, `.css`, `.svg`) | none | no module can match, so nothing widens |
+| `window[name]` and its aliases | package | declarations of script files are live; an ES module's are not on the global object |
 | `import.meta.glob`, `require.context` | glob / directory | all matched modules' exports live; excludes honored |
 | literal namespace member reads, destructuring, `.then` callbacks | export names | narrow to the actually accessed names |
 | template-prefix destructure / namespace member reads | export names in each matched module | narrow per matched module, like the literal form; widening shapes (rest, bare returned member, side-effect only) stay widened |

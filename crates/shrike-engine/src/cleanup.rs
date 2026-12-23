@@ -531,6 +531,11 @@ impl<'a> CleanupIndex<'a> {
                 (None, None) => break,
             };
             let unknown = &self.snapshot.unknowns[idx];
+            // A global access keeps every script of its package, so a candidate
+            // elsewhere is an ES module that the access cannot reach.
+            if unknown.reason == shrike_core::GLOBAL_ACCESS_REASON && unknown.file != file {
+                continue;
+            }
             gaps.push(EvidenceGap::new(
                 "dynamic-import",
                 format!(

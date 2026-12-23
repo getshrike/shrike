@@ -45,7 +45,7 @@ impl<'a> Builder<'a> {
         // must expand its own references, or its helpers are misreported as
         // dead.
         let mut widened_repo = false;
-        let mut seen_packages: FastSet<&str> = fast_set();
+        let mut seen_packages: FastSet<(&str, bool)> = fast_set();
         let mut seen_modules: FastSet<&str> = fast_set();
         let mut seen_files: FastSet<&str> = fast_set();
         let mut file_set: Option<FastSet<&str>> = None;
@@ -72,7 +72,12 @@ impl<'a> Builder<'a> {
                     let Some(package) = unknown.package.as_deref() else {
                         continue;
                     };
-                    if !seen_packages.insert(package) {
+                    // A top-level declaration of an ES module is not on the
+                    // global object; only a script file's declaration is.
+                    let scripts_only = unknown.reason == shrike_core::GLOBAL_ACCESS_REASON;
+                    if seen_packages.contains(&(package, false))
+                        || !seen_packages.insert((package, scripts_only))
+                    {
                         continue;
                     }
                     let by_package = symbols_by_package.get_or_insert_with(|| {
@@ -89,6 +94,11 @@ impl<'a> Builder<'a> {
                     });
                     if let Some(keys) = by_package.get(package) {
                         for &key in keys {
+                            if scripts_only
+                                && self.is_es_module(shrike_core::file_of_symbol_key(key))
+                            {
+                                continue;
+                            }
                             if live.insert(key) {
                                 queue.push_back(key);
                             }

@@ -114,6 +114,14 @@ pub fn build_snapshot_with_resolver(
 }
 
 impl<'a> Builder<'a> {
+    /// Whether a file has its own top-level scope by ES module syntax. A file
+    /// without it may be a classic script that declares globals.
+    pub(crate) fn is_es_module(&self, path: &str) -> bool {
+        self.summaries
+            .binary_search_by(|summary| summary.path.as_str().cmp(path))
+            .is_ok_and(|index| self.summaries[index].is_es_module())
+    }
+
     /// Files whose dynamic code (`eval`, `new Function`) can read any local
     /// binding. Member-level diagnostics must abstain in these files even when
     /// the containing symbol is live.
