@@ -147,6 +147,14 @@ Budgets: 1,000 files ≤ 1.5 s cold / ≤ 400 ms warm; 10,000 files ≤ 6 s cold
 machine-specific — report the machine and commit with any measurement, and
 never treat a local number as a CI gate.
 
+`benchmarks/paired.mjs` compares engine builds on a real repository. Runners
+drift by more than most changes are worth, so each round runs every build back to
+back in a rotating order and compares within the round. The first build also runs
+against itself; a difference smaller than that one is noise. It reports the cold,
+unchanged, one-file-edit, and same-commit lanes, plus how many files the edit
+reparsed. Nightly compares each commit with the latest release on pinned
+repositories and runs `check-metamorphic.mjs` on them.
+
 The resident-daemon benchmark isolates the engine request from host work:
 
 ```bash
