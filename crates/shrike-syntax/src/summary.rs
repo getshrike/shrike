@@ -309,7 +309,7 @@ pub enum DynamicKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub enum DynamicSpecifier {
     /// `import('./a')`
     Literal(String),

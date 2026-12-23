@@ -26,7 +26,7 @@ pub(crate) const ANALYSIS_VERSION: &str = "130";
 // Wire layout of one cached `FileSummary`. Change it when a `FileSummary`
 // field changes shape without an analysis change (for example a pure serde
 // attribute edit). Analysis changes bump `ANALYSIS_VERSION` instead.
-const SUMMARY_FORMAT_VERSION: &str = "2";
+const SUMMARY_FORMAT_VERSION: &str = "3";
 
 /// Version of the on disk cache manifest.
 pub(crate) const CACHE_MANIFEST_VERSION: u32 = 1;
@@ -572,6 +572,47 @@ mod tests {
             ),
         ] {
             roundtrip(path, source);
+        }
+    }
+
+    /// A summary that encodes but does not decode is a permanent cache miss:
+    /// the file is parsed again on every run and nothing reports it.
+    #[test]
+    fn postcard_roundtrips_every_dynamic_specifier_shape() {
+        use shrike_syntax::DynamicSpecifier;
+
+        for (source, expected) in [
+            (
+                "import(\"./a\");\n",
+                DynamicSpecifier::Literal("./a".to_string()),
+            ),
+            (
+                "export const load = (n: string) => import(`./x/${n}.ts`);\n",
+                DynamicSpecifier::TemplatePrefix("./x/".to_string()),
+            ),
+            (
+                "import.meta.glob([\"./x/*.ts\", \"!./x/a.ts\"]);\n",
+                DynamicSpecifier::Glob {
+                    patterns: vec!["./x/*.ts".to_string()],
+                    excludes: vec!["./x/a.ts".to_string()],
+                },
+            ),
+            (
+                "export const load = (n: string) => import(n);\n",
+                DynamicSpecifier::Unknown,
+            ),
+            (
+                "new Worker(new URL(\"./w.ts\", import.meta.url));\n",
+                DynamicSpecifier::Literal("./w.ts".to_string()),
+            ),
+            (
+                "const a = require(\"./a\");\n",
+                DynamicSpecifier::Literal("./a".to_string()),
+            ),
+        ] {
+            let summary = roundtrip("src/a.ts", source);
+            assert_eq!(summary.dynamic.len(), 1, "{source}");
+            assert_eq!(summary.dynamic[0].specifier, expected, "{source}");
         }
     }
 
