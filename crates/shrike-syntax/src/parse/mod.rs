@@ -330,9 +330,10 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
     summary.unused_page_data_keys = pages_router.unused_page_data_keys;
     summary.client_only_dynamic_specifiers =
         next_dynamic::client_only_dynamic_specifiers(&program, &summary.imports);
-    next_dynamic::assign_dynamic_spans(&program, source, &line_index, &mut summary);
+    next_dynamic::assign_dynamic_spans(source, &line_index, &mut summary);
     component_loader::narrow_component_loader_imports(&program, &mut summary);
     returned_imports::narrow_returned_dynamic_imports(&program, source, &line_index, &mut summary);
+    next_dynamic::finish_spans(source, &line_index, &mut summary);
 
     let type_refs = type_refs::collect(&program, source);
     summary.type_refs = type_refs.modules;

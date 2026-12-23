@@ -77,6 +77,7 @@ pub(super) fn narrow_component_loader_imports(program: &Program<'_>, summary: &m
 
     for record in &mut summary.dynamic {
         if record.imported.is_none()
+            && record.span.line != 0
             && visitor
                 .spans
                 .iter()

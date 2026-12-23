@@ -150,6 +150,7 @@ just one fixture.
 | --- | --- | --- | --- |
 | `fix(graph): keep component template bindings live` | A `.vue`, `.svelte`, or `.astro` script binding with a pure initializer (a literal, an arrow function) stays live with its component; the pure module-level exception applies only to modules without a template. 1.9.0 and 1.9.1 reported these bindings. | `pure_component_script_bindings_stay_live_with_the_component` (3 formats × 4 initializers); corpus `*-pure-template-bindings` | bounded proof |
 | `fix(cache): decode summaries that contain a dynamic import` | A cached file summary with an `import()`, `require()`, glob, or worker record decodes. The adjacently tagged specifier enum encoded but never decoded, so each such file was parsed again on every run. | `postcard_roundtrips_every_dynamic_specifier_shape` (6 shapes); `files_with_dynamic_imports_are_served_from_the_summary_cache` | bounded proof |
+| `fix(graph): attribute dynamic imports to their own position` | A template import, glob, `require`, worker, or unbounded specifier carries the span of its call, so its edges leave from the declaration that contains it. Previously they left from whatever was declared at byte 0; when that was dead, every loaded module was reported. | `dynamic_edges_do_not_depend_on_an_unrelated_first_declaration` (4 shapes × 4 first declarations); `dynamic_records_carry_the_position_of_their_call`; corpus `dynamic-import-dead-first-declaration` | bounded proof |
 
 ## Coverage contract
 

@@ -320,7 +320,18 @@ impl<'a> Builder<'a> {
                 .filter(|symbol| symbol.file == summary.path)
                 .collect()
         };
-        let enclosing_key = |span: &Span| -> String {
+        // A record without a position belongs to the module: byte 0 is not
+        // evidence that the first declaration contains it. A `require`, worker,
+        // glob, or computed import in a variable initializer runs when the
+        // module is evaluated, so it does not depend on whether that variable
+        // is read.
+        let enclosing_key = |dynamic: &DynamicRecord| -> String {
+            let span = &dynamic.span;
+            if span.line == 0 {
+                return module_symbol_key(&summary.path);
+            }
+            let literal_import = dynamic.kind == DynamicKind::Import
+                && matches!(dynamic.specifier, DynamicSpecifier::Literal(_));
             file_symbols
                 .iter()
                 .filter(|symbol| {
@@ -329,13 +340,14 @@ impl<'a> Builder<'a> {
                         && span.end <= symbol.span.end
                 })
                 .min_by_key(|symbol| symbol.span.end.saturating_sub(symbol.span.start))
+                .filter(|symbol| literal_import || symbol.kind != "variable")
                 .map_or_else(
                     || module_symbol_key(&summary.path),
                     |symbol| symbol.key.clone(),
                 )
         };
         for dynamic in &summary.dynamic {
-            let source_key = enclosing_key(&dynamic.span);
+            let source_key = enclosing_key(dynamic);
             match &dynamic.specifier {
                 DynamicSpecifier::Literal(specifier) => {
                     specifiers.push(specifier.clone());
@@ -1701,6 +1713,77 @@ mod tests {
             "the dead loader itself stays a candidate: {:?}",
             snapshot.candidates
         );
+    }
+
+    /// Every non-literal loading shape used to carry an empty span, so its edges
+    /// left from the declaration at byte 0. A dead first declaration then made
+    /// every loaded module look dead.
+    #[test]
+    fn dynamic_edges_do_not_depend_on_an_unrelated_first_declaration() {
+        for (shape, statement) in [
+            (
+                "template",
+                "export const load = (n: string) => import(`./lib/${n}.ts`);",
+            ),
+            (
+                "glob",
+                "export const load = import.meta.glob(\"./lib/*.ts\");",
+            ),
+            ("require", "export const load = require(\"./lib/a\").a;"),
+            (
+                "worker",
+                "export const load = new Worker(new URL(\"./lib/a.ts\", import.meta.url));",
+            ),
+        ] {
+            for first in [
+                "",
+                "// comment\n",
+                "function unused() { return 1; }\n",
+                "const unused = () => 1;\n",
+            ] {
+                let main = format!("{first}{statement}\n");
+                let snapshot = snapshot(&[
+                    ("package.json", r#"{"name":"shapes","private":true}"#),
+                    (
+                        "src/main.test.ts",
+                        "import { load } from \"./main\";\nload;\n",
+                    ),
+                    ("src/main.ts", main.as_str()),
+                    ("src/lib/a.ts", "export const a = 1;\n"),
+                    ("src/orphan.ts", "export const orphan = 1;\n"),
+                ]);
+                assert!(
+                    is_live(&snapshot, "src/lib/a.ts#a"),
+                    "{shape} after {first:?}: {:?}",
+                    snapshot.candidates
+                );
+                assert!(
+                    is_candidate(&snapshot, "src/orphan.ts#orphan"),
+                    "{shape} after {first:?}: the file nobody loads stays reportable"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dynamic_records_carry_the_position_of_their_call() {
+        let source = "export const first = 1;\n\nexport function load(name: string) {\n  return import(`./lib/${name}.ts`);\n}\n";
+        let snapshot = snapshot(&[
+            (
+                "src/main.test.ts",
+                "import { load } from \"./main\";\nload(\"a\");\n",
+            ),
+            ("src/main.ts", source),
+            ("src/lib/a.ts", "export const a = 1;\n"),
+        ]);
+        let edge = snapshot
+            .edges
+            .iter()
+            .find(|edge| {
+                edge.source == "src/main.ts#load" && edge.target.starts_with("src/lib/a.ts")
+            })
+            .expect("the edge leaves from the enclosing function");
+        assert_eq!(edge.span.line, 4, "{edge:?}");
     }
 
     #[test]

@@ -16,9 +16,7 @@ use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk::{walk_call_expression, walk_import_expression};
 use shrike_core::{LineIndex, Span};
 
-use crate::summary::{BindingKind, DynamicSpecifier, FileSummary, ImportRecord};
-
-use super::refs::span_of;
+use crate::summary::{BindingKind, DynamicKind, DynamicSpecifier, FileSummary, ImportRecord};
 
 /// The specifiers of `import()` calls inside a literal
 /// `next/dynamic(..., { ssr: false })` call. The caller stores them on the
@@ -69,54 +67,42 @@ pub(super) fn client_only_dynamic_specifiers(
     visitor.specifiers
 }
 
-/// Fill the source span of literal dynamic-import records. The collector
-/// records the specifier but not the AST span, so diagnostics and leak anchors
-/// would otherwise point at line 0. Records are matched in source order so two
-/// imports of the same specifier keep distinct locations.
+/// Complete the span of every literal `import()` record.
+///
+/// The collector records the byte range of the node; the line and column need
+/// the source text. The narrowing passes that run next match a record by its
+/// completed span and are defined for literal imports only, so every other
+/// shape is completed later by [`finish_spans`].
 pub(super) fn assign_dynamic_spans(
-    program: &Program<'_>,
     source: &str,
     line_index: &LineIndex,
     summary: &mut FileSummary,
 ) {
-    let mut spans: Vec<(String, Span)> = Vec::new();
-    let mut visitor = DynamicImportSpanVisitor {
-        spans: &mut spans,
-        source,
-        line_index,
-    };
-    visitor.visit_program(program);
     for record in &mut summary.dynamic {
-        if record.span.line != 0 {
-            continue;
-        }
-        let DynamicSpecifier::Literal(specifier) = &record.specifier else {
-            continue;
-        };
-        if let Some(index) = spans
-            .iter()
-            .position(|(candidate, _)| candidate == specifier)
+        if record.kind == DynamicKind::Import
+            && matches!(record.specifier, DynamicSpecifier::Literal(_))
         {
-            record.span = spans.remove(index).1;
+            complete_span(source, line_index, &mut record.span);
         }
     }
 }
 
-struct DynamicImportSpanVisitor<'a> {
-    spans: &'a mut Vec<(String, Span)>,
-    source: &'a str,
-    line_index: &'a LineIndex,
+/// Complete the span of every remaining record: templates, globs, `require`,
+/// workers, unbounded specifiers, and unknown accesses. A record without a
+/// position is attributed to whatever is declared at byte 0 of the file, which
+/// makes its targets depend on an unrelated declaration.
+pub(super) fn finish_spans(source: &str, line_index: &LineIndex, summary: &mut FileSummary) {
+    for record in &mut summary.dynamic {
+        complete_span(source, line_index, &mut record.span);
+    }
+    for record in &mut summary.unknown {
+        complete_span(source, line_index, &mut record.span);
+    }
 }
 
-impl<'a> Visit<'a> for DynamicImportSpanVisitor<'_> {
-    fn visit_import_expression(&mut self, import: &ImportExpression<'a>) {
-        if let Expression::StringLiteral(literal) = &import.source {
-            self.spans.push((
-                literal.value.to_string(),
-                span_of(self.line_index, self.source, import.span),
-            ));
-        }
-        walk_import_expression(self, import);
+fn complete_span(source: &str, line_index: &LineIndex, span: &mut Span) {
+    if span.line == 0 && span.end > span.start {
+        *span = line_index.span(source, span.start, span.end);
     }
 }
 
