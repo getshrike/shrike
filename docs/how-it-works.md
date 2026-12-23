@@ -189,6 +189,10 @@ most to least precise:
 | `eval` / `new Function` | file | every symbol in the file is live |
 | computed access or non-literal dynamic import | package → repo | widen; repo scope blocks deletion |
 
+A dynamic edge leaves from the declaration that contains the call. A `require`,
+worker, glob, or template in a top-level variable initializer runs when the
+module is evaluated, so that edge leaves from the module instead.
+
 A pattern that cannot be placed resolves to repo scope rather than guessing.
 Bundler globs follow the importer: `./` and `../` are relative to the importing
 file, `/` is repo root, and tsconfig aliases resolve through the same map as

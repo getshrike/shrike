@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 335,
+  "count": 336,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6841,6 +6841,31 @@
       ],
       "mustReport": [
         "src/note.ts#unusedNote"
+      ]
+    },
+    {
+      "id": "dynamic-import-dead-first-declaration",
+      "category": "dynamic-import",
+      "files": [
+        "package.json",
+        "src"
+      ],
+      "protected": [
+        {
+          "symbol": "src/handlers.js#run",
+          "reason": "required by the entry module"
+        },
+        {
+          "symbol": "src/pages/home.js#title",
+          "reason": "matched by import.meta.glob"
+        },
+        {
+          "symbol": "src/locales/en.js#greeting",
+          "reason": "matched by a template import"
+        }
+      ],
+      "mustReport": [
+        "src/main.js#unusedBanner"
       ]
     }
   ]

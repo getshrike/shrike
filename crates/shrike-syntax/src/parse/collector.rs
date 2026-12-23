@@ -19,6 +19,17 @@ use crate::summary::{
     UnknownScope,
 };
 
+/// The byte range of a node, before the caller that owns the source text and
+/// line index resolves its line and column. Line 0 marks the pending state;
+/// `assign_dynamic_spans` completes it.
+fn pending_span(span: oxc_span::Span) -> Span {
+    Span {
+        start: span.start,
+        end: span.end,
+        ..Span::default()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RefCollector<'s> {
     /// Lexical scope information from `oxc_semantic`. A reference that resolves
@@ -204,7 +215,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
                 self.unknown.push(UnknownRecord {
                     reason: "computed access on a global object".to_string(),
                     scope: UnknownScope::Repo,
-                    span: Span::default(),
+                    span: pending_span(it.span),
                 });
             }
             let access = MemberAccess {
@@ -334,7 +345,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
                 self.dynamic.push(DynamicRecord {
                     kind,
                     specifier,
-                    span: Span::default(),
+                    span: pending_span(span),
                     imported,
                     binding,
                 });
@@ -346,7 +357,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
             self.dynamic.push(DynamicRecord {
                 kind,
                 specifier,
-                span: Span::default(),
+                span: pending_span(span),
                 imported,
                 binding,
             });
@@ -360,7 +371,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
             self.dynamic.push(DynamicRecord {
                 kind: DynamicKind::Import,
                 specifier: dynamic_specifier(&it.source),
-                span: Span::default(),
+                span: pending_span(it.span),
                 imported: None,
                 binding: None,
             });
@@ -377,7 +388,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
             self.dynamic.push(DynamicRecord {
                 kind: DynamicKind::Import,
                 specifier,
-                span: Span::default(),
+                span: pending_span(it.span),
                 imported: None,
                 binding: None,
             });
@@ -385,7 +396,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
             self.dynamic.push(DynamicRecord {
                 kind: DynamicKind::Require,
                 specifier,
-                span: Span::default(),
+                span: pending_span(it.span),
                 imported: None,
                 binding: None,
             });
@@ -394,7 +405,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
                 self.dynamic.push(DynamicRecord {
                     kind: DynamicKind::Worker,
                     specifier,
-                    span: Span::default(),
+                    span: pending_span(it.span),
                     imported: None,
                     binding: None,
                 });
@@ -407,7 +418,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
             self.dynamic.push(DynamicRecord {
                 kind: DynamicKind::Require,
                 specifier: argument_specifier(argument),
-                span: Span::default(),
+                span: pending_span(it.span),
                 imported: None,
                 binding: None,
             });
@@ -422,7 +433,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
             self.dynamic.push(DynamicRecord {
                 kind: DynamicKind::Worker,
                 specifier: worker_specifier(argument),
-                span: Span::default(),
+                span: pending_span(it.span),
                 imported: None,
                 binding: None,
             });
@@ -740,7 +751,7 @@ fn then_dynamic(call: &CallExpression<'_>) -> Option<(DynamicRecord, oxc_span::S
         DynamicRecord {
             kind: DynamicKind::Import,
             specifier: dynamic_specifier(&import.source),
-            span: Span::default(),
+            span: pending_span(import.span),
             imported: Some(imported),
             binding: None,
         },
