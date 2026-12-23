@@ -59,3 +59,7 @@ pub const CONTEXT_TOKENS_PER_LINE: u64 = 12;
 pub const TIMING_ENV: &str = "SHRIKE_TIMING";
 /// Stable reason text for code with no reachable witness from an entry.
 pub const NO_WITNESS_REASON: &str = "no witness from any entry";
+
+/// Reason of the unknown recorded for `window[name]` and its aliases. It can
+/// reach only declarations on the global object, never an ES module's own.
+pub const GLOBAL_ACCESS_REASON: &str = "computed access on a global object";

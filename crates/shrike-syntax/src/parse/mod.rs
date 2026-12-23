@@ -30,6 +30,7 @@ mod refs;
 mod returned_imports;
 mod server_actions;
 mod sfc;
+mod specifier;
 mod statements;
 mod type_refs;
 
@@ -330,6 +331,9 @@ pub fn parse_source(path: &str, source: &str) -> FileSummary {
     summary.unused_page_data_keys = pages_router.unused_page_data_keys;
     summary.client_only_dynamic_specifiers =
         next_dynamic::client_only_dynamic_specifiers(&program, &summary.imports);
+    summary
+        .dynamic
+        .retain(|record| specifier::loads_module(&record.specifier));
     next_dynamic::assign_dynamic_spans(source, &line_index, &mut summary);
     component_loader::narrow_component_loader_imports(&program, &mut summary);
     returned_imports::narrow_returned_dynamic_imports(&program, source, &line_index, &mut summary);

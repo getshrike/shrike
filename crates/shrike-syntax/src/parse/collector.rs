@@ -12,8 +12,9 @@ use oxc_ast_visit::walk::{
     walk_variable_declaration, walk_variable_declarator,
 };
 use oxc_semantic::Scoping;
-use shrike_core::Span;
+use shrike_core::{GLOBAL_ACCESS_REASON, Span};
 
+use super::specifier::{module_specifier, url_specifier};
 use crate::summary::{
     DynamicKind, DynamicRecord, DynamicSpecifier, MemberAccess, ModuleRefs, UnknownRecord,
     UnknownScope,
@@ -213,7 +214,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
                 )
             {
                 self.unknown.push(UnknownRecord {
-                    reason: "computed access on a global object".to_string(),
+                    reason: GLOBAL_ACCESS_REASON.to_string(),
                     scope: UnknownScope::Repo,
                     span: pending_span(it.span),
                 });
@@ -370,7 +371,7 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
         if !self.handled_dynamic_spans.contains(&it.span) {
             self.dynamic.push(DynamicRecord {
                 kind: DynamicKind::Import,
-                specifier: dynamic_specifier(&it.source),
+                specifier: module_specifier(&it.source),
                 span: pending_span(it.span),
                 imported: None,
                 binding: None,
@@ -417,7 +418,9 @@ impl<'a, 's> Visit<'a> for RefCollector<'s> {
         {
             self.dynamic.push(DynamicRecord {
                 kind: DynamicKind::Require,
-                specifier: argument_specifier(argument),
+                specifier: argument
+                    .as_expression()
+                    .map_or(DynamicSpecifier::Unknown, module_specifier),
                 span: pending_span(it.span),
                 imported: None,
                 binding: None,
@@ -517,32 +520,6 @@ fn worker_call_specifiers(call: &CallExpression<'_>) -> Option<Vec<DynamicSpecif
 
 fn worker_specifier(expression: &Expression<'_>) -> DynamicSpecifier {
     match expression {
-        Expression::StringLiteral(literal) => DynamicSpecifier::Literal(literal.value.to_string()),
-        Expression::TemplateLiteral(template) => {
-            if template.expressions.is_empty() {
-                DynamicSpecifier::Literal(template.quasis.first().map_or_else(
-                    String::new,
-                    |quasi| {
-                        quasi
-                            .value
-                            .cooked
-                            .as_ref()
-                            .map_or_else(|| quasi.value.raw.to_string(), ToString::to_string)
-                    },
-                ))
-            } else {
-                DynamicSpecifier::TemplatePrefix(template.quasis.first().map_or_else(
-                    String::new,
-                    |quasi| {
-                        quasi
-                            .value
-                            .cooked
-                            .as_ref()
-                            .map_or_else(|| quasi.value.raw.to_string(), ToString::to_string)
-                    },
-                ))
-            }
-        }
         // `new URL("./worker.ts", import.meta.url)` is the bundler-recognized
         // form. A URL with another base is a runtime location, not a module
         // this analysis can place.
@@ -572,7 +549,7 @@ fn worker_specifier(expression: &Expression<'_>) -> DynamicSpecifier {
         Expression::TSInstantiationExpression(inner) => worker_specifier(&inner.expression),
         // A worker URL computed from a variable can point at any analyzed
         // module. Fail closed rather than report its contents dead.
-        _ => DynamicSpecifier::Unknown,
+        _ => url_specifier(expression),
     }
 }
 
@@ -711,7 +688,7 @@ fn promise_all_dynamic(declarator: &VariableDeclarator<'_>) -> Option<Vec<Dynami
         }
         records.push((
             DynamicKind::Import,
-            dynamic_specifier(&import.source),
+            module_specifier(&import.source),
             import.span,
             imported,
             None,
@@ -750,7 +727,7 @@ fn then_dynamic(call: &CallExpression<'_>) -> Option<(DynamicRecord, oxc_span::S
     Some((
         DynamicRecord {
             kind: DynamicKind::Import,
-            specifier: dynamic_specifier(&import.source),
+            specifier: module_specifier(&import.source),
             span: pending_span(import.span),
             imported: Some(imported),
             binding: None,
@@ -871,7 +848,7 @@ fn dynamic_base(expression: &Expression<'_>) -> Option<DynamicBase> {
         }
         Expression::ImportExpression(import) => Some(DynamicBase {
             kind: DynamicKind::Import,
-            specifier: dynamic_specifier(&import.source),
+            specifier: module_specifier(&import.source),
             span: import.span,
             awaited: false,
             property: None,
@@ -880,7 +857,9 @@ fn dynamic_base(expression: &Expression<'_>) -> Option<DynamicBase> {
             let argument = call.arguments.first()?;
             Some(DynamicBase {
                 kind: DynamicKind::Require,
-                specifier: argument_specifier(argument),
+                specifier: argument
+                    .as_expression()
+                    .map_or(DynamicSpecifier::Unknown, module_specifier),
                 span: call.span,
                 // `require` returns the module exports object directly.
                 awaited: true,
@@ -979,74 +958,6 @@ fn object_pattern_imports(pattern: &ObjectPattern<'_>) -> Option<Vec<String>> {
     names.sort();
     names.dedup();
     if names.is_empty() { None } else { Some(names) }
-}
-
-fn dynamic_specifier(expression: &Expression<'_>) -> DynamicSpecifier {
-    match expression {
-        Expression::StringLiteral(literal) => DynamicSpecifier::Literal(literal.value.to_string()),
-        Expression::TemplateLiteral(template) => {
-            if template.expressions.is_empty() {
-                DynamicSpecifier::Literal(template.quasis.first().map_or_else(
-                    String::new,
-                    |quasi| {
-                        quasi
-                            .value
-                            .cooked
-                            .as_ref()
-                            .map_or_else(|| quasi.value.raw.to_string(), ToString::to_string)
-                    },
-                ))
-            } else {
-                let prefix = template.quasis.first().map_or_else(String::new, |quasi| {
-                    quasi
-                        .value
-                        .cooked
-                        .as_ref()
-                        .map_or_else(|| quasi.value.raw.to_string(), ToString::to_string)
-                });
-                if prefix.contains('/') || prefix.starts_with('.') {
-                    DynamicSpecifier::TemplatePrefix(prefix)
-                } else {
-                    DynamicSpecifier::Unknown
-                }
-            }
-        }
-        _ => DynamicSpecifier::Unknown,
-    }
-}
-
-fn argument_specifier(argument: &Argument<'_>) -> DynamicSpecifier {
-    match argument {
-        Argument::StringLiteral(literal) => DynamicSpecifier::Literal(literal.value.to_string()),
-        Argument::TemplateLiteral(template) => {
-            if template.expressions.is_empty() {
-                DynamicSpecifier::Literal(template.quasis.first().map_or_else(
-                    String::new,
-                    |quasi| {
-                        quasi
-                            .value
-                            .cooked
-                            .as_ref()
-                            .map_or_else(|| quasi.value.raw.to_string(), ToString::to_string)
-                    },
-                ))
-            } else {
-                let prefix = template.quasis.first().map_or_else(String::new, |quasi| {
-                    quasi
-                        .value
-                        .cooked
-                        .as_ref()
-                        .map_or_else(|| quasi.value.raw.to_string(), ToString::to_string)
-                });
-                if prefix.contains('/') || prefix.starts_with('.') {
-                    DynamicSpecifier::TemplatePrefix(prefix)
-                } else {
-                    DynamicSpecifier::Unknown
-                }
-            }
-        }
-        _ => DynamicSpecifier::Unknown,
-    }
 }
 
 /// `import.meta.glob(...)`: Vite's compile-time module glob. The argument is

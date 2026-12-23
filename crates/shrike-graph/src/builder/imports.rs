@@ -609,7 +609,7 @@ impl<'a> Builder<'a> {
                 shrike_syntax::UnknownScope::Repo => {
                     if package.is_some() {
                         "package".to_string()
-                    } else if unknown.reason == "computed access on a global object" {
+                    } else if unknown.reason == shrike_core::GLOBAL_ACCESS_REASON {
                         "file".to_string()
                     } else {
                         "repo".to_string()
@@ -1928,6 +1928,30 @@ mod tests {
             &snapshot,
             "app/pages/dashboard.tsx#Dashboard"
         ));
+    }
+
+    /// `window[name]` reads the global object. A classic script's top-level
+    /// function is on it; an ES module's own declaration never is.
+    #[test]
+    fn a_global_object_access_keeps_scripts_but_not_modules() {
+        let snapshot = snapshot(&[
+            (
+                "package.json",
+                r#"{"name":"globals","main":"src/index.ts"}"#,
+            ),
+            (
+                "src/index.ts",
+                "export function read(name: string) { return (window as any, window[name]); }\n",
+            ),
+            ("src/module.ts", "export const unused = 1;\n"),
+            ("src/legacy.js", "function onLegacyClick() { return 1; }\n"),
+        ]);
+        assert!(
+            is_candidate(&snapshot, "src/module.ts#unused"),
+            "{:?}",
+            snapshot.candidates
+        );
+        assert!(is_live(&snapshot, "src/legacy.js#onLegacyClick"));
     }
 
     #[test]

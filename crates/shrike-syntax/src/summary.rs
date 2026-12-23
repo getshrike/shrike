@@ -884,6 +884,20 @@ pub struct FileSummary {
 }
 
 impl FileSummary {
+    /// Whether the file uses static `import` or `export` syntax.
+    #[must_use]
+    pub fn is_es_module(&self) -> bool {
+        self.module_kind != "html"
+            && (!self.imports.is_empty()
+                || !self.local_exports.is_empty()
+                || !self.re_exports.is_empty()
+                || !self.export_alls.is_empty()
+                || self
+                    .declarations
+                    .iter()
+                    .any(|declaration| declaration.directly_exported || declaration.default))
+    }
+
     #[must_use]
     pub fn has_directive(&self, directive: &str) -> bool {
         self.directives.iter().any(|value| value == directive)

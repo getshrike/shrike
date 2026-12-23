@@ -924,7 +924,7 @@ export function Component() { return null; }
 fn captures_dynamic_forms() {
     let source = r#"
 const a = import("./literal");
-const b = import(`./locales/${lang}.json`);
+const b = import(`./locales/${lang}`);
 const c = import(someVar);
 const d = require("./required");
 const e = require(name);
@@ -970,6 +970,84 @@ const g = globalThis[name];
         "{:?}",
         computed.references.members
     );
+}
+
+/// Specifiers whose static parts bound the target, and those that do not.
+#[test]
+fn computed_specifiers_are_bounded_by_their_static_parts() {
+    let literal = |value: &str| Some(DynamicSpecifier::Literal(value.to_string()));
+    let prefix = |value: &str| Some(DynamicSpecifier::TemplatePrefix(value.to_string()));
+    for (expression, expected) in [
+        ("import(`./locales/${lang}.json`)", None),
+        ("import(`${base}/${lang}.json`)", None),
+        ("require(name + '.JSON')", None),
+        ("import(`./pages/${name}.ts`)", prefix("./pages/")),
+        ("import('./pages/' + name)", prefix("./pages/")),
+        ("import('./pages/' + 'home')", literal("./pages/home")),
+        (
+            "require(path.join(__dirname, 'jobs', 'run.js'))",
+            literal("./jobs/run.js"),
+        ),
+        (
+            "require(path.join(__dirname, 'jobs', name))",
+            prefix("./jobs/"),
+        ),
+        (
+            "require(path.resolve(__dirname, '../jobs'))",
+            literal("./../jobs"),
+        ),
+        ("require(`${__dirname}/jobs/${name}`)", prefix("./jobs/")),
+        (
+            "import(join(import.meta.dirname, 'a.js'))",
+            literal("./a.js"),
+        ),
+        (
+            "require(path.resolve(__dirname, name))",
+            Some(DynamicSpecifier::Unknown),
+        ),
+        (
+            "require(path.resolve(__dirname, '/etc/a.js'))",
+            Some(DynamicSpecifier::Unknown),
+        ),
+        (
+            "require(path.join(root, 'a.js'))",
+            Some(DynamicSpecifier::Unknown),
+        ),
+        (
+            "import(`file://${__dirname}/a.js`)",
+            Some(DynamicSpecifier::Unknown),
+        ),
+        ("import(name)", Some(DynamicSpecifier::Unknown)),
+        ("import(`${name}`)", Some(DynamicSpecifier::Unknown)),
+        ("import(name + '/index')", Some(DynamicSpecifier::Unknown)),
+        ("require(name)", Some(DynamicSpecifier::Unknown)),
+        ("new Worker(url)", Some(DynamicSpecifier::Unknown)),
+        (
+            "new Worker(base + '/w.js')",
+            Some(DynamicSpecifier::Unknown),
+        ),
+        (
+            "new Worker(new URL('./w.ts', import.meta.url))",
+            literal("./w.ts"),
+        ),
+        (
+            "new Worker(path.join(__dirname, 'w.js'))",
+            literal("./w.js"),
+        ),
+    ] {
+        let parsed = summary(&format!("{expression};\n"), "src/main.ts");
+        assert_eq!(parsed.parse_status, ParseStatus::Ok, "{expression}");
+        let found: Vec<DynamicSpecifier> = parsed
+            .dynamic
+            .iter()
+            .map(|record| record.specifier.clone())
+            .collect();
+        assert_eq!(
+            found,
+            expected.into_iter().collect::<Vec<_>>(),
+            "{expression}"
+        );
+    }
 }
 
 #[test]
