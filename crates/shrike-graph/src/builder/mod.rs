@@ -115,6 +115,64 @@ pub fn build_snapshot_with_resolver(
 }
 
 impl<'a> Builder<'a> {
+    /// Say how many symbols each unbounded access hides: symbols that no entry
+    /// reaches and that would be reported if its targets were known. Accesses
+    /// that widen the same scope are counted together at the first of them,
+    /// because bounding only one of them changes nothing.
+    fn hidden_candidates(
+        &self,
+        witnesses: &[crate::types::WitnessRecord],
+        widened_by: &FastMap<String, usize>,
+        eligible: impl Fn(&crate::types::SymbolRecord) -> bool,
+    ) -> Vec<shrike_core::Diagnostic> {
+        let mut hidden: std::collections::BTreeMap<usize, usize> =
+            std::collections::BTreeMap::new();
+        for witness in witnesses {
+            let Some(&index) = witness.path.first().and_then(|root| widened_by.get(root)) else {
+                continue;
+            };
+            if self
+                .symbol_index
+                .get(&witness.symbol)
+                .is_some_and(|&symbol| eligible(&self.symbols[symbol]))
+            {
+                *hidden.entry(index).or_default() += 1;
+            }
+        }
+        hidden
+            .into_iter()
+            .filter_map(|(index, symbols)| {
+                let unknown = &self.unknowns[index];
+                let place = match (unknown.scope.as_str(), &unknown.package) {
+                    ("package", Some(package)) => format!("package `{package}`"),
+                    ("repo", _) => "the repository".to_string(),
+                    _ => return None,
+                };
+                let accesses = self
+                    .unknowns
+                    .iter()
+                    .filter(|other| {
+                        other.scope == unknown.scope
+                            && (unknown.scope == "repo" || other.package == unknown.package)
+                    })
+                    .count();
+                Some(
+                    shrike_core::Diagnostic::info(
+                        shrike_core::DiagnosticCategory::Other,
+                        false,
+                        "unbounded_access_hides_candidates",
+                        format!(
+                            "{}: {symbols} symbol(s) in {place} have no path from an entry and are kept only because of {accesses} unbounded access(es); state what they load in `dynamicTargets` to report them",
+                            unknown.reason
+                        ),
+                    )
+                    .in_file(&unknown.file)
+                    .at(unknown.span),
+                )
+            })
+            .collect()
+    }
+
     /// Whether a file has its own top-level scope by ES module syntax. A file
     /// without it may be a classic script that declares globals.
     pub(crate) fn is_es_module(&self, path: &str) -> bool {
@@ -285,7 +343,12 @@ impl<'a> Builder<'a> {
                     .max(1)
             };
         }
-        let (live, witnesses, mut proofs) = timed!(timing, "reachability", self.reachability());
+        let analysis::Reachability {
+            live,
+            witnesses,
+            mut proofs,
+            widened_by,
+        } = timed!(timing, "reachability", self.reachability());
         timed!(
             timing,
             "unused_component_props",
@@ -407,18 +470,22 @@ impl<'a> Builder<'a> {
                     })
             })
             .collect();
+        let eligible = |symbol: &crate::types::SymbolRecord| {
+            symbol.kind != "module"
+                && !symbol.entry
+                && !symbol.public_api
+                && !decorated_classes.contains(&symbol.key)
+                && (self.config.include_generated || !symbol.generated)
+                && self.file_parse_ok.contains(&symbol.file)
+        };
         let candidates: Vec<String> = timed!(timing, "candidates", {
             self.symbols
                 .iter()
-                .filter(|symbol| !live.contains(&symbol.key))
-                .filter(|symbol| symbol.kind != "module")
-                .filter(|symbol| !symbol.entry && !symbol.public_api)
-                .filter(|symbol| !decorated_classes.contains(&symbol.key))
-                .filter(|symbol| self.config.include_generated || !symbol.generated)
-                .filter(|symbol| self.file_parse_ok.contains(&symbol.file))
+                .filter(|symbol| !live.contains(&symbol.key) && eligible(symbol))
                 .map(|symbol| symbol.key.clone())
                 .collect()
         });
+        let hidden = self.hidden_candidates(&witnesses, &widened_by, eligible);
         let candidate_set: FastSet<&str> = candidates.iter().map(String::as_str).collect();
         proofs.retain(|proof| candidate_set.contains(proof.symbol.as_str()));
         drop(candidate_set);
@@ -428,6 +495,7 @@ impl<'a> Builder<'a> {
         // snapshot instead of cloning every file, symbol, and edge.
         let modules = std::mem::take(&mut self.modules);
         let mut diagnostics = std::mem::take(&mut self.diagnostics);
+        diagnostics.extend(hidden);
         for (tsconfig, specifier) in self.resolver.missing_configs() {
             diagnostics.push(
                 shrike_core::Diagnostic::info(
