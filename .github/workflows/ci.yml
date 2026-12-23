@@ -151,6 +151,7 @@ jobs:
       - run: node scripts/check-corpus.mjs
       - run: node scripts/run-fixtures.mjs --engine
       - run: node scripts/corpus-runner.mjs
+      - run: node scripts/check-metamorphic.mjs
       - run: node scripts/e2e-prune.mjs
       - run: node scripts/verify-fixtures.mjs
       - name: Determinism

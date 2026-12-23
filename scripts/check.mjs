@@ -30,6 +30,7 @@ const steps = [
   ["benchmark", ["benchmarks/verify.mjs"]],
   ["determinism", ["scripts/check-determinism.mjs"]],
   ["corpus-engine", ["scripts/corpus-runner.mjs"]],
+  ["metamorphic", ["scripts/check-metamorphic.mjs"]],
   ["prune-e2e", ["scripts/e2e-prune.mjs"]],
   ["clean-all-e2e", ["scripts/e2e-clean-all.mjs"]],
   ["deps-e2e", ["scripts/e2e-deps.mjs"]],
