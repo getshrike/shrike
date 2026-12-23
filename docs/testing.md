@@ -155,6 +155,11 @@ unchanged, one-file-edit, and same-commit lanes, plus how many files the edit
 reparsed. Nightly compares each commit with the latest release on pinned
 repositories and runs `check-metamorphic.mjs` on them.
 
+`benchmarks/oracle.mjs` tests deletions without labels. On a disposable checkout
+it runs `clean` with only the checks named by `--check`, then runs the `--truth`
+commands on the result. A broken build or test is a false positive or a deletion
+that the weaker checks could not judge. Nightly does this on pinned repositories.
+
 The resident-daemon benchmark isolates the engine request from host work:
 
 ```bash
