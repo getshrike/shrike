@@ -14,6 +14,11 @@ use shrike_protocol::{ProtocolError, Response, decode_request, encode_line};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+// Parsing and graph construction allocate many small strings on every worker
+// thread. The system allocators serialize much of that; mimalloc does not.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn serve<R: BufRead, W: Write>(mut input: R, output: &mut W, timing: bool) {
     let mut line = String::new();
     loop {
