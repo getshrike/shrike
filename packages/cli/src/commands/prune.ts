@@ -22,6 +22,7 @@ import {
 } from "@shrike/receipts";
 import { analyze, analyzePair, toReceiptBuild, type AnalysisPair } from "../session.ts";
 import { storePlan } from "../plan-store.ts";
+import { holdUndeclaredFiles } from "../current-state.ts";
 import { loadOrCaptureBaseline } from "../baseline.ts";
 import {
   bisectBatch, blockingChecks, compareChecks, deletionCoverageRejection, makeReceipt, parseTier, rejectionsFor,
@@ -137,6 +138,16 @@ export async function branchCleanupCommand(
   });
 }
 
+/** Say which unused files the run leaves in place, and why. */
+function writeHeldFiles(files: readonly string[]): void {
+  if (files.length === 0) return;
+  const shown = files.slice(0, 5).join(", ");
+  const more = files.length > 5 ? `, +${files.length - 5} more` : "";
+  writeHuman(
+    `Shrike: left ${formatCount(files.length, "unused file")} in place (${shown}${more}); they declare nothing, so passing checks cannot show they are unused.`,
+  );
+}
+
 export async function runCleanup(
   root: string,
   args: ParsedArgs,
@@ -233,6 +244,7 @@ export async function runCleanup(
         recovery: { snapshotPath: string; restoreCommand: string } | null;
         quarantined: Array<{ kind: string; batchId: string; symbols: string[]; reason: string; checks: string[] }>;
         humanLines: string[];
+        heldFiles?: string[];
       }>("cleanLoop", {
         root,
         config: engineConfig(config),
@@ -266,11 +278,13 @@ export async function runCleanup(
         if (options.scope === "current" && out.plan.batches.length > 0) output.scope = "current";
         else if (options.scope === "current") output.scope = "current";
         if (out.worktree && out.branch) output.next = [`git switch ${out.branch}`];
+        if (out.heldFiles?.length) output.heldFiles = out.heldFiles;
         if (out.error) output.error = out.error;
         if (out.recovery) output.recovery = out.recovery;
         writeJson(output);
         return out.exitCode;
       }
+      writeHeldFiles(out.heldFiles ?? []);
       for (const line of out.humanLines) writeHuman(line);
       if (out.exitCode === 5) {
         writeStderr(`Shrike: ${out.error ?? "revert failed"}`);
@@ -303,6 +317,8 @@ export async function runCleanup(
   }
   const prepared = await options.prepare({ root, args, config, tier });
   const { pair, plan, snapshot } = prepared;
+  const heldFiles = options.scope === "current" ? holdUndeclaredFiles(plan, snapshot) : [];
+  if (!booleanFlag(args, "json") && !booleanFlag(args, "quiet")) writeHeldFiles(heldFiles);
   const wholeFiles = prepared.wholeFiles ?? new Set<string>();
   const receiptBuild = toReceiptBuild(pair.build);
   const make = (
@@ -321,6 +337,7 @@ export async function runCleanup(
   const emit = (value: Record<string, unknown>): void => {
     const output: Record<string, unknown> = { ...value };
     if (current) output.scope = "current";
+    if (heldFiles.length > 0) output.heldFiles = heldFiles;
     if (Array.isArray(value.receipts)) {
       output.receipts = (value.receipts as string[]).map((path) => relative(root, path)).sort();
     }

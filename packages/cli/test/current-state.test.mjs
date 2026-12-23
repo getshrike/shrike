@@ -9,6 +9,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import {
   buildCurrentDelta,
   buildCurrentPlan,
+  holdUndeclaredFiles,
   recountCurrentPlan,
 } from "../src/current-state.ts";
 import { renderPlan } from "../src/render.ts";
@@ -314,4 +315,45 @@ test("human plan rendering excludes synthetic whole-file module markers", () => 
   assert.match(output, /Plan plan_markers: 1 symbols, 2 files, 30 lines/);
   assert.match(output, /batch_1: 1 symbols, 2 files, 30 lines/);
   assert.doesNotMatch(output, /2 symbols/);
+});
+
+test("a file that declares nothing is held out of the cleanup plan with what it reaches", () => {
+  const module = (file) => ({ key: `${file}#__module__`, file, kind: "module", lines: 0, span: { line: 1 } });
+  const symbol = (file, name) => ({ key: `${file}#${name}`, file, kind: "function", lines: 3, span: { line: 1 } });
+  const snapshot = {
+    files: ["start.js", "listen.js", "old.js", "barrel.js"].map((path) => ({ path, lines: 5 })),
+    symbols: [
+      module("start.js"), module("listen.js"), module("old.js"), module("barrel.js"),
+      symbol("listen.js", "listen"), symbol("old.js", "old"),
+    ],
+    edges: [
+      { source: "start.js#__module__", target: "listen.js#listen", kind: "reference" },
+      { source: "barrel.js#__module__", target: "old.js#old", kind: "re-export" },
+    ],
+    unusedFiles: ["start.js", "listen.js", "old.js", "barrel.js"],
+  };
+  const source = plan({
+    id: "plan_held",
+    batches: [
+      {
+        id: "batch_1",
+        symbols: ["listen.js#__module__", "listen.js#listen", "start.js#__module__"],
+        files: ["listen.js", "start.js"],
+        lines: 10,
+        patch: ".shrike/patches/batch_1.patch",
+      },
+      {
+        id: "batch_2",
+        symbols: ["barrel.js#__module__", "old.js#__module__", "old.js#old"],
+        files: ["barrel.js", "old.js"],
+        lines: 10,
+        patch: ".shrike/patches/batch_2.patch",
+      },
+    ],
+    totals: { symbols: 2, files: 4, lines: 20 },
+  });
+  assert.deepEqual(holdUndeclaredFiles(source, snapshot), ["start.js"]);
+  assert.deepEqual(source.batches.map((batch) => batch.id), ["batch_2"]);
+  assert.deepEqual(source.totals, { symbols: 1, files: 2, lines: 10 });
+  assert.deepEqual(holdUndeclaredFiles(source, snapshot), []);
 });
