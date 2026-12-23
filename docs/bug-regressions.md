@@ -149,6 +149,7 @@ just one fixture.
 | Fix | Behavior it established | Evidence | Class |
 | --- | --- | --- | --- |
 | `fix(graph): keep component template bindings live` | A `.vue`, `.svelte`, or `.astro` script binding with a pure initializer (a literal, an arrow function) stays live with its component; the pure module-level exception applies only to modules without a template. 1.9.0 and 1.9.1 reported these bindings. | `pure_component_script_bindings_stay_live_with_the_component` (3 formats × 4 initializers); corpus `*-pure-template-bindings` | bounded proof |
+| `fix(cache): decode summaries that contain a dynamic import` | A cached file summary with an `import()`, `require()`, glob, or worker record decodes. The adjacently tagged specifier enum encoded but never decoded, so each such file was parsed again on every run. | `postcard_roundtrips_every_dynamic_specifier_shape` (6 shapes); `files_with_dynamic_imports_are_served_from_the_summary_cache` | bounded proof |
 
 ## Coverage contract
 

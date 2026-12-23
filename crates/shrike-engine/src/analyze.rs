@@ -903,6 +903,42 @@ mod tests {
     }
 
     #[test]
+    fn files_with_dynamic_imports_are_served_from_the_summary_cache() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        write(&root, "package.json", r#"{"name":"dynamic-cache-app"}"#);
+        write(
+            &root,
+            "src/page.ts",
+            "export const load = () => import(\"./view\");\n",
+        );
+        write(
+            &root,
+            "src/locale.ts",
+            "export const locale = (name: string) => import(`./locales/${name}.ts`);\n",
+        );
+        write(&root, "src/locales/en.ts", "export default {};\n");
+        write(&root, "src/view.ts", "export const view = 1;\n");
+        write(
+            &root,
+            "src/legacy.js",
+            "module.exports = require(\"./view\");\n",
+        );
+
+        let cold = analyze_payload(&payload(&root, &cache)).expect("cold analysis");
+        assert_eq!(cold.stats.summary_misses, 5);
+        write(&root, "src/view.ts", "export const view = 2;\n");
+        let edited = analyze_payload(&payload(&root, &cache)).expect("edited analysis");
+        assert_eq!(
+            edited.stats.summary_misses, 1,
+            "only the edited file parses"
+        );
+        assert_eq!(edited.stats.summary_hits, 4);
+        assert_eq!(edited.snapshot.candidates, cold.snapshot.candidates);
+    }
+
+    #[test]
     fn a_session_reuses_summaries_after_the_disk_cache_is_removed() {
         let temp = tempdir().expect("tempdir");
         let root = temp.path().join("repo");
