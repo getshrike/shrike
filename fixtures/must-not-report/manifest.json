@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 332,
+  "count": 335,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6754,6 +6754,93 @@
       ],
       "mustReport": [
         "src/lazy.ts#dead"
+      ]
+    },
+    {
+      "id": "vue-pure-template-bindings",
+      "category": "component-template",
+      "files": [
+        "package.json",
+        "src"
+      ],
+      "protected": [
+        {
+          "symbol": "src/App.vue#LIMIT",
+          "reason": "a component template can read any script binding"
+        },
+        {
+          "symbol": "src/App.vue#label",
+          "reason": "a component template can read any script binding"
+        },
+        {
+          "symbol": "src/App.vue#onSave",
+          "reason": "a component template can read any script binding"
+        },
+        {
+          "symbol": "src/App.vue#format",
+          "reason": "a component template can read any script binding"
+        }
+      ],
+      "mustReport": [
+        "src/note.ts#unusedNote"
+      ]
+    },
+    {
+      "id": "svelte-pure-template-bindings",
+      "category": "component-template",
+      "files": [
+        "package.json",
+        "src"
+      ],
+      "protected": [
+        {
+          "symbol": "src/App.svelte#LIMIT",
+          "reason": "a component template can read any script binding"
+        },
+        {
+          "symbol": "src/App.svelte#label",
+          "reason": "a component template can read any script binding"
+        },
+        {
+          "symbol": "src/App.svelte#onSave",
+          "reason": "a component template can read any script binding"
+        },
+        {
+          "symbol": "src/App.svelte#format",
+          "reason": "a component template can read any script binding"
+        }
+      ],
+      "mustReport": [
+        "src/note.ts#unusedNote"
+      ]
+    },
+    {
+      "id": "astro-pure-template-bindings",
+      "category": "component-template",
+      "files": [
+        "package.json",
+        "src"
+      ],
+      "protected": [
+        {
+          "symbol": "src/App.astro#LIMIT",
+          "reason": "a component template can read any script binding"
+        },
+        {
+          "symbol": "src/App.astro#label",
+          "reason": "a component template can read any script binding"
+        },
+        {
+          "symbol": "src/App.astro#onSave",
+          "reason": "a component template can read any script binding"
+        },
+        {
+          "symbol": "src/App.astro#format",
+          "reason": "a component template can read any script binding"
+        }
+      ],
+      "mustReport": [
+        "src/note.ts#unusedNote"
       ]
     }
   ]

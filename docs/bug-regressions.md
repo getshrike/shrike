@@ -144,6 +144,12 @@ just one fixture.
 | `c77941e` flags internal reads | A flag read inside its declaring module is not `defined-never-read`, and same-name declarations in different files stay distinct. | `fixtures/flags/internal`; `fixtures/flags/same-name` | regression |
 | `d98ad56` JS styling liveness | `next/font` variables, `classList` tokens, style object keys, `setProperty`/`getPropertyValue`, and Tailwind `@theme`/`@layer` participate in styling liveness; dynamic names fail closed. | `fixtures/styling/js-runtime`; `fixtures/styling/theme`; `scripts/e2e-css.mjs` | regression |
 
+## 1.10.0 fixes
+
+| Fix | Behavior it established | Evidence | Class |
+| --- | --- | --- | --- |
+| `fix(graph): keep component template bindings live` | A `.vue`, `.svelte`, or `.astro` script binding with a pure initializer (a literal, an arrow function) stays live with its component; the pure module-level exception applies only to modules without a template. 1.9.0 and 1.9.1 reported these bindings. | `pure_component_script_bindings_stay_live_with_the_component` (3 formats × 4 initializers); corpus `*-pure-template-bindings` | bounded proof |
+
 ## Coverage contract
 
 Every behavior fix above has named evidence. Rows marked `property` or

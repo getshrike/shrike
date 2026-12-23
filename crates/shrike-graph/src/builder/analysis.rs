@@ -147,7 +147,10 @@ impl<'a> Builder<'a> {
                     // module symbol: evaluating the initializer cannot run
                     // user code, so the binding and its module-level
                     // references are removable together. Side-effectful
-                    // initializers keep the edge and stay live.
+                    // initializers keep the edge and stay live. A component
+                    // script is excluded: its template is not parsed, so a
+                    // binding with no script reference may still be rendered
+                    // or bound as an event handler (R11).
                     let pure_module_edge =
                         self.symbol_index
                             .get(edge.target.as_str())
@@ -158,6 +161,7 @@ impl<'a> Builder<'a> {
                                     && !target.exported
                                     && target.kind == "variable"
                                     && edge.source == shrike_core::module_symbol_key(&target.file)
+                                    && !shrike_core::is_component_file(&target.file)
                             });
                     if pure_module_edge {
                         continue;
@@ -204,6 +208,7 @@ impl<'a> Builder<'a> {
                     && symbol.module_only_trivial_refs
                     && !symbol.exported
                     && symbol.kind == "variable"
+                    && !shrike_core::is_component_file(&symbol.file)
                     && incoming.get(symbol.key.as_str()).is_some_and(|edges| {
                         !edges.is_empty() && edges.iter().all(|edge| edge.source == own_module_key)
                     });

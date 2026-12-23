@@ -1,0 +1,10 @@
+---
+const LIMIT = 10;
+const label = "Save";
+const onSave = () => undefined;
+const format = function (value: number) {
+  return `${value}`;
+};
+---
+
+<button data-save={String(onSave)}>{label} {format(LIMIT)}</button>
