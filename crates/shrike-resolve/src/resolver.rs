@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use oxc_resolver::{
     FileMetadata, FileSystem, ResolveContext, ResolveOptions, ResolverGeneric, TsConfig,
@@ -133,6 +133,8 @@ pub(crate) struct OverlayFs {
     tree: Option<Arc<SourceTree>>,
     /// Workspace package name to repository-relative directory.
     packages: Arc<BTreeMap<String, String>>,
+    /// Every config file read through the resolver, for the cache read set.
+    config_reads: Arc<Mutex<BTreeSet<PathBuf>>>,
 }
 
 /// Where a path under the root `node_modules` leads.
@@ -149,6 +151,7 @@ impl OverlayFs {
             root,
             tree,
             packages: Arc::default(),
+            config_reads: Arc::default(),
         }
     }
 
@@ -197,6 +200,30 @@ impl OverlayFs {
     fn is_package_link(&self, path: &Path) -> bool {
         path.strip_prefix(self.root.join("node_modules"))
             .is_ok_and(|rest| self.packages.contains_key(&normalize_path(rest)))
+    }
+
+    /// Paths whose appearance would change a missing dependency's outcome.
+    fn dependency_probes(&self, config: &Path, dependency: &ConfigDependency) -> Vec<PathBuf> {
+        let directory = config.parent().unwrap_or(&self.root);
+        let specifier = dependency.specifier();
+        if specifier.starts_with('.') || matches!(dependency, ConfigDependency::Reference(_)) {
+            let target = clean_path(&directory.join(specifier));
+            let mut with_extension = target.as_os_str().to_os_string();
+            with_extension.push(".json");
+            return vec![
+                target.join("tsconfig.json"),
+                PathBuf::from(with_extension),
+                target,
+            ];
+        }
+        let Some((package, _)) = split_package(specifier) else {
+            return Vec::new();
+        };
+        directory
+            .ancestors()
+            .take_while(|ancestor| ancestor.starts_with(&self.root))
+            .map(|ancestor| ancestor.join("node_modules").join(&package))
+            .collect()
     }
 
     /// The config text without dependencies that do not exist in this view.
@@ -268,6 +295,7 @@ impl FileSystem for OverlayFs {
             root: PathBuf::new(),
             tree: None,
             packages: Arc::default(),
+            config_reads: Arc::default(),
         }
     }
 
@@ -296,6 +324,9 @@ impl FileSystem for OverlayFs {
         } else {
             std::fs::read_to_string(path)?
         };
+        if let Ok(mut reads) = self.config_reads.lock() {
+            reads.insert(clean_path(path));
+        }
         Ok(self.readable_tsconfig(path, text))
     }
 
@@ -494,25 +525,21 @@ impl Resolver {
             })
             .collect();
         let overlay = OverlayFs::new(root.clone(), tree.clone()).with_packages(&packages_list);
+        let config_reads = Arc::clone(&overlay.config_reads);
         let mut missing_configs = Vec::new();
+        let mut probes = BTreeSet::new();
         for (path, text) in &raw_tsconfigs {
-            let (_, missing) = overlay.missing_tsconfig_dependencies(&root.join(path), text);
+            let config = root.join(path);
+            let (_, missing) = overlay.missing_tsconfig_dependencies(&config, text);
+            for dependency in &missing {
+                probes.extend(overlay.dependency_probes(&config, dependency));
+            }
             missing_configs.extend(
                 missing
                     .iter()
                     .map(|dependency| (path.clone(), dependency.specifier().to_string())),
             );
         }
-        let hash_input = serde_json::json!({
-            "tsconfig": config.tsconfig,
-            "extensions": EXTENSIONS,
-            "extensionAlias": EXTENSION_ALIAS,
-            "conditions": CONDITIONS,
-            "tsconfigs": tsconfigs,
-            "packages": packages_list,
-            // An installed base can change the effective options.
-            "missingConfigs": missing_configs,
-        });
         let oxc = ResolverGeneric::new_with_file_system(overlay, resolve_options(&root, config));
         let configured_tsconfig = config
             .tsconfig
@@ -546,6 +573,48 @@ impl Resolver {
                 .cmp(&left.0.len())
                 .then_with(|| left.0.cmp(&right.0))
         });
+        // Bases that are not named like a tsconfig, or live in
+        // `node_modules`, are not in `raw_tsconfigs`. Hash what the resolver
+        // actually read. A path outside the root is host-specific, so only its
+        // file name takes part.
+        let known: BTreeSet<&str> = raw_tsconfigs
+            .iter()
+            .map(|(path, _)| path.as_str())
+            .collect();
+        let mut external_configs = Vec::new();
+        for path in config_reads
+            .lock()
+            .map(|reads| reads.clone())
+            .unwrap_or_default()
+        {
+            let name = match path.strip_prefix(&root) {
+                Ok(relative) => normalize_path(relative),
+                Err(_) => path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+            };
+            if known.contains(name.as_str()) {
+                continue;
+            }
+            let text = match (&tree, path.starts_with(&root)) {
+                (Some(tree), true) => tree.read_text(&name).map(ToString::to_string),
+                _ => std::fs::read_to_string(&path).ok(),
+            };
+            external_configs.push((name, shrike_core::content_hash(&text.unwrap_or_default())));
+            probes.insert(path);
+        }
+        let hash_input = serde_json::json!({
+            "tsconfig": config.tsconfig,
+            "extensions": EXTENSIONS,
+            "extensionAlias": EXTENSION_ALIAS,
+            "conditions": CONDITIONS,
+            "tsconfigs": tsconfigs,
+            "packages": packages_list,
+            // An installed base can change the effective options.
+            "missingConfigs": missing_configs,
+            "externalConfigs": external_configs,
+        });
         let mut packages_by_dir = fast_map();
         for (idx, pkg) in packages_list.iter().enumerate() {
             packages_by_dir.insert(pkg.directory.clone(), idx);
@@ -561,6 +630,10 @@ impl Resolver {
             oxc,
             path_tsconfigs,
             missing_configs,
+            config_probes: probes
+                .into_iter()
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .collect(),
             cache: ResolutionCache::new(),
         }
     }
@@ -573,9 +646,21 @@ impl Resolver {
         &self.missing_configs
     }
 
+    /// Absolute paths, beyond the discovered configs and manifests, whose
+    /// content or existence decided `resolver_hash`. A cached hash is valid
+    /// only while these are unchanged.
+    #[must_use]
+    pub fn config_probes(&self) -> &[String] {
+        &self.config_probes
+    }
+
     /// Read a repository-relative file from the commit tree or working tree.
     #[must_use]
     pub fn source_text(&self, relative: &str) -> Option<String> {
+        debug_assert!(
+            self.files.contains(relative) || crate::inputs::is_auxiliary_input(relative),
+            "{relative} is read during analysis but is not a cache input"
+        );
         if let Some(tree) = &self.tree {
             return tree.read_text(relative).map(ToString::to_string);
         }

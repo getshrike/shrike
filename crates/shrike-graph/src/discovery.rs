@@ -212,24 +212,18 @@ fn classify(relative: &str, filter: &PathFilter<'_>, candidates: &mut Candidates
     if name == "package.json" {
         candidates.manifests.push(relative.to_string());
     }
+    // Files that decide entries without being parsed: package manifests
+    // (framework gates and workspace boundaries), Cosmos, Expo, and Vercel
+    // config, and GitHub action metadata. The builder reads them whether or not
+    // the analysis ignores their path, so they are inputs either way.
+    if shrike_resolve::is_auxiliary_input(relative) {
+        candidates.cache_inputs.push(relative.to_string());
+    }
     if filter.ignored(relative) {
         return;
     }
     if next::is_config_path(relative) {
         candidates.next_configs.push(relative.to_string());
-    }
-    // Cosmos config is JSON and is not parsed as a module, but it decides
-    // which fixture files are entries. Its content must participate in the
-    // snapshot cache key even though it is not in the analysis set.
-    if relative == "cosmos.config.json" || relative.ends_with("/cosmos.config.json") {
-        candidates.cache_inputs.push(relative.to_string());
-    }
-    // Package manifests decide framework gates (Next.js, `@next/mdx`,
-    // Storybook, Gatsby, Metro, ...) and workspace boundaries. Without hashing
-    // them a dependency edit could reuse a snapshot from before the gate
-    // changed, so every manifest is a cache input.
-    if relative == "package.json" || relative.ends_with("/package.json") {
-        candidates.cache_inputs.push(relative.to_string());
     }
     if relative.ends_with(".md") || relative.ends_with(".mdx") {
         candidates.markdown.push(relative.to_string());
@@ -398,7 +392,20 @@ pub fn discover(root: &Path, config: &EngineConfig) -> Discovery {
         collected: &collected,
     };
     builder.build_parallel().visit(&mut visitor_builder);
-    let candidates = collected.into_inner().unwrap_or_default();
+    let mut candidates = collected.into_inner().unwrap_or_default();
+    // The walk does not enter `.github`, but its workflows name script entries.
+    if let Ok(entries) = fs::read_dir(root.join(shrike_resolve::WORKFLOW_DIRECTORY)) {
+        for entry in entries.flatten() {
+            let path = format!(
+                "{}/{}",
+                shrike_resolve::WORKFLOW_DIRECTORY,
+                entry.file_name().to_string_lossy()
+            );
+            if shrike_resolve::is_workflow(&path) {
+                candidates.cache_inputs.push(path);
+            }
+        }
+    }
     finish(candidates, |path| fs::read_to_string(root.join(path)).ok())
 }
 
@@ -424,6 +431,10 @@ pub fn discover_tree(tree: &SourceTree, config: &EngineConfig) -> Discovery {
         .collect();
     let mut candidates = Candidates::default();
     for path in tree.paths() {
+        if shrike_resolve::is_workflow(path) {
+            candidates.cache_inputs.push(path.to_string());
+            continue;
+        }
         if !walkable_tree_path(path, &ignores, &manifests) {
             continue;
         }

@@ -10,6 +10,7 @@
 //! rather than guessed.
 
 mod config;
+mod inputs;
 mod path;
 mod resolver;
 mod tsconfig;
@@ -18,5 +19,6 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub use crate::inputs::{WORKFLOW_DIRECTORY, is_auxiliary_input, is_workflow};
 pub use crate::path::normalize_path;
 pub use crate::types::{PackageInfo, ResolvedSpecifier, Resolver};

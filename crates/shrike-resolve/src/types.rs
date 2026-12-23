@@ -150,5 +150,6 @@ pub struct Resolver {
     pub(crate) path_tsconfigs: Vec<(String, Arc<oxc_resolver::TsConfig>)>,
     /// `(tsconfig, specifier)` for each missing `extends` target or reference.
     pub(crate) missing_configs: Vec<(String, String)>,
+    pub(crate) config_probes: Vec<String>,
     pub(crate) cache: ResolutionCache,
 }

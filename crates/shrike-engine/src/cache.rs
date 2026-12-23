@@ -21,7 +21,7 @@ use crate::payloads::CacheManifest;
 // by older logic. After a bump, clear `.shrike/cache/` locally. Reviewers:
 // a changed graph-hash fixture without a version bump in the same PR is a
 // blocker (a manual checklist item, deliberately not a git-diff gate).
-pub(crate) const ANALYSIS_VERSION: &str = "132";
+pub(crate) const ANALYSIS_VERSION: &str = "133";
 
 // Wire layout of one cached `FileSummary`. Change it when a `FileSummary`
 // field changes shape without an analysis change (for example a pure serde
@@ -439,11 +439,24 @@ fn mtime_nanos(metadata: &fs::Metadata) -> u128 {
         .map_or(0, |value| value.as_nanos())
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ResolverMetaEntry {
     pub(crate) path: String,
     pub(crate) size: u64,
     pub(crate) mtime_ns: u128,
+}
+
+impl ResolverMetaEntry {
+    /// The current state of an absolute path. A missing path has a state too:
+    /// a base config that appears later must invalidate the cached hash.
+    pub(crate) fn probe(path: &str) -> Self {
+        let metadata = fs::metadata(path).ok();
+        Self {
+            path: path.to_string(),
+            size: metadata.as_ref().map_or(u64::MAX, fs::Metadata::len),
+            mtime_ns: metadata.as_ref().map_or(0, mtime_nanos),
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -452,6 +465,9 @@ pub(crate) struct CachedResolverHash {
     pub(crate) config_hash: String,
     pub(crate) files_hash: String,
     pub(crate) entries: Vec<ResolverMetaEntry>,
+    /// Paths found only by building the resolver: configs reached through
+    /// `extends`, and the locations of configs that did not exist.
+    pub(crate) probes: Vec<ResolverMetaEntry>,
     pub(crate) resolver_hash: String,
 }
 
