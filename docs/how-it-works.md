@@ -400,6 +400,8 @@ baseline → apply → check → compare → revert-or-keep
 3. **Check** — tiers: fast (typecheck, lint) for hooks, standard (+test) for
    local, full (+build) for CI/PR. Commands come from project scripts or
    `shrike.config.ts`; the verifier does not guess when config supplies one.
+   When every check is a static tool (typecheck, lint, format), nothing loaded
+   the code, so `clean` and the PR body say to build or test before merging.
 4. **Compare** — against the baseline, not against zero: pass/pass → `pass`,
    pass/fail → `improvement`, fail/same signature → `known-failure` (recorded
    but **not** verified: the batch is reverted unless

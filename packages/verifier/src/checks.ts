@@ -63,6 +63,20 @@ function isInteractiveScript(script: string): boolean {
     /\b(vite|webpack|next|nodemon)\s+(dev|serve)\b/i.test(script);
 }
 
+/** Tools that read source without loading it. */
+const STATIC_TOOL = /(^|[\s:/._-])(type-?check|tsc|tsgo|vue-tsc|svelte-check|lint|eslint|oxlint|biome|prettier|format|fmt)(?=$|[\s:._-])/i;
+
+/**
+ * True when no check builds, bundles, or runs the project.
+ *
+ * Such checks cannot see a deletion that only fails at run time, for example a
+ * module reached through a computed path. Only names that identify a static
+ * tool count, so an unfamiliar check is assumed to run the project.
+ */
+export function onlyStaticChecks(checks: ReadonlyArray<{ name: string }>): boolean {
+  return checks.length > 0 && checks.every((check) => STATIC_TOOL.test(check.name));
+}
+
 const TIER_RANK: Record<Exclude<CheckTier, "none">, number> = {
   fast: 0,
   standard: 1,
