@@ -22,12 +22,50 @@ pub(crate) struct GitTree {
     pub(crate) tree_oid: String,
 }
 
+/// The tree a commit holds at the analysis root, located but not read.
+pub(crate) struct CommitTree {
+    odb: gix_odb::Handle,
+    hash: gix_hash::Kind,
+    pub(crate) commit: String,
+    /// The tree at the analysis root, or the last tree above it when the
+    /// directory did not exist at the commit.
+    oid: gix_hash::ObjectId,
+    present: bool,
+}
+
+impl CommitTree {
+    /// The object id that identifies every file under the analysis root, or
+    /// `None` when the directory did not exist at the commit.
+    pub(crate) fn content_id(&self) -> Option<String> {
+        self.present.then(|| self.oid.to_hex().to_string())
+    }
+
+    /// Read every blob under the tree.
+    pub(crate) fn read(&self) -> ShrikeResult<GitTree> {
+        let mut entries = Vec::new();
+        if self.present {
+            walk_tree(&self.odb, self.hash, &self.oid, "", &mut entries)?;
+        }
+        Ok(GitTree {
+            tree: Arc::new(SourceTree::new(entries)),
+            commit: self.commit.clone(),
+            tree_oid: self.oid.to_hex().to_string(),
+        })
+    }
+}
+
 /// Load the tree for `commit` from the repository containing `root`.
 ///
 /// Paths in the returned tree are relative to `root`. When `root` is a
 /// subdirectory of the worktree, the commit's subtree for that directory is
 /// loaded, matching a checkout of the commit and analyzing that directory.
 pub(crate) fn read_tree(root: &Path, commit: &str) -> ShrikeResult<GitTree> {
+    find_tree(root, commit)?.read()
+}
+
+/// Locate the tree for `commit` at `root`. This reads the commit and one tree
+/// per path component, never a blob.
+pub(crate) fn find_tree(root: &Path, commit: &str) -> ShrikeResult<CommitTree> {
     let (repository, _trust) = gix_discover::upwards(root).map_err(|error| {
         ShrikeError::Config(format!(
             "git commit analysis requires a repository at {}: {error}",
@@ -84,21 +122,23 @@ pub(crate) fn read_tree(root: &Path, commit: &str) -> ShrikeResult<GitTree> {
             )));
         };
         let Some(child) = child_tree(&odb, hash, &tree_oid, name)? else {
-            return Ok(GitTree {
-                tree: Arc::new(SourceTree::new(Vec::new())),
+            return Ok(CommitTree {
+                odb,
+                hash,
                 commit: commit_oid.to_hex().to_string(),
-                tree_oid: tree_oid.to_hex().to_string(),
+                oid: tree_oid,
+                present: false,
             });
         };
         tree_oid = child;
     }
 
-    let mut entries = Vec::new();
-    walk_tree(&odb, hash, &tree_oid, "", &mut entries)?;
-    Ok(GitTree {
-        tree: Arc::new(SourceTree::new(entries)),
+    Ok(CommitTree {
+        odb,
+        hash,
         commit: commit_oid.to_hex().to_string(),
-        tree_oid: tree_oid.to_hex().to_string(),
+        oid: tree_oid,
+        present: true,
     })
 }
 

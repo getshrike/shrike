@@ -10,9 +10,10 @@ use shrike_core::{SNAPSHOT_SCHEMA_VERSION, ShrikeError, ShrikeResult, TIMING_ENV
 use shrike_syntax::{FileSummary, parse_source};
 
 use crate::cache::{
-    ANALYSIS_VERSION, CACHE_MANIFEST_VERSION, CachedResolverHash, ResolverMetaEntry, SummaryCache,
-    default_cache_dir, load_cached_resolver_hash, load_manifest, snapshot_cache_key,
-    write_cache_bytes, write_cached_resolver_hash, write_manifest,
+    ANALYSIS_VERSION, CACHE_MANIFEST_VERSION, CachedResolverHash, CommitPointer, ResolverMetaEntry,
+    SummaryCache, commit_pointer_path, default_cache_dir, load_cached_resolver_hash,
+    load_commit_pointer, load_manifest, snapshot_cache_key, snapshot_cache_path, write_cache_bytes,
+    write_cached_resolver_hash, write_commit_pointer, write_manifest,
 };
 use crate::payloads::{AnalyzePayload, CacheManifest, ManifestEntry};
 
@@ -347,9 +348,7 @@ fn analyze_with_manifests(
             .iter()
             .map(|(path, entry)| (path.as_str(), entry.hash.as_str())),
     );
-    let cache_path = cache_dir
-        .join("snapshots")
-        .join(format!("{}.bin", cache_key.trim_start_matches("blake3:")));
+    let cache_path = snapshot_cache_path(&cache_dir, &cache_key);
     if crate::snapshot::cache_path_is_intact(&cache_path) {
         let cache_read = started.elapsed();
         if full_sidecar {
@@ -546,6 +545,35 @@ fn analyze_with_manifests(
     Ok(Analysis::Analyzed(Box::new(analyzed)))
 }
 
+/// Answer a commit analysis from the whole-snapshot cache.
+fn cached_commit_snapshot(
+    cache_path: &Path,
+    cache_key: &str,
+    lean: Option<LeanSidecar>,
+) -> Option<Analysis> {
+    if !crate::snapshot::cache_path_is_intact(cache_path) {
+        return None;
+    }
+    if let Some(kind) = lean
+        && let Ok(sidecar_bytes) = fs::read(kind.path(cache_path))
+        && let Some(result) = crate::snapshot::decode_lean_result_owned(sidecar_bytes)
+    {
+        return Some(Analysis::CachedLean { result });
+    }
+    let bytes = fs::read(cache_path).ok()?;
+    let snapshot = crate::snapshot::decode(&bytes)
+        .filter(|snapshot| snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION)?;
+    let stats = CacheStats {
+        snapshot_hit: true,
+        ..CacheStats::default()
+    };
+    let mut analyzed = Analyzed::new(snapshot, stats, Vec::new());
+    analyzed.cache_path = Some(cache_path.to_path_buf());
+    analyzed.snapshot_key = Some(cache_key.to_string());
+    analyzed.lean = matches!(lean, Some(LeanSidecar::Analyze));
+    Some(Analysis::Analyzed(Box::new(analyzed)))
+}
+
 /// Analyze a commit tree from the Git object database.
 ///
 /// The working tree is never read: discovery, configuration, resolution, and
@@ -560,7 +588,31 @@ fn analyze_commit(
     let started = std::time::Instant::now();
     payload.config.validate().map_err(ShrikeError::Config)?;
     let root = Path::new(&payload.root);
-    let git = crate::git::read_tree(root, commit)?;
+    let cache_dir = payload
+        .cache_dir
+        .as_ref()
+        .map_or_else(|| default_cache_dir(root), PathBuf::from);
+    let located = crate::git::find_tree(root, commit)?;
+    let pointer_path = located
+        .content_id()
+        .map(|tree_id| commit_pointer_path(&cache_dir, &payload.config, &tree_id));
+    if let Some(cache_key) = pointer_path.as_deref().and_then(load_commit_pointer)
+        && let Some(analysis) = cached_commit_snapshot(
+            &snapshot_cache_path(&cache_dir, &cache_key),
+            &cache_key,
+            lean,
+        )
+    {
+        if timing {
+            eprintln!(
+                "shrike timing: cache=hit-commit snapshot_hit=true summary_hits=0 summary_misses=0 commit={} total={}ms",
+                located.commit,
+                started.elapsed().as_millis()
+            );
+        }
+        return Ok(analysis);
+    }
+    let git = located.read()?;
     let discovered_at = started.elapsed();
     let discovery = shrike_graph::discover_tree(&git.tree, &payload.config);
     let files = &discovery.files;
@@ -573,10 +625,6 @@ fn analyze_commit(
         &discovery.tsconfigs,
         &discovery.manifests,
     );
-    let cache_dir = payload
-        .cache_dir
-        .as_ref()
-        .map_or_else(|| default_cache_dir(root), PathBuf::from);
     // Hash the tree before hydrating summaries so a warm commit analysis can
     // answer from the whole-snapshot cache without decoding every file.
     let entries: Vec<(String, String)> = files
@@ -609,50 +657,38 @@ fn analyze_commit(
                     .map(|(path, hash)| (path.as_str(), hash.as_str())),
             ),
     );
-    let cache_path = cache_dir
-        .join("snapshots")
-        .join(format!("{}.bin", cache_key.trim_start_matches("blake3:")));
-    if crate::snapshot::cache_path_is_intact(&cache_path)
-        && let Some(kind) = lean
-    {
-        let sidecar = kind.path(&cache_path);
-        if let Ok(sidecar_bytes) = fs::read(&sidecar)
-            && let Some(result) = crate::snapshot::decode_lean_result_owned(sidecar_bytes)
-        {
-            return Ok(Analysis::CachedLean { result });
+    let cache_path = snapshot_cache_path(&cache_dir, &cache_key);
+    let pointer = pointer_path.as_ref().map(|path| {
+        // The tree id covers every probe under the root.
+        let prefix = format!("{}/", resolver.root().to_string_lossy().replace('\\', "/"));
+        let probes = resolver
+            .config_probes()
+            .iter()
+            .filter(|path| !path.starts_with(&prefix))
+            .map(|path| ResolverMetaEntry::probe(path))
+            .collect();
+        let pointer = CommitPointer {
+            snapshot_key: cache_key.clone(),
+            probes,
+        };
+        (path, pointer)
+    });
+    if let Some(analysis) = cached_commit_snapshot(&cache_path, &cache_key, lean) {
+        if let Some((path, pointer)) = &pointer {
+            write_commit_pointer(path, pointer);
         }
-    }
-    if crate::snapshot::cache_path_is_intact(&cache_path)
-        && let Ok(bytes) = fs::read(&cache_path)
-        && let Some(snapshot) = crate::snapshot::decode(&bytes)
-        && snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION
-    {
-        let cache_read = started.elapsed();
-        let mut analyzed = Analyzed::new(
-            snapshot,
-            CacheStats {
-                snapshot_hit: true,
-                ..CacheStats::default()
-            },
-            Vec::new(),
-        );
-        analyzed.cache_path = Some(cache_path);
-        analyzed.snapshot_key = Some(cache_key);
-        analyzed.lean = matches!(lean, Some(LeanSidecar::Analyze));
         if timing {
             eprintln!(
-                "shrike timing: git_tree={}ms discover={}ms cache_read={}ms cache_parse={}ms cache=hit-git-tree snapshot_hit=true summary_hits=0 summary_misses=0 commit={} tree={} files={} total={}ms",
+                "shrike timing: git_tree={}ms discover={}ms cache=hit-git-tree snapshot_hit=true summary_hits=0 summary_misses=0 commit={} tree={} files={} total={}ms",
                 discovered_at.as_millis(),
                 (classified_at - discovered_at).as_millis(),
-                (cache_read - classified_at).as_millis(),
-                started.elapsed().as_millis() - cache_read.as_millis(),
                 git.commit,
                 git.tree_oid,
                 files.len(),
                 started.elapsed().as_millis()
             );
         }
-        return Ok(Analysis::Analyzed(Box::new(analyzed)));
+        return Ok(analysis);
     }
     let hashes: BTreeMap<&str, &str> = entries
         .iter()
@@ -703,6 +739,9 @@ fn analyze_commit(
     if let Ok(bytes) = crate::snapshot::encode(&analyzed.snapshot)
         && write_cache_bytes(&cache_path, &bytes).is_ok()
     {
+        if let Some((path, pointer)) = &pointer {
+            write_commit_pointer(path, pointer);
+        }
         analyzed.snapshot_key = Some(cache_key);
     }
     if timing {
@@ -1340,6 +1379,85 @@ mod tests {
         assert_eq!(warm.stats.summary_misses, 0);
         assert_eq!(warm.snapshot_key, cold.snapshot_key);
         assert_eq!(warm.snapshot_json(), cold.snapshot_json());
+    }
+
+    /// A warm commit analysis reads the commit and its tree id, not the blobs.
+    /// The blobs are deleted here, so any read of one fails the analysis.
+    #[test]
+    fn a_warm_commit_analysis_reads_no_blob() {
+        use gix_object::Write as _;
+
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        let files = fixture(&[
+            ("package.json", r#"{"name":"pointer","main":"src/a.ts"}"#),
+            ("src/a.ts", "export const a = 1;\n"),
+            ("src/b.ts", "export const b = 1;\n"),
+        ]);
+        let odb = init_git(&root);
+        let tree = write_git_tree(&odb, &files);
+        let first = write_git_commit(&odb, tree, None, "first");
+        let same_tree = write_git_commit(&odb, tree, Some(first), "same tree");
+        let payload = commit_payload(&root, &cache, &first.to_string());
+        let cold = analyze_payload(&payload).expect("cold commit analysis");
+        assert!(!cold.stats.snapshot_hit);
+
+        for bytes in files.values() {
+            let blob = odb
+                .write_buf(gix_object::Kind::Blob, bytes)
+                .expect("blob id");
+            let hex = blob.to_hex().to_string();
+            let path = root.join(".git/objects").join(&hex[..2]).join(&hex[2..]);
+            fs::remove_file(path).expect("remove blob");
+        }
+        for commit in [first, same_tree] {
+            let warm = analyze_payload(&commit_payload(&root, &cache, &commit.to_string()))
+                .expect("warm commit analysis");
+            assert!(warm.stats.snapshot_hit);
+            assert_eq!(warm.snapshot_json(), cold.snapshot_json());
+            assert_eq!(warm.snapshot_key, cold.snapshot_key);
+        }
+        remove_snapshots(&cache);
+        analyze_payload(&payload).expect_err("a removed snapshot needs the blobs again");
+    }
+
+    /// A tsconfig base above the analysis root is not part of the tree.
+    #[test]
+    fn a_commit_pointer_follows_a_config_above_the_root() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        write(
+            temp.path(),
+            "base.json",
+            r#"{"compilerOptions":{"paths":{"@lib/*":["./repo/one/*"]}}}"#,
+        );
+        let files = fixture(&[
+            ("package.json", r#"{"name":"above","main":"src/main.ts"}"#),
+            ("tsconfig.json", r#"{"extends":"../base.json"}"#),
+            (
+                "src/main.ts",
+                "import { value } from \"@lib/value\";\nvalue;\n",
+            ),
+            ("one/value.ts", "export const value = 1;\n"),
+            ("two/value.ts", "export const value = 2;\n"),
+        ]);
+        let odb = init_git(&root);
+        let tree = write_git_tree(&odb, &files);
+        let commit = write_git_commit(&odb, tree, None, "base");
+        let payload = commit_payload(&root, &cache, &commit.to_string());
+        let first = analyze_payload(&payload).expect("first analysis");
+        assert!(analyze_payload(&payload).expect("warm").stats.snapshot_hit);
+
+        write(
+            temp.path(),
+            "base.json",
+            r#"{"compilerOptions":{"paths":{"@lib/*":["./repo/two/*"]},"strict":true}}"#,
+        );
+        let second = analyze_payload(&payload).expect("analysis after the base changed");
+        assert!(!second.stats.snapshot_hit);
+        assert_ne!(first.snapshot_json(), second.snapshot_json());
     }
 
     #[test]

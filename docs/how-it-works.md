@@ -578,6 +578,13 @@ resolution all read the historical tree; untracked files and an installed
 promisor clone, fail with the `git_objects_missing` error so the host can fall
 back to a checkout instead of silently dropping files.
 
+The first analysis of a commit also writes
+`.shrike/cache/v<ANALYSIS_VERSION>/commits/<key>.bin`, which points the commit's
+tree id and the configuration at the snapshot. A warm commit analysis reads the
+commit and that pointer, never a blob. The tree id covers every file under the
+root; a `tsconfig` base above the root is on disk, so the pointer also records
+its size and mtime and is ignored after a change.
+
 Opt-in analyses are cached separately under
 `.shrike/cache/analyses/<analysis>/<hash>.json`. The key covers the cache
 layout version, the analysis name and its own `*_ANALYSIS_VERSION`, the input
