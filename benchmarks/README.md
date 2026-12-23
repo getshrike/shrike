@@ -33,6 +33,9 @@ node benchmarks/engine.mjs --files 10000 --runs 5
 # Two engine builds on a real repository: cold, warm, one-file edit, commit
 node benchmarks/paired.mjs --repo <directory> --engine base=<engine> --engine head=<engine>
 
+# Clean with weak checks only, then build and test the result
+node benchmarks/oracle.mjs --repo <disposable checkout> --check typecheck="<command>" --truth build="<command>"
+
 # Resident daemon: repeated warm delta over one socket (100x target)
 node benchmarks/daemon.mjs --files 10000 --runs 30
 

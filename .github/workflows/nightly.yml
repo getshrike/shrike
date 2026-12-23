@@ -107,3 +107,98 @@ jobs:
             cat paired.json;
             echo '```';
           } >> "$GITHUB_STEP_SUMMARY"
+
+  oracle-build:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.100.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --release -p shrike-engine
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: oracle-engine
+          path: target/release/shrike-engine
+
+  # Delete everything `clean` keeps with only a typecheck, then build and test.
+  # This job runs the code of other projects, so it uses no cache, holds no
+  # credentials, and takes every project at a commit id.
+  deletion-oracle:
+    needs: oracle-build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: satnaing/shadcn-admin
+            commit: de00d9aecf83d50a2aba9770fdf25c4811b39281
+            check: pnpm exec tsc -b
+            build: pnpm run build
+            test: pnpm exec playwright install --with-deps chromium && pnpm run test
+          - repository: elk-zone/elk
+            commit: 8b6ffc779891afa4282fd50545e90719a5e575b7
+            check: pnpm run test:typecheck
+            build: NUXT_STORAGE_DRIVER=fs pnpm run build
+            test: pnpm run test:ci
+          - repository: excalidraw/excalidraw
+            commit: c2afe49b0c37eef1983e65fc6a4a15d873a1fd0c
+            check: pnpm run test:typecheck
+            build: pnpm run build:app
+            test: pnpm exec vitest run packages/
+    steps:
+      # This repository is public, so the checkout needs no token.
+      - name: Fetch Shrike and the pinned repository
+        env:
+          REPOSITORY: ${{ matrix.repository }}
+          COMMIT: ${{ matrix.commit }}
+        run: |
+          fetch() {
+            git init -q "$1"
+            git -C "$1" fetch -q --depth 1 "https://github.com/$2" "$3"
+            git -C "$1" checkout -q --detach FETCH_HEAD
+          }
+          fetch shrike "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          fetch project "$REPOSITORY" "$COMMIT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: oracle-engine
+          path: engine
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Build the CLI
+        working-directory: shrike
+        run: pnpm install --frozen-lockfile && pnpm run build:cli
+      - run: pnpm install --frozen-lockfile
+        working-directory: project
+      - name: Clean, then build and test
+        shell: bash
+        env:
+          CHECK: ${{ matrix.check }}
+          BUILD: ${{ matrix.build }}
+          TEST: ${{ matrix.test }}
+        run: |
+          chmod +x engine/shrike-engine
+          SHRIKE_ENGINE="$PWD/engine/shrike-engine" node shrike/benchmarks/oracle.mjs --repo project \
+            --check "typecheck=$CHECK" --truth "build=$BUILD" --truth "test=$TEST" | tee oracle.json
+      - name: Publish advisory results
+        if: ${{ !cancelled() }}
+        env:
+          REPOSITORY: ${{ matrix.repository }}
+        run: |
+          {
+            echo "### Deletion oracle: $REPOSITORY (advisory)";
+            echo;
+            echo '```json';
+            cat oracle.json;
+            echo '```';
+          } >> "$GITHUB_STEP_SUMMARY"
