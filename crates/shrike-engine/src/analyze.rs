@@ -143,7 +143,8 @@ fn resolver_meta_entries(
     tsconfigs: &[String],
     manifests: &[String],
 ) -> Vec<ResolverMetaEntry> {
-    let mut paths: Vec<&str> = Vec::with_capacity(tsconfigs.len() + manifests.len() + 1);
+    let mut paths: Vec<&str> = Vec::with_capacity(tsconfigs.len() + manifests.len() + 2);
+    paths.push("pnpm-workspace.yaml");
     paths.extend(tsconfigs.iter().map(String::as_str));
     paths.extend(manifests.iter().map(String::as_str));
     let custom = config
@@ -303,12 +304,11 @@ fn analyze_with_manifests(
     let resolver_hash = if let Some(cached) = load_cached_resolver_hash(&resolver_cache_path)
         && cached.config_hash == config_hash
         && cached.files_hash == files_hash
-        && cached.entries.len() == resolver_meta.len()
+        && cached.entries == resolver_meta
         && cached
-            .entries
-            .iter()
-            .zip(resolver_meta.iter())
-            .all(|(a, b)| a.path == b.path && a.size == b.size && a.mtime_ns == b.mtime_ns)
+            .probes
+            .par_iter()
+            .all(|entry| *entry == ResolverMetaEntry::probe(&entry.path))
     {
         cached.resolver_hash
     } else {
@@ -327,6 +327,11 @@ fn analyze_with_manifests(
                 config_hash: config_hash.clone(),
                 files_hash: files_hash.clone(),
                 entries: resolver_meta.clone(),
+                probes: resolver
+                    .config_probes()
+                    .iter()
+                    .map(|path| ResolverMetaEntry::probe(path))
+                    .collect(),
                 resolver_hash: hash.clone(),
             },
         );
@@ -581,12 +586,28 @@ fn analyze_commit(
             Some((path.clone(), hash_bytes(source.as_bytes())))
         })
         .collect();
+    // Manifests, workflows, and framework config decide entries without being
+    // parsed. Two commits that differ only there must not share a snapshot.
+    let inputs: BTreeMap<String, String> = discovery
+        .cache_inputs
+        .iter()
+        .filter_map(|path| {
+            let source = git.tree.read_text(path)?;
+            Some((path.clone(), hash_bytes(source.as_bytes())))
+        })
+        .collect();
     let cache_key = snapshot_cache_key(
         &payload.config,
         &resolver.resolver_hash,
         entries
             .iter()
-            .map(|(path, hash)| (path.as_str(), hash.as_str())),
+            .chain(std::iter::once(&("\0inputs".to_string(), String::new())))
+            .map(|(path, hash)| (path.as_str(), hash.as_str()))
+            .chain(
+                inputs
+                    .iter()
+                    .map(|(path, hash)| (path.as_str(), hash.as_str())),
+            ),
     );
     let cache_path = cache_dir
         .join("snapshots")
@@ -1148,6 +1169,137 @@ mod tests {
         assert!(again.snapshot_json().contains("src/b.ts"));
         assert!(!again.snapshot_json().contains("src/untracked.ts"));
         assert!(!again.snapshot_json().contains("edited"));
+    }
+
+    /// Every file that can change the answer must change the cache key. Each
+    /// case adds, edits, and removes one input that is not a parsed module.
+    #[test]
+    fn a_warm_cache_never_hides_an_auxiliary_input_change() {
+        type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a str);
+        let cases: [Case<'_>; 6] = [
+            (
+                "workflow script",
+                &[("scripts/report.mjs", "export const report = 1;\n")],
+                ".github/workflows/nightly.yml",
+                "jobs:\n  a:\n    steps:\n      - run: node scripts/report.mjs\n",
+            ),
+            (
+                "action metadata",
+                &[("src/main.ts", "export const main = 1;\n")],
+                "action.yml",
+                "runs:\n  using: node24\n  main: dist/main.js\n",
+            ),
+            (
+                "vercel functions",
+                &[("api/hello.ts", "export default function handler() {}\n")],
+                "vercel.json",
+                "{}\n",
+            ),
+            (
+                "expo plugin",
+                &[(
+                    "plugins/with-icon.js",
+                    "module.exports = (config) => config;\n",
+                )],
+                "app.json",
+                "{\"expo\":{\"plugins\":[\"./plugins/with-icon.js\"]}}\n",
+            ),
+            (
+                "tsconfig base",
+                &[
+                    ("tsconfig.json", "{\"extends\":\"./config/paths\"}\n"),
+                    (
+                        "src/index.ts",
+                        "import { a } from \"@lib/a\";\nconsole.log(a);\n",
+                    ),
+                    ("lib/a.ts", "export const a = 1;\n"),
+                ],
+                "config/paths.json",
+                "{\"compilerOptions\":{\"paths\":{\"@lib/*\":[\"../lib/*\"]}}}\n",
+            ),
+            (
+                "installed tsconfig base",
+                &[
+                    (
+                        "tsconfig.json",
+                        "{\"extends\":\"base-config/tsconfig.json\"}\n",
+                    ),
+                    (
+                        "src/index.ts",
+                        "import { a } from \"@lib/a\";\nconsole.log(a);\n",
+                    ),
+                    ("lib/a.ts", "export const a = 1;\n"),
+                ],
+                "node_modules/base-config/tsconfig.json",
+                "{\"compilerOptions\":{\"paths\":{\"@lib/*\":[\"../../lib/*\"]}}}\n",
+            ),
+        ];
+        for (name, files, input, text) in cases {
+            let temp = tempdir().expect("tempdir");
+            let root = temp.path().join("repo");
+            let cache = temp.path().join("cache");
+            write(&root, "package.json", r#"{"name":"inputs","private":true}"#);
+            for (path, source) in files {
+                write(&root, path, source);
+            }
+            let fresh = |label: &str| {
+                let cold = temp.path().join(format!("cold-{label}"));
+                analyze_payload(&payload(&root, &cold))
+                    .expect("cold analysis")
+                    .snapshot_json()
+                    .to_string()
+            };
+            let warm = || {
+                analyze_payload(&payload(&root, &cache))
+                    .expect("warm analysis")
+                    .snapshot_json()
+                    .to_string()
+            };
+            let absent = warm();
+            write(&root, input, text);
+            let added = warm();
+            assert_eq!(added, fresh("added"), "{name}: added");
+            assert_ne!(absent, added, "{name}: the input must matter");
+            write(&root, input, "{}\n");
+            assert_eq!(warm(), fresh("edited"), "{name}: edited");
+            fs::remove_file(root.join(input)).expect("remove input");
+            assert_eq!(warm(), fresh("removed"), "{name}: removed");
+        }
+    }
+
+    #[test]
+    fn commits_that_differ_only_in_a_manifest_do_not_share_a_snapshot() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("repo");
+        let cache = temp.path().join("cache");
+        let page = (
+            "app/page.tsx",
+            "export default function Page() { return null; }\n",
+        );
+        write(&root, "README.md", "root\n");
+        let odb = init_git(&root);
+        let plain = write_git_tree(
+            &odb,
+            &fixture(&[("package.json", r#"{"name":"app"}"#), page]),
+        );
+        let next = write_git_tree(
+            &odb,
+            &fixture(&[
+                (
+                    "package.json",
+                    r#"{"name":"app","dependencies":{"next":"16.0.0"}}"#,
+                ),
+                page,
+            ]),
+        );
+        let plain = write_git_commit(&odb, plain, None, "plain");
+        let next = write_git_commit(&odb, next, Some(plain), "next");
+        let before = analyze_payload(&commit_payload(&root, &cache, &plain.to_string()))
+            .expect("commit without next");
+        let after = analyze_payload(&commit_payload(&root, &cache, &next.to_string()))
+            .expect("commit with next");
+        assert!(!after.stats.snapshot_hit);
+        assert_ne!(before.snapshot.entries.len(), after.snapshot.entries.len());
     }
 
     #[test]
