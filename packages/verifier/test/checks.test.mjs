@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { detectChecks, detectPackageManager, detectPackageManagerOrNull } from "../src/checks.ts";
+import { detectChecks, detectPackageManager, detectPackageManagerOrNull, onlyStaticChecks } from "../src/checks.ts";
 import { classifyCheck, hasBlockingFailure } from "../src/classify.ts";
 import { runCheck } from "../src/run.ts";
 
@@ -110,4 +110,16 @@ test("package manager detection distinguishes missing from a fallback label", (t
   rmSync(join(root, "package.json"));
   writeFileSync(join(root, "bun.lock"), "");
   assert.equal(detectPackageManagerOrNull(root), "bun");
+});
+
+test("only recognized static tools count as static checks", () => {
+  const only = (...names) => onlyStaticChecks(names.map((name) => ({ name })));
+  assert.equal(only("typecheck"), true);
+  assert.equal(only("typecheck", "lint", "biome:ci"), true);
+  assert.equal(only("typecheck", "test"), false);
+  assert.equal(only("lint", "build"), false);
+  // An unfamiliar name may run the project, so it makes no claim.
+  assert.equal(only("typecheck", "verify"), false);
+  assert.equal(only("client"), false);
+  assert.equal(only(), false);
 });

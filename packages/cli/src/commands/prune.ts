@@ -12,7 +12,7 @@ import { formatCount, writeHuman, writeJson, writeStderr } from "../output.ts";
 import { writeRecoverySnapshot, type RecoveryReference } from "../recovery.ts";
 import { commitAll, configOnlyDirty, createBranchWorktree, ensureBranch, isDirty, linkWorktreeDependencies, listRemotes, pullRequestBase, remoteRefArgs, restoreAll, type WorktreeEnvironment } from "../git.ts";
 import {
-  classifyCheck, detectPackageManager, detectRepositoryChecks, isUnverified, measureDeletion, readPackageScripts,
+  classifyCheck, detectPackageManager, detectRepositoryChecks, isUnverified, measureDeletion, onlyStaticChecks, readPackageScripts,
   runChecks, selectTests, selectedTestCheck,
   type CheckResult, type ComparedCheck, type PlannedSpan,
 } from "@shrike/verifier";
@@ -136,6 +136,15 @@ export async function branchCleanupCommand(
       return { pair, plan, snapshot: pair.head };
     },
   });
+}
+
+/** Say when the checks that passed never loaded the code. */
+function writeCheckStrength(checks: ReadonlyArray<{ name: string }>): void {
+  if (!onlyStaticChecks(checks)) return;
+  writeHuman(
+    `Shrike: ${checks.map((check) => check.name).join(" and ")} passed, but nothing built or ran the project. ` +
+    "Build it or run its tests before merging, or add a build or test check.",
+  );
 }
 
 /** Say which unused files the run leaves in place, and why. */
@@ -295,6 +304,7 @@ export async function runCleanup(
         throw new CliError(ExitCode.COULD_NOT_RUN, "clean-loop", out.error);
       }
       writeHuman(`Shrike: ${formatCount(out.verifiedSymbols, "symbol")} verified on ${out.branch}.`);
+      if (out.verifiedSymbols > 0) writeCheckStrength(checks);
       if (out.worktree) writeHuman(`Worktree: ${out.worktree}`);
       if (relativizedReceipts.length > 0) {
         writeHuman(`Receipts: ${relativizedReceipts.join(", ")} (${formatCount(relativizedReceipts.length, "batch", "batches")})`);
@@ -980,6 +990,7 @@ export async function runCleanup(
     if (booleanFlag(args, "json")) emit({ plan, outcome, receipts, branch, worktree: worktreeDirectory, verifiedSymbols, rejectedBatches, checks: checks.map((check) => check.name) });
     else if (options.command === "clean") {
       writeHuman(`Shrike: ${formatCount(verifiedSymbols, "symbol")} verified on ${branch}.`);
+      if (verifiedSymbols > 0) writeCheckStrength(checks);
       if (worktreeDirectory) writeHuman(`Worktree: ${worktreeDirectory}`);
       if (receipts.length > 0) {
         writeHuman(`Receipts: ${relativeReceipts(receipts).join(", ")} (${formatCount(receipts.length, "batch", "batches")})`);
@@ -995,6 +1006,7 @@ export async function runCleanup(
       else writeHuman(`  gh pr create --draft --head ${branch}`);
     } else {
       writeHuman(`Shrike: ${formatCount(verifiedSymbols, "symbol")} verified on ${branch}.`);
+      if (verifiedSymbols > 0) writeCheckStrength(checks);
       if (worktreeDirectory) writeHuman(`Worktree: ${worktreeDirectory}`);
       if (pullRequest) writeHuman(pullRequest);
       else if (!booleanFlag(args, "pr")) writeHuman(`Open a draft PR with: gh pr create --draft --head ${branch}`);
@@ -1035,6 +1047,7 @@ export function openPullRequest(
     batches,
     rejected,
     receipts,
+    staticChecksOnly: onlyStaticChecks(receipts.flatMap((receipt) => receipt.checks)),
   });
   const title = config.pr.title === "Shrike: verified cleanup"
     ? `Shrike: remove ${formatCount(plan.totals.symbols, "dead symbol")}`

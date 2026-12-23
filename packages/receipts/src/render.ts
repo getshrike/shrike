@@ -30,6 +30,8 @@ export interface PrContext {
   batches: PrBatchRow[];
   rejected: Array<{ symbols: string[]; check: string; reason: string }>;
   receipts: Receipt[];
+  /** True when every check only read the source. */
+  staticChecksOnly?: boolean;
 }
 
 function statusIcon(outcome: string): string {
@@ -67,6 +69,9 @@ export function renderPrBody(context: PrContext): string {
   lines.push("", "### Receipts", "");
   for (const receipt of context.receipts) {
     lines.push(`- \`${receipt.id}\` — ${receipt.outcome} — \`${receipt.contentHash}\``);
+  }
+  if (context.staticChecksOnly) {
+    lines.push("", "**Typecheck and lint only.** No check built or ran the project, so build it or run its tests before merging.");
   }
   lines.push(
     "",
