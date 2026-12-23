@@ -34,6 +34,7 @@ gix-hash = { workspace = true }
 gix-object = { workspace = true }
 gix-odb = { workspace = true }
 rayon = { workspace = true }
+mimalloc = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
