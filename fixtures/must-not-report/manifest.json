@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 336,
+  "count": 339,
   "entries": [
     {
       "id": "page-entry-1",
@@ -6866,6 +6866,70 @@
       ],
       "mustReport": [
         "src/main.js#unusedBanner"
+      ]
+    },
+    {
+      "id": "unnamed-package-entry",
+      "category": "packages",
+      "files": [
+        "lib",
+        "package.json",
+        "server.js"
+      ],
+      "protected": [
+        {
+          "symbol": "server.js#__module__",
+          "reason": "`main` of a manifest without a name"
+        }
+      ],
+      "mustReport": [
+        "lib/unused.js#unused"
+      ],
+      "unusedFiles": [
+        "lib/unused.js"
+      ],
+      "usedFiles": [
+        "server.js",
+        "lib/listen.js"
+      ]
+    },
+    {
+      "id": "unnamed-nested-next-app",
+      "category": "page-entry",
+      "files": [
+        "apps",
+        "package.json"
+      ],
+      "protected": [
+        {
+          "symbol": "apps/web/app/page.tsx#default",
+          "reason": "Next.js page of an app whose manifest has no name"
+        }
+      ],
+      "mustReport": [
+        "apps/web/lib/unused.ts#unused"
+      ]
+    },
+    {
+      "id": "duplicate-package-name",
+      "category": "packages",
+      "files": [
+        "examples",
+        "package.json",
+        "src"
+      ],
+      "protected": [
+        {
+          "symbol": "src/index.ts#api",
+          "reason": "public export of the root package"
+        },
+        {
+          "symbol": "examples/basic/start.ts#__module__",
+          "reason": "`main` of an example that reuses the root name"
+        }
+      ],
+      "mustReport": [
+        "examples/basic/unused.ts#unused"
       ]
     }
   ]

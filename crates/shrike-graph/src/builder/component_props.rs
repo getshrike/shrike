@@ -22,8 +22,7 @@ const REACT_RUNTIME_PACKAGES: &[&str] = &["react", "react-dom", "next", "preact"
 impl<'a> Builder<'a> {
     /// Whether the project declares a React runtime. The gate is project-wide:
     /// a shared component package may be rendered by a sibling React app even
-    /// when its own manifest does not depend on React. The root manifest is
-    /// checked directly because the resolver only records named packages.
+    /// when its own manifest does not depend on React.
     pub(super) fn project_uses_react(&self) -> bool {
         self.package_declares_any("", REACT_RUNTIME_PACKAGES) == Some(true)
             || self.resolver.packages().iter().any(|package| {

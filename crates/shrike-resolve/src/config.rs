@@ -167,20 +167,55 @@ fn pnpm_globs(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Prefix of the recorded name of a package whose manifest has no `name`.
+pub(crate) const UNNAMED_PREFIX: &str = "./";
+
 /// Workspace member directories directly below `base` in a commit tree.
 fn tree_children<'a>(tree: &'a SourceTree, base: &str) -> impl Iterator<Item = &'a str> {
     tree.directories()
         .filter(move |directory| !directory.is_empty() && parent_dir(directory) == base)
 }
 
+/// The name a package is recorded under. A manifest does not need a `name`: a
+/// private app or a repository root often has none, yet it still owns its
+/// files, its entry, and its framework gates. Such a package is named after its
+/// directory, a form no import specifier can produce.
+///
+/// `{"type": "module"}` marker files and nested `main` redirects only describe
+/// module format, so they are not packages and must not hide the manifest above
+/// them.
+fn package_name(value: &serde_json::Value, directory: &str) -> Option<String> {
+    if let Some(name) = value.get("name").and_then(serde_json::Value::as_str) {
+        return Some(name.to_string());
+    }
+    let owns_files = directory.is_empty()
+        || [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "scripts",
+            "workspaces",
+            "exports",
+            "bin",
+        ]
+        .iter()
+        .any(|key| value.get(key).is_some());
+    owns_files.then(|| format!("{UNNAMED_PREFIX}{directory}"))
+}
+
+/// Every package of the repository, sorted by name and then directory.
+///
+/// Two manifests may declare one name, for example an example app that copies
+/// the root manifest. Both own files, so both are returned; only the first
+/// answers an import of that name.
 pub(crate) fn load_workspaces(
     root: &Path,
     files: &BTreeSet<String>,
     config: &EngineConfig,
     tree: Option<&SourceTree>,
     manifests: Option<&[String]>,
-) -> BTreeMap<String, PackageInfo> {
-    let mut packages = BTreeMap::new();
+) -> Vec<PackageInfo> {
+    let mut packages = Vec::new();
     let mut directories = BTreeSet::new();
     for file in files {
         if file.ends_with("/package.json") || file == "package.json" {
@@ -371,7 +406,7 @@ pub(crate) fn load_workspaces(
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
             continue;
         };
-        let Some(name) = value.get("name").and_then(serde_json::Value::as_str) else {
+        let Some(name) = package_name(&value, &directory) else {
             continue;
         };
         let mut exports = BTreeMap::new();
@@ -397,7 +432,7 @@ pub(crate) fn load_workspaces(
             needs_stem_index = true;
         }
         raw_packages.push(RawPackage {
-            name: name.to_string(),
+            name,
             directory,
             value,
             conditional_root,
@@ -417,12 +452,6 @@ pub(crate) fn load_workspaces(
         export_target_paths,
     } in raw_packages
     {
-        // A nested example may reuse the root package's name. Keep the
-        // shallowest declaration so self-references resolve to the real
-        // package, not the example that consumes it.
-        if packages.contains_key(&name) {
-            continue;
-        }
         let declared_entry = exports
             .get(".")
             .cloned()
@@ -469,20 +498,19 @@ pub(crate) fn load_workspaces(
         }
         let script_files = package_script_files(&directory, &value, files);
         let metro = package_uses_metro(&value);
-        packages.insert(
-            name.clone(),
-            PackageInfo {
-                name,
-                directory,
-                entry,
-                exports,
-                public_api,
-                public_sources,
-                script_files,
-                metro,
-            },
-        );
+        packages.push(PackageInfo {
+            name,
+            directory,
+            entry,
+            exports,
+            public_api,
+            public_sources,
+            script_files,
+            metro,
+        });
     }
+    packages
+        .sort_by(|left, right| (&left.name, &left.directory).cmp(&(&right.name, &right.directory)));
     packages
 }
 

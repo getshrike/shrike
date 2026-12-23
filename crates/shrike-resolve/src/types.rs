@@ -33,6 +33,15 @@ pub struct PackageInfo {
     pub metro: bool,
 }
 
+impl PackageInfo {
+    /// Whether the manifest declares no `name`. The recorded name is then the
+    /// package directory, which no import can reference.
+    #[must_use]
+    pub fn is_unnamed(&self) -> bool {
+        self.name.starts_with(crate::config::UNNAMED_PREFIX)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedSpecifier {
