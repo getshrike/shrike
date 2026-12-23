@@ -18,6 +18,7 @@
 | Benchmark truth | `node scripts/check-benchmark-truth.mjs` | Planted dead/live symbols, traps, and delta agreement at 200 files |
 | Duplication fixtures | `node scripts/check-duplication.mjs` | Lexer, normalization, grouping, and family fixtures |
 | Determinism | `node scripts/check-determinism.mjs` | Byte-identical opt-in analyses across thread counts |
+| Metamorphic | `node scripts/check-metamorphic.mjs` (add `--repo <directory>`) | A cache hit, the commit tree, a comment, CRLF, or a package name leaves the findings unchanged; needs no labels |
 | End-to-end prune | `node scripts/e2e-prune.mjs` | Apply, verify, revert, receipt on real scenarios |
 | End-to-end clean --all | `node scripts/e2e-clean-all.mjs` | Dry-run, current-state deletion, receipt, protected/live code |
 | End-to-end deps | `node scripts/e2e-deps.mjs` | Unused-dependency removal, peer/bundled protection, lockfile regeneration, missing manager refusal |
